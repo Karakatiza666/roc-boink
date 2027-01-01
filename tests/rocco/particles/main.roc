@@ -7,7 +7,6 @@ package
 	{
 		core: "../../../packages/core/main.roc",
 		fx: "../../../.tmp/rocconstein/packages/particles/main.roc",
-		rbdraw: "../../../.tmp/rocconstein/packages/draw/main.roc",
 		rbgpu: "../../../.tmp/rocconstein/packages/gpu/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 	}

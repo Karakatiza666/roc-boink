@@ -116,8 +116,27 @@ pub fn field(text: []const u8, n: usize) []const u8 {
 /// A texture format of kind 131, by its Roc name (6.4). `px`: bytes per texel, 0 for a depth
 /// format (no initial data). What WebGPU core gives besides Sampled and Target, the same on
 /// every native host and on the web (gpu.js `FORMATS`): `storage`, `ms4` (4 samples), and
-/// `cpu_mips` (generate_mips on the CPU: 8-bit formats). `srgb`: colors in sRGB.
-pub const FormatInfo = struct { name: []const u8, px: u32, storage: bool = false, ms4: bool = true, cpu_mips: bool = false, srgb: bool = false };
+/// `cpu_mips` (generate_mips on the CPU: 8-bit formats). `srgb`: colors in sRGB. `block`: the
+/// texels on one side of a block of a compressed format, whose `px` is the bytes of a block.
+pub const FormatInfo = struct {
+    name: []const u8,
+    px: u32,
+    storage: bool = false,
+    ms4: bool = true,
+    cpu_mips: bool = false,
+    srgb: bool = false,
+    block: u32 = 1,
+    needs: enum { nothing, rg11b10, bc, astc } = .nothing,
+
+    /// The blocks that cover `texels`.
+    pub fn blocks(f: FormatInfo, texels: u32) u32 {
+        return texels / f.block + @intFromBool(texels % f.block != 0);
+    }
+};
+
+/// The optional parts of WebGPU that the device has (the names of `Render.Caps`). `astc`: also
+/// ETC2 and EAC, because WebGPU needs BC or both of them. `rg11b10`: that format as a render target.
+pub const Features = struct { bc: bool = false, astc: bool = false, rg11b10: bool = false };
 
 /// The order is the order of `gpu.zig` `wgpu_formats`.
 pub const formats = [_]FormatInfo{
@@ -133,12 +152,48 @@ pub const formats = [_]FormatInfo{
     .{ .name = "Rgba32Float", .px = 16, .storage = true, .ms4 = false },
     .{ .name = "Depth32", .px = 0 },
     .{ .name = "Depth24Stencil8", .px = 0 },
+    .{ .name = "Rg11b10Float", .px = 4, .needs = .rg11b10 },
+    .{ .name = "Bc5", .px = 16, .block = 4, .ms4 = false, .needs = .bc },
+    .{ .name = "Bc7", .px = 16, .block = 4, .ms4 = false, .needs = .bc },
+    .{ .name = "Bc7Srgb", .px = 16, .block = 4, .ms4 = false, .srgb = true, .needs = .bc },
+    .{ .name = "Astc4x4", .px = 16, .block = 4, .ms4 = false, .needs = .astc },
+    .{ .name = "Astc4x4Srgb", .px = 16, .block = 4, .ms4 = false, .srgb = true, .needs = .astc },
+    .{ .name = "EacRg11", .px = 16, .block = 4, .ms4 = false, .needs = .astc },
+};
+
+/// The place in `formats` of the format of every surface texture, `Screen` in the texts.
+pub const screen_format = formatNamed("Rgba8").?;
+
+pub fn formatNamed(name: []const u8) ?usize {
+    for (formats, 0..) |x, i| if (std.mem.eql(u8, x.name, name)) return i;
+    return null;
+}
+
+/// `GpuDevice.follow!`: a texture whose size is `scale` times that of the surface.
+pub const Follow = struct {
+    surface: u32,
+    /// The text as F64, as the web reads it.
+    scale: f64,
+
+    pub fn size(f: Follow, n: u32) u32 {
+        return @intFromFloat(std.math.clamp(@floor(@as(f64, @floatFromInt(n)) * f.scale), 1, std.math.maxInt(u32)));
+    }
+
+    fn parse(text: []const u8) error{BadTexture}!?Follow {
+        if (text.len == 0) return null;
+        var it = std.mem.splitScalar(u8, text, ' ');
+        const surface = std.fmt.parseInt(u32, it.first(), 10) catch return error.BadTexture;
+        const scale = std.fmt.parseFloat(f64, it.next() orelse "") catch return error.BadTexture;
+        if (!(scale > 0) or !std.math.isFinite(scale)) return error.BadTexture;
+        return .{ .surface = surface, .scale = scale };
+    }
 };
 
 pub const Dimension = enum { D2, D2Array, Cube, D3 };
 
 /// Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text`
-/// "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE" (6.5).
+/// "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE" (6.5). `follow!` sends
+/// a `num` of 0 and one more field, "SURFACE SCALE"; `w` and `h` are 0 until the host sets them.
 pub const TextureSpec = struct {
     w: u32,
     h: u32,
@@ -151,6 +206,7 @@ pub const TextureSpec = struct {
     depth: u32,
     samples: u32,
     generate: bool,
+    follow: ?Follow = null,
 
     pub fn info(t: TextureSpec) FormatInfo {
         return formats[t.format];
@@ -177,7 +233,8 @@ pub const TextureSpec = struct {
     }
 
     pub fn levelLen(t: TextureSpec, i: u32) u64 {
-        return @as(u64, level(t.w, i)) * level(t.h, i) * t.slices(i) * t.info().px;
+        const f = t.info();
+        return @as(u64, f.blocks(level(t.w, i))) * f.blocks(level(t.h, i)) * t.slices(i) * f.px;
     }
 
     /// The byte length of the upload (6.4): the levels sent, tight rows.
@@ -192,9 +249,9 @@ pub const TextureSpec = struct {
 /// A text that is not kind 131's is status 9. core checks the other wrong values first.
 pub fn parseTexture(num: u64, text: []const u8) error{BadTexture}!TextureSpec {
     const name = field(text, 0);
-    const f = for (formats, 0..) |x, i| {
-        if (std.mem.eql(u8, x.name, name)) break i;
-    } else return error.BadTexture;
+    const follow = try Follow.parse(field(text, 9));
+    const screen = follow != null and std.mem.eql(u8, name, "Screen");
+    const f = if (screen) screen_format else formatNamed(name) orelse return error.BadTexture;
     const n = struct {
         fn of(t: []const u8, k: usize) error{BadTexture}!u32 {
             const v = std.fmt.parseInt(u32, field(t, k), 10) catch return error.BadTexture;
@@ -213,14 +270,23 @@ pub fn parseTexture(num: u64, text: []const u8) error{BadTexture}!TextureSpec {
         .depth = try n.of(text, 6),
         .samples = try n.of(text, 7),
         .generate = std.mem.eql(u8, field(text, 8), "1"),
+        .follow = follow,
     };
-    if (t.w == 0 or t.h == 0) return error.BadTexture;
+    if ((t.w == 0 or t.h == 0) != (follow != null)) return error.BadTexture;
     return t;
 }
 
 /// Status 3 (6.4): what the host cannot make, or null. `body_len`: the bytes sent.
-pub fn textureUnsupported(t: TextureSpec, body_len: usize) ?[]const u8 {
+pub fn textureUnsupported(t: TextureSpec, body_len: usize, have: Features) ?[]const u8 {
     const f = t.info();
+    const target = t.usage & 4 != 0 or t.samples > 1;
+    switch (f.needs) {
+        .nothing => {},
+        .bc => if (!have.bc) return "this device has no BC textures",
+        .astc => if (!have.astc) return "this device has no ASTC textures",
+        .rg11b10 => if (target and !have.rg11b10) return "this device cannot draw into this format",
+    }
+    if (f.block > 1 and (target or t.dim == .D3)) return "a compressed format is for sampled 2D textures";
     if (body_len > 0 and f.px == 0) return "a depth format takes no initial data";
     if (t.usage & 2 != 0 and !f.storage) return "this format as a storage texture is not in WebGPU core";
     if (t.samples > 1 and (t.samples != 4 or !f.ms4)) return "this sample count of this format: WebGPU core has 1 or 4";
@@ -309,11 +375,17 @@ pub fn Table(comptime Obj: type) type {
         }
 
         pub fn add(t: *Self, kind: Kind, owner: Owner, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
-            if (t.next == std.math.maxInt(u32)) return error.TooMany;
-            const id = t.next;
+            const id = try t.reserve();
             try t.map.put(t.gpa, id, .{ .kind = kind, .owner = owner, .obj = obj });
-            t.next += 1;
             return id;
+        }
+
+        /// The number of an object that is not there yet. A surface or a pipeline takes it when the
+        /// game asks, so the numbers do not depend on what is ready first: a tape needs that.
+        pub fn reserve(t: *Self) error{TooMany}!u32 {
+            if (t.next == std.math.maxInt(u32)) return error.TooMany;
+            defer t.next += 1;
+            return t.next;
         }
 
         /// The entry of `id` when it is of `kind`; null for a stale or wrong handle.
@@ -333,15 +405,13 @@ pub fn Table(comptime Obj: type) type {
             return t.cache.get(key);
         }
 
-        /// Add a pipeline (`kind` compute or render) under `key` (taken: owned by the table from
+        /// Add a pipeline (`kind` compute or render) with the reserved number `id` under `key` (taken: owned by the table from
         /// here, also on error).
-        pub fn addPipeline(t: *Self, kind: Kind, key: []u8, obj: Obj) error{ OutOfMemory, TooMany }!u32 {
+        pub fn addPipeline(t: *Self, id: u32, kind: Kind, key: []u8, obj: Obj) error{OutOfMemory}!void {
             errdefer t.gpa.free(key);
             try t.cache.ensureUnusedCapacity(t.gpa, 1);
-            const id = try t.add(kind, .app, obj);
-            t.map.getPtr(id).?.key = key;
+            try t.map.put(t.gpa, id, .{ .kind = kind, .owner = .app, .obj = obj, .key = key });
             t.cache.putAssumeCapacity(key, id);
-            return id;
         }
 
         /// Free one handle: false when it is stale. A surface frees what it owns first.
@@ -394,29 +464,70 @@ pub fn parseSampler(text: []const u8) SamplerSpec {
     return s;
 }
 
-pub const SlotKind = enum { Uniform, Storage, Texture2d, Sampler };
+pub const SlotKind = enum {
+    Uniform,
+    Storage,
+    Texture2d,
+    Texture2dArray,
+    TextureDepth,
+    Sampler,
+    CompareSampler,
+
+    /// The word of its entry in kind 135.
+    pub fn bound(k: SlotKind) @FieldType(Bound, "kind") {
+        return switch (k) {
+            .Uniform, .Storage => .Buf,
+            .Texture2d, .Texture2dArray, .TextureDepth => .Tex,
+            .Sampler, .CompareSampler => .Samp,
+        };
+    }
+};
 pub const Stages = enum { Vertex, Fragment, Both };
 /// One slot of a group of a render pipeline. `min_size`: of a uniform, or the stride of storage.
 pub const Slot = struct { binding: u32, stages: Stages, kind: SlotKind, min_size: u64 = 0, dynamic: bool = false };
 
-pub const VertexFormat = enum { F32, F32x2, F32x3, F32x4, U32, U8x4Norm };
+pub const VertexFormat = enum { F32, F32x2, F32x3, F32x4, U32, U8x4, U8x4Norm, U16x2, U16x2Norm, I16x2Norm, I16x4Norm };
 pub const Attribute = struct { location: u32, format: VertexFormat, offset: u64 };
 pub const VertexBuffer = struct { stride: u64, instanced: bool, attributes: []Attribute };
-pub const TargetFormat = enum { Screen, Rgba8, Rgba16Float };
-pub const Blend = enum { Replace, Alpha, Add };
+pub const TargetFormat = enum { Screen, Rgba8, Rgba8Srgb, Rgba16Float, Rg11b10Float };
+pub const Blend = enum { Replace, Alpha, Premultiplied, Add };
 pub const Target = struct { format: TargetFormat, blend: Blend };
 pub const Topology = enum { Triangles, TriangleStrip, Lines, Points };
 pub const Cull = enum { None, Back, Front };
 pub const Depth = struct { compare: Compare, write: bool };
+pub const Bias = struct { constant: i32 = 0, slope: f32 = 0 };
 
-/// Kind 134 `body` after its first line (the mark of `boink build`): the lines of
-/// packages/core/Render.roc `shape_text`. The names are slices of the text.
+/// Kind 134 `body`: for each shape the byte length of its WGSL and of its text (U32 each), then
+/// both, with no padding.
+pub const Shapes = struct {
+    body: []const u8,
+
+    pub const One = struct { source: []const u8, text: []const u8 };
+
+    pub fn next(s: *Shapes) error{BadShape}!?One {
+        if (s.body.len == 0) return null;
+        if (s.body.len < 8) return error.BadShape;
+        const source: u64 = std.mem.readInt(u32, s.body[0..4], .little);
+        const text: u64 = std.mem.readInt(u32, s.body[4..8], .little);
+        const rest = s.body[8..];
+        if (source + text > rest.len) return error.BadShape;
+        const split: usize = @intCast(source);
+        const end: usize = @intCast(source + text);
+        s.body = rest[end..];
+        return .{ .source = rest[0..split], .text = rest[split..end] };
+    }
+};
+
+/// One shape: the lines of packages/core/Render.roc `shape_text`. The names are slices of the
+/// text. An empty `fragment` is a pipeline that writes depth only.
 pub const Shape = struct {
     vertex: []const u8 = "",
     fragment: []const u8 = "",
     topology: Topology = .Triangles,
     cull: Cull = .None,
     depth: ?Depth = null,
+    samples: u32 = 1,
+    bias: Bias = .{},
     buffers: []VertexBuffer = &.{},
     targets: []Target = &.{},
     groups: [][]Slot = &.{},
@@ -456,6 +567,10 @@ pub fn parseShape(arena: std.mem.Allocator, text: []const u8) error{ BadShape, O
             s.cull = try word_(Cull, a);
         } else if (eql(u8, head, "depth")) {
             if (!eql(u8, a, "NoDepth")) s.depth = .{ .compare = try word_(Compare, a), .write = eql(u8, w.next() orelse "", "1") };
+        } else if (eql(u8, head, "samples")) {
+            s.samples = try number(u32, a);
+        } else if (eql(u8, head, "bias")) {
+            s.bias = .{ .constant = try number(i32, a), .slope = std.fmt.parseFloat(f32, w.next() orelse "") catch return error.BadShape };
         } else if (eql(u8, head, "buffer")) {
             const step = w.next() orelse "";
             var attrs: std.ArrayList(Attribute) = .empty;
@@ -492,6 +607,7 @@ pub fn parseShape(arena: std.mem.Allocator, text: []const u8) error{ BadShape, O
     s.buffers = buffers.items;
     s.targets = targets.items;
     s.groups = slots;
+    if (s.fragment.len == 0 and s.targets.len > 0) return error.BadShape;
     return s;
 }
 
@@ -509,6 +625,35 @@ pub fn parseBound(line: []const u8) ?Bound {
     const id = n.of(&w);
     const offset = n.of(&w);
     return .{ .kind = kind, .id = id, .offset = offset, .size = n.of(&w) };
+}
+
+/// The text of kind 145: INTO of packages/core/Asset.roc, where the bytes of an upload go. Two forms
+/// are only for hostlib/media, which uploads in parts: `about ID`, and a `rect` with a level at its end.
+pub const Into = union(enum) {
+    /// A buffer or a texture: `gpu.zig` `aboutInto`.
+    about: u32,
+    range: struct { buffer: u32, at: u64 },
+    levels: struct { texture: u32, layer: u32, first: u32, count: u32 },
+    rect: struct { texture: u32, layer: u32, x: u32, y: u32, w: u32, h: u32, mips: bool, level: u32 = 0 },
+};
+
+pub fn parseInto(text: []const u8) error{BadInto}!Into {
+    var it = std.mem.splitScalar(u8, text, ' ');
+    const head = it.first();
+    var n: [8]u64 = undefined;
+    var len: usize = 0;
+    while (it.next()) |x| : (len += 1) {
+        if (len == n.len) return error.BadInto;
+        n[len] = std.fmt.parseInt(u64, x, 10) catch return error.BadInto;
+    }
+    // Only the offset of a range has 64 bits.
+    const is_range = std.mem.eql(u8, head, "range");
+    for (n[0..len], 0..) |x, i| if (x > std.math.maxInt(u32) and !(is_range and i == 1)) return error.BadInto;
+    if (is_range and len == 2) return .{ .range = .{ .buffer = @intCast(n[0]), .at = n[1] } };
+    if (std.mem.eql(u8, head, "about") and len == 1) return .{ .about = @intCast(n[0]) };
+    if (std.mem.eql(u8, head, "levels") and len == 4) return .{ .levels = .{ .texture = @intCast(n[0]), .layer = @intCast(n[1]), .first = @intCast(n[2]), .count = @intCast(n[3]) } };
+    if (std.mem.eql(u8, head, "rect") and len >= 7) return .{ .rect = .{ .texture = @intCast(n[0]), .layer = @intCast(n[1]), .x = @intCast(n[2]), .y = @intCast(n[3]), .w = @intCast(n[4]), .h = @intCast(n[5]), .mips = n[6] == 1, .level = if (len == 8) @intCast(n[7]) else 0 } };
+    return error.BadInto;
 }
 
 // ------------------------------------------------------------------ tests
@@ -582,12 +727,14 @@ test "the pipeline cache keys on the layout and the source" {
     defer t.deinit();
     const src = "@compute @workgroup_size(64) fn a() {} @compute @workgroup_size(64) fn b() {}";
     const ka = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
-    const pa = try t.addPipeline(.pipeline, ka, 1);
+    const pa = try t.reserve();
+    try t.addPipeline(pa, .pipeline, ka, 1);
     const kb = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
     defer gpa.free(kb);
     try testing.expect(t.cached(kb) == null);
     const kb2 = try pipelineKey(gpa, src, "b\n64\n0 rw 4\n");
-    const pb = try t.addPipeline(.pipeline, kb2, 2);
+    const pb = try t.reserve();
+    try t.addPipeline(pb, .pipeline, kb2, 2);
     try testing.expect(pa != pb);
     const again = try pipelineKey(gpa, src, "a\n64\n0 rw 4\n");
     defer gpa.free(again);
@@ -662,21 +809,91 @@ test "kind 131: the text, the byte layout, the status 3 rules" {
     try testing.expectError(error.BadTexture, parseTexture(2, "R8\t1\t1\tapp\tD2\t1\t1\t1\t0"));
 
     const d = try parseTexture((1 << 32) | 1, "Depth32\t5\t1\ttask\tD2\t1\t1\t1\t0");
-    try testing.expect(textureUnsupported(d, 0) == null);
-    try testing.expect(textureUnsupported(d, 4) != null);
+    try testing.expect(textureUnsupported(d, 0, .{}) == null);
+    try testing.expect(textureUnsupported(d, 4, .{}) != null);
     const st = try parseTexture((2 << 32) | 2, "R8\t2\t1\ttask\tD2\t1\t1\t1\t0");
-    try testing.expect(textureUnsupported(st, 0) != null);
+    try testing.expect(textureUnsupported(st, 0, .{}) != null);
     const st2 = try parseTexture((2 << 32) | 2, "Rgba8\t2\t1\ttask\tD2\t1\t1\t1\t0");
-    try testing.expect(textureUnsupported(st2, 0) == null);
+    try testing.expect(textureUnsupported(st2, 0, .{}) == null);
     const ms = try parseTexture((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t2\t0");
-    try testing.expect(textureUnsupported(ms, 0) != null);
+    try testing.expect(textureUnsupported(ms, 0, .{}) != null);
     const ms4 = try parseTexture((2 << 32) | 2, "Rgba8\t4\t1\ttask\tD2\t1\t1\t4\t0");
-    try testing.expect(textureUnsupported(ms4, 0) == null);
+    try testing.expect(textureUnsupported(ms4, 0, .{}) == null);
     const ms32 = try parseTexture((2 << 32) | 2, "Rgba32Float\t4\t1\ttask\tD2\t1\t1\t4\t0");
-    try testing.expect(textureUnsupported(ms32, 0) != null);
+    try testing.expect(textureUnsupported(ms32, 0, .{}) != null);
     const gf = try parseTexture((2 << 32) | 2, "R32Float\t1\t2\ttask\tD2\t1\t1\t1\t1");
-    try testing.expect(textureUnsupported(gf, 16) != null);
-    try testing.expect(textureUnsupported(g, 32) == null);
+    try testing.expect(textureUnsupported(gf, 16, .{}) != null);
+    try testing.expect(textureUnsupported(g, 32, .{}) == null);
+}
+
+test "kind 131: compressed formats, the features and follow!" {
+    const all: Features = .{ .bc = true, .astc = true, .rg11b10 = true };
+    // Levels 8x4, 4x2 and 2x1: 2, 1 and 1 blocks.
+    const bc = try parseTexture((8 << 32) | 4, "Bc7\t1\t3\tapp\tD2\t1\t1\t1\t0");
+    try testing.expectEqual(@as(u64, 64), bc.uploadLen());
+    try testing.expect(textureUnsupported(bc, 64, all) == null);
+    try testing.expect(textureUnsupported(bc, 64, .{ .astc = true, .rg11b10 = true }) != null);
+    const astc = try parseTexture((4 << 32) | 4, "Astc4x4Srgb\t1\t1\tapp\tD2Array\t2\t1\t1\t0");
+    try testing.expectEqual(@as(u64, 32), astc.uploadLen());
+    try testing.expect(textureUnsupported(astc, 32, .{ .bc = true }) != null);
+    const eac = try parseTexture((4 << 32) | 4, "EacRg11\t1\t1\tapp\tD2\t1\t1\t1\t0");
+    try testing.expectEqual(@as(u64, 16), eac.uploadLen());
+    try testing.expect(textureUnsupported(eac, 16, all) == null);
+    try testing.expect(textureUnsupported(eac, 16, .{ .bc = true }) != null);
+    for ([_][]const u8{ "Bc5\t4\t1\tapp\tD2\t1\t1\t1\t0", "Bc5\t2\t1\tapp\tD2\t1\t1\t1\t0", "Bc5\t1\t1\tapp\tD2\t1\t1\t4\t0", "Bc5\t1\t1\tapp\tD3\t1\t4\t1\t0" }) |text| {
+        try testing.expect(textureUnsupported(try parseTexture((4 << 32) | 4, text), 0, all) != null);
+    }
+    // Without the feature this format can still be sampled.
+    const hdr = try parseTexture((4 << 32) | 4, "Rg11b10Float\t1\t1\tapp\tD2\t1\t1\t1\t0");
+    try testing.expect(textureUnsupported(hdr, 64, .{}) == null);
+    const drawn = try parseTexture((4 << 32) | 4, "Rg11b10Float\t5\t1\tapp\tD2\t1\t1\t4\t0");
+    try testing.expect(textureUnsupported(drawn, 0, .{}) != null and textureUnsupported(drawn, 0, all) == null);
+
+    const f = try parseTexture(0, "Screen\t4\t1\tsurface 6\tD2\t1\t1\t4\t0\t6 0.5");
+    try testing.expectEqualStrings("Rgba8", f.info().name);
+    try testing.expectEqual(Follow{ .surface = 6, .scale = 0.5 }, f.follow.?);
+    try testing.expect(f.follow.?.size(9) == 4 and f.follow.?.size(1) == 1);
+    try testing.expectEqual(@as(u32, 28), (Follow{ .surface = 6, .scale = 0.29 }).size(100));
+    try testing.expectEqual(@as(u32, std.math.maxInt(u32)), (Follow{ .surface = 6, .scale = 1e30 }).size(100));
+    try testing.expectError(error.BadTexture, parseTexture((4 << 32) | 4, "Screen\t4\t1\tapp\tD2\t1\t1\t1\t0"));
+    for ([_][]const u8{ "6", "6 0", "6 -1", "6 nan", "6 inf", "x 1" }) |tail| {
+        var buf: [96]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buf, "Rgba8\t4\t1\tsurface 6\tD2\t1\t1\t1\t0\t{s}", .{tail});
+        try testing.expectError(error.BadTexture, parseTexture(0, text));
+    }
+}
+
+test "kind 145: where an upload goes" {
+    try testing.expectEqual(Into{ .range = .{ .buffer = 7, .at = 0x1_0000_0004 } }, try parseInto("range 7 4294967300"));
+    try testing.expectEqual(Into{ .levels = .{ .texture = 7, .layer = 1, .first = 2, .count = 3 } }, try parseInto("levels 7 1 2 3"));
+    try testing.expectEqual(Into{ .rect = .{ .texture = 7, .layer = 1, .x = 2, .y = 3, .w = 4, .h = 5, .mips = true } }, try parseInto("rect 7 1 2 3 4 5 1"));
+    try testing.expectEqual(Into{ .rect = .{ .texture = 7, .layer = 1, .x = 2, .y = 3, .w = 4, .h = 5, .mips = false, .level = 9 } }, try parseInto("rect 7 1 2 3 4 5 0 9"));
+    try testing.expectEqual(Into{ .about = 7 }, try parseInto("about 7"));
+    for ([_][]const u8{ "", "range 7", "levels 7 1 2", "rect 7 1 2 3 4 5", "rect 7 1 2 3 4 5 0 9 9", "about", "about 7 7", "levels 4294967296 1 2 3", "range x 0" }) |bad| try testing.expectError(error.BadInto, parseInto(bad));
+}
+
+test "kind 134: the shapes of a body and the new words of a shape" {
+    var s: Shapes = .{ .body = &[_]u8{ 2, 0, 0, 0, 1, 0, 0, 0 } ++ "abc" ++ [_]u8{ 0, 0, 0, 0, 2, 0, 0, 0 } ++ "de" };
+    const a = (try s.next()).?;
+    try testing.expect(std.mem.eql(u8, a.source, "ab") and std.mem.eql(u8, a.text, "c"));
+    const b = (try s.next()).?;
+    try testing.expect(b.source.len == 0 and std.mem.eql(u8, b.text, "de"));
+    try testing.expect(try s.next() == null);
+    for ([_][]const u8{ &.{ 1, 0, 0 }, &.{ 1, 0, 0, 0, 0, 0, 0, 0 }, &.{ 255, 255, 255, 255, 255, 255, 255, 255, 0 } }) |bad| {
+        var x: Shapes = .{ .body = bad };
+        try testing.expectError(error.BadShape, x.next());
+    }
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const n = try parseShape(arena.allocator(), "vertex\tvs\nfragment\tfs\ndepth\tGreaterEqual\t0\nsamples\t4\nbias\t-2\t1.5\nbuffer\t8\tPerVertex\t0:I16x4Norm:0\ntarget\tRg11b10Float\tPremultiplied\ngroup\nslot\t0\tFragment\tTexture2dArray\nslot\t1\tFragment\tTextureDepth\nslot\t2\tFragment\tCompareSampler\ngroup\ngroup\nslot\t0\tBoth\tStorage\t4");
+    try testing.expect(n.samples == 4 and n.bias.constant == -2 and n.bias.slope == 1.5 and n.depth.?.compare == .GreaterEqual);
+    try testing.expect(n.targets[0].format == .Rg11b10Float and n.targets[0].blend == .Premultiplied);
+    try testing.expect(n.groups[0][0].kind == .Texture2dArray and n.groups[0][1].kind == .TextureDepth and n.groups[0][2].kind == .CompareSampler);
+    try testing.expect(n.groups.len == 3 and n.groups[1].len == 0);
+    try testing.expect((try parseShape(arena.allocator(), "vertex\tvs\nfragment\t")).fragment.len == 0);
+    try testing.expectError(error.BadShape, parseShape(arena.allocator(), "fragment\t\ntarget\tRgba8\tReplace"));
+    try testing.expectError(error.BadShape, parseShape(arena.allocator(), "bias\t1"));
 }
 
 test "halve: the mean of 2 by 2 texels, clamped at the edge, sRGB in linear light" {

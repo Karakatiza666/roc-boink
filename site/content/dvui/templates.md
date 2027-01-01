@@ -42,7 +42,7 @@ init! = |_args, _ctx| { name: "", plan: "Free", news: False, volume: 5, tab: "yo
 |---|---|
 | Boxes | `window`, `row`, `column`, `flow`, `grid`, `stack`, `scroll`, `split`, `form`, `spacer`, `separator` |
 | Text | `label`, `span`, `text_link` |
-| Controls | `button`, `text_input`, `text_area`, `checkbox`, `toggle`, `slider`, `range`, `select`, `radio_group`, `option`, `color_picker`, `field` |
+| Controls | `button`, `text_input`, `text_area`, `code_editor`, `checkbox`, `toggle`, `slider`, `range`, `select`, `radio_group`, `option`, `color_picker`, `field` |
 | Navigation and overlays | `tabs`, `tab`, `menu_bar`, `menu`, `menu_item`, `context_menu`, `dialog`, `popover`, `overlay_body`, `expander`, `toasts` |
 | Data | `table`, `table_head`, `th`, `tr`, `tree_view`, `tree_row`, `plot`, `progress`, `reorder` |
 | Pictures | `image`, `icon`, `canvas`, `animate` |
@@ -98,7 +98,7 @@ init! = |_args, _ctx| { names: ["Ada", "Grace"], newest_first: False }
 
 | Bind | Elements | Type of the field |
 |---|---|---|
-| `bind:value` | `text_input`, `text_area` | `Str` |
+| `bind:value` | `text_input`, `text_area`, `code_editor` | `Str` |
 | `bind:value` | `slider` | `F64` |
 | `bind:checked` | `checkbox`, `toggle` | `Bool` |
 | `bind:selected` | `select`, `radio_group`, `tabs` | `Str`, the `key` of the choice |

@@ -1,5 +1,5 @@
 //! The boink plugin platform's host (PL1): the runner that boink builds from an app's
-//! `Build.roc`. It moves protocol lines (zig/boink/src/plugin.zig) between boink and the
+//! `Build.roc`. It moves protocol lines and raw bytes (zig/boink/src/plugin.zig) between boink and the
 //! Roc side (platforms/plugin/main.roc), gives Roc its memory, and ends the runner with
 //! one reply line when Roc crashes or when the memory limit is reached.
 //!
@@ -15,6 +15,9 @@
 //! | `crash` in a hook, an overflow | `{"ok":false,"crash":"<roc's text>"}`        | 3    |
 //! | more live memory than mem_max  | `{"ok":false,"limit":"memory"}`              | 4    |
 //!
+//! The host itself answers a line `{"op":"pack",..}`: it runs an encoder of asset packs
+//! (hostlib/pack/tool.zig) on the bytes after the line, and replies with one blob.
+//!
 //! boink sets the time and output limits per request and stops the runner by its PID.
 //!
 //! The web's export platform (platforms/web/export.roc) has this host too, through
@@ -23,6 +26,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const abi = @import("roc_platform_abi.zig");
 const sys = @import("sys.zig");
+const pack_tool = @import("pack_tool");
 
 /// A panic of the host (a bug here, not in a plugin): the same as a crash, so boink reports it.
 pub const panic = std.debug.FullPanic(struct {
@@ -172,6 +176,27 @@ export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
     fail("crash", b[0..l], 3);
 }
 
+/// The memory of the runner for Zig code. A block of `alloc` has the alignment 16, so a larger one
+/// is made with room before it, and the start of the block lies just before the memory.
+const zig_memory: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{ .alloc = zAlloc, .resize = zResize, .remap = zRemap, .free = zFree } };
+
+fn zAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    const ahead = @max(alignment.toByteUnits(), header);
+    const block = alloc(len + ahead);
+    const at = std.mem.alignForward(usize, @intFromPtr(block) + @sizeOf(usize), ahead);
+    @as(*[*]u8, @ptrFromInt(at - @sizeOf(usize))).* = block;
+    return @ptrFromInt(at);
+}
+fn zResize(_: *anyopaque, memory: []u8, _: std.mem.Alignment, len: usize, _: usize) bool {
+    return len <= memory.len;
+}
+fn zRemap(_: *anyopaque, _: []u8, _: std.mem.Alignment, _: usize, _: usize) ?[*]u8 {
+    return null;
+}
+fn zFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    dealloc(@as(*[*]u8, @ptrFromInt(@intFromPtr(memory.ptr) - @sizeOf(usize))).*);
+}
+
 fn hAlloc(_: *abi.RocHost, len: usize, alignment: usize) callconv(.c) *anyopaque {
     return roc_alloc(len, alignment);
 }
@@ -201,7 +226,7 @@ var host: abi.RocHost = .{
     .roc_crashed = hCrashed,
 };
 
-// ---- the lines ----
+// ---- the lines and the bytes ----
 
 /// Bytes read from stdin and not yet given to Roc; lives in `alloc`'s memory.
 var in_buf: [*]u8 = undefined;
@@ -212,9 +237,12 @@ var in_eof = false;
 export fn roc_read_line() callconv(.c) abi.RocStr {
     while (true) {
         if (std.mem.indexOfScalar(u8, in_buf[0..in_len], '\n')) |nl| {
+            if (std.mem.startsWith(u8, in_buf[0..nl], pack_line)) {
+                answerPack(nl);
+                continue;
+            }
             const line = abi.RocStr.fromSlice(in_buf[0..nl], &host);
-            std.mem.copyForwards(u8, in_buf[0 .. in_len - nl - 1], in_buf[nl + 1 .. in_len]);
-            in_len -= nl + 1;
+            dropInput(nl + 1);
             return line;
         }
         if (in_eof) {
@@ -238,6 +266,69 @@ export fn roc_read_line() callconv(.c) abi.RocStr {
     }
 }
 
+/// Removes the first `n` bytes of `in_buf`.
+fn dropInput(n: usize) void {
+    std.mem.copyForwards(u8, in_buf[0 .. in_len - n], in_buf[n..in_len]);
+    in_len -= n;
+}
+
+const Bytes = abi.RocListWith(u8, false);
+
+export fn roc_read_bytes(len: u64) callconv(.c) Bytes {
+    if (len > mem_max) fail("limit", "memory", 4);
+    var list = Bytes.allocate(@intCast(len), &host);
+    if (len > 0) list.length = readBytes(list.elements_ptr.?[0..@intCast(len)]);
+    return list;
+}
+
+/// Fills `out` from the input. Less only at its end.
+fn readBytes(out: []u8) usize {
+    // What came with the line, then the rest with no copy.
+    var have = @min(in_len, out.len);
+    @memcpy(out[0..have], in_buf[0..have]);
+    dropInput(have);
+    while (have < out.len and !in_eof) {
+        const n = sys.read(out[have..]);
+        if (n <= 0) in_eof = true else have += @intCast(n);
+    }
+    return have;
+}
+
+/// How boink writes a request for an encoder (zig/boink/src/plugin.zig `PackRequest`).
+const pack_line = "{\"op\":\"pack\",";
+
+/// Runs the encoder of the request in the first `line_len` bytes of the input.
+fn answerPack(line_len: usize) void {
+    var arena_state: std.heap.ArenaAllocator = .init(zig_memory);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Request = struct { args: []const []const u8, blobs: [1]usize };
+    const parsed = std.json.parseFromSliceLeaky(Request, arena, in_buf[0..line_len], .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    dropInput(line_len + 1);
+    const request = parsed catch return refusePack("The plugin runner cannot read the `pack` request.");
+    if (request.blobs[0] > mem_max) fail("limit", "memory", 4);
+    const input = arena.alloc(u8, request.blobs[0]) catch fail("limit", "memory", 4);
+    _ = readBytes(input);
+    const output = pack_tool.run(arena, request.args, input) catch |e| return switch (e) {
+        error.OutOfMemory => fail("limit", "memory", 4),
+        error.Unknown => refusePack("The plugin runner has no encoder with these arguments."),
+        error.OtherForm => refusePack(std.fmt.comptimePrint("The host reads form {d} of the input of its encoders, and the package gltf writes another one. Take host and package from one release, or build the host again: zig build host boink plugin-host", .{pack_tool.form})),
+        error.BadInput => refusePack("The input of the encoder does not have the form of hostlib/pack/tool.zig."),
+    };
+    var buf: [64]u8 = undefined;
+    sys.write(.stdout, std.fmt.bufPrint(&buf, "{{\"ok\":true,\"blobs\":[{d}]}}\n", .{output.len}) catch unreachable);
+    sys.write(.stdout, output);
+}
+
+fn refusePack(comptime text: []const u8) void {
+    sys.write(.stdout, "{\"ok\":false,\"error\":\"" ++ text ++ "\"}\n");
+}
+
+export fn roc_write_bytes(bytes: Bytes) callconv(.c) void {
+    sys.write(.stdout, bytes.items());
+    bytes.decref(&host);
+}
+
 export fn roc_write_line(s: abi.RocStr) callconv(.c) void {
     sys.write(.stdout, s.asSlice());
     sys.write(.stdout, "\n");
@@ -247,7 +338,7 @@ export fn roc_write_line(s: abi.RocStr) callconv(.c) void {
 extern fn roc_plugin_main(version: u32) callconv(.c) i32;
 
 /// The protocol version that boink and this host speak (zig/boink/src/plugin.zig).
-const protocol = 1;
+const protocol = 2;
 
 /// The entry of Zig's start code on Linux and macOS. (A test binary has the test runner's
 /// entry.)
@@ -286,6 +377,17 @@ test "stackSize: 8 MiB at least, or the soft limit" {
     try std.testing.expectEqual(@as(usize, 8 << 20), stackSize(4 << 20));
     try std.testing.expectEqual(@as(usize, 64 << 20), stackSize(64 << 20));
     try std.testing.expectEqual(@as(usize, (64 << 20) + (64 << 10)), stackSize((64 << 20) + 1));
+}
+
+test "zig_memory: each alignment, and all bytes back" {
+    const before = live;
+    for ([_]std.mem.Alignment{ .@"1", .@"16", .@"32", .@"64" }) |a| for ([_]usize{ 1, 100, 70_000 }) |len| {
+        const p = zig_memory.rawAlloc(len, a, 0).?;
+        try std.testing.expect(a.check(@intFromPtr(p)));
+        @memset(p[0..len], 1);
+        zig_memory.rawFree(p[0..len], a, 0);
+    };
+    try std.testing.expectEqual(before, live);
 }
 
 test "the allocator: classes, reuse, large blocks, live bytes" {

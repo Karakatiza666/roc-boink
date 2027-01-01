@@ -21,7 +21,7 @@
 const std = @import("std");
 const os = @import("os.zig");
 const sys = os.sys;
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const jar = @import("jar");
 const Io = std.Io;
 const Waiter = completion.Waiter;
@@ -57,6 +57,10 @@ pub const Request = struct {
     url: []const u8,
     headers: []const Header = &.{},
     body: []const u8 = &.{},
+    /// The directive `boink-file`: the host turns it into `body` or `body_file`.
+    file: ?FilePart = null,
+    /// A body that the worker reads from disk, in place of `body`.
+    body_file: ?BodyFile = null,
     /// 0: no timeout. Counted from `submit`, including the time queued.
     timeout_ms: u64 = 30_000,
     /// A smaller body limit than `Options.max_body` (0: that one). The kind-1 text gives it
@@ -67,13 +71,14 @@ pub const Request = struct {
 
     /// Parse the kind-1 text of `Io.call!` (DESIGN.md 5.3): `"METHOD URL\nname\tvalue\n..."`.
     /// `headers` is filled from `header_buf` (slices of `text`); too many headers is an error.
-    pub fn parse(text: []const u8, body: []const u8, timeout_ms: u64, header_buf: []Header) error{ BadRequestLine, TooManyHeaders, BadHeader, FileBodyNotOnDvui }!Request {
+    pub fn parse(text: []const u8, body: []const u8, timeout_ms: u64, header_buf: []Header) error{ BadRequestLine, TooManyHeaders, BadHeader }!Request {
         var lines = std.mem.splitScalar(u8, text, '\n');
         const first = lines.first();
         const sp = std.mem.indexOfScalar(u8, first, ' ') orelse return error.BadRequestLine;
         var n: usize = 0;
         var max_body: usize = 0;
         var credentials = false;
+        var file: ?FilePart = null;
         while (lines.next()) |line| {
             if (line.len == 0) continue;
             const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.BadHeader;
@@ -81,21 +86,54 @@ pub const Request = struct {
                 max_body = std.fmt.parseInt(usize, line[tab + 1 ..], 10) catch return error.BadHeader;
                 continue;
             }
-            // Any other `boink-` name is a directive of core `Http` (rule H6), never sent. The
-            // DVUI host does not apply them yet (0.0.5): `boink-file` fails the request,
-            // `boink-redirect` and `boink-init` are ignored; `boink-credentials` `include` takes the jar.
+            // Any other `boink-` name is a directive of core `Http` (rule H6), never sent:
+            // `boink-file` gives the body, `boink-credentials` `include` takes the jar;
+            // the DVUI host ignores `boink-redirect` and `boink-init`.
             if (std.mem.startsWith(u8, line[0..tab], "boink-")) {
                 if (std.mem.eql(u8, line[0..tab], "boink-credentials")) credentials = std.mem.eql(u8, line[tab + 1 ..], "include");
-                if (std.mem.eql(u8, line[0..tab], "boink-file")) return error.FileBodyNotOnDvui;
+                if (std.mem.eql(u8, line[0..tab], "boink-file")) file = try FilePart.parse(line[tab + 1 ..]);
                 continue;
             }
             if (n == header_buf.len) return error.TooManyHeaders;
             header_buf[n] = .{ .name = line[0..tab], .value = line[tab + 1 ..] };
             n += 1;
         }
-        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .timeout_ms = timeout_ms, .max_body = max_body, .credentials = credentials };
+        return .{ .method = first[0..sp], .url = first[sp + 1 ..], .headers = header_buf[0..n], .body = body, .file = file, .timeout_ms = timeout_ms, .max_body = max_body, .credentials = credentials };
     }
 };
+
+/// `boink-file`: the picked file `id` (`Http.file_body`), or `len` bytes of it from
+/// byte `start` (`Http.file_part_body`).
+pub const FilePart = struct {
+    id: u64,
+    start: u64 = 0,
+    /// Null: the whole file.
+    len: ?u64 = null,
+
+    /// `ID`, or `ID\tSTART\tLEN`.
+    pub fn parse(value: []const u8) error{BadHeader}!FilePart {
+        var it = std.mem.splitScalar(u8, value, '\t');
+        var part: FilePart = .{ .id = try number(it.first()) };
+        if (it.next()) |start| {
+            part.start = try number(start);
+            part.len = try number(it.next() orelse return error.BadHeader);
+        }
+        return if (it.next() == null) part else error.BadHeader;
+    }
+
+    fn number(text: []const u8) error{BadHeader}!u64 {
+        return std.fmt.parseInt(u64, text, 10) catch error.BadHeader;
+    }
+
+    /// The bytes of a file of `size` bytes that are the body: a part ends at the end of
+    /// the file, as the web's `slice`.
+    pub fn within(part: FilePart, size: u64) struct { start: u64, len: u64 } {
+        const start = @min(part.start, size);
+        return .{ .start = start, .len = @min(part.len orelse size, size - start) };
+    }
+};
+
+pub const BodyFile = struct { path: []const u8, start: u64, len: u64 };
 
 pub const OpId = u64;
 
@@ -108,6 +146,7 @@ const Op = struct {
     std_headers: std.http.Client.Request.Headers = .{},
     extra: []const Header,
     body: []u8,
+    body_file: ?BodyFile = null,
     deadline_ns: u64, // 0: none
     max_body: usize = 0, // 0: `Options.max_body`
     credentials: bool = false,
@@ -202,6 +241,7 @@ pub const Http = struct {
         op.method = methodFromString(req.method) orelse return error.UnsupportedMethod;
         op.url = try a.dupe(u8, req.url);
         op.body = try a.dupe(u8, req.body);
+        if (req.body_file) |f| op.body_file = .{ .path = try a.dupe(u8, f.path), .start = f.start, .len = f.len };
         var extra: std.ArrayList(Header) = .empty;
         for (req.headers) |hd| {
             const name = try a.dupe(u8, hd.name);
@@ -373,8 +413,9 @@ pub const Http = struct {
         const uri = try std.Uri.parse(url);
         if (std.ascii.eqlIgnoreCase(uri.scheme, "https")) try h.ensureCa();
         const body: []const u8 = if (bodyless) &.{} else op.body;
+        const body_file = if (bodyless) null else op.body_file;
         const has_body = method.requestHasBody();
-        if (!has_body and body.len != 0) return error.BodyNotAllowedForMethod;
+        if (!has_body and (body.len != 0 or body_file != null)) return error.BodyNotAllowedForMethod;
 
         // The headers of this hop: a body dropped by a redirect takes its `content-*` headers; the
         // jar's cookies join them, unless the app set a `cookie` header of its own.
@@ -406,7 +447,9 @@ pub const Http = struct {
             };
             req.deinit();
         }
-        if (has_body) try req.sendBodyComplete(@constCast(body)) else try req.sendBodiless();
+        if (body_file) |f| {
+            try h.sendFile(&req, f);
+        } else if (has_body) try req.sendBodyComplete(@constCast(body)) else try req.sendBodiless();
 
         var response = try req.receiveHead(&.{});
 
@@ -460,6 +503,27 @@ pub const Http = struct {
         op.status = status_code;
         ok = true;
         return null;
+    }
+
+    /// Send `f.len` bytes of the file from `f.start` as the body, a chunk at a time.
+    fn sendFile(h: *Http, req: *std.http.Client.Request, f: BodyFile) !void {
+        const io_ = h.threaded.io();
+        const file = try Io.Dir.cwd().openFile(io_, f.path, .{});
+        defer file.close(io_);
+        req.transfer_encoding = .{ .content_length = f.len };
+        var body = try req.sendBodyUnflushed(&.{});
+        var chunk: [64 * 1024]u8 = undefined;
+        var sent: u64 = 0;
+        while (sent < f.len) {
+            const want: usize = @intCast(@min(chunk.len, f.len - sent));
+            const got = try file.readPositionalAll(io_, chunk[0..want], f.start + sent);
+            // The file is shorter than when it was picked.
+            if (got < want) return error.FileTruncated;
+            try body.writer.writeAll(chunk[0..got]);
+            sent += got;
+        }
+        try body.end();
+        try req.connection.?.flush();
     }
 
     // ---------------------------------------------------------------- CA bundle
@@ -587,7 +651,20 @@ test "parse the kind-1 request text" {
     try std.testing.expect(d.credentials);
     try std.testing.expect((try Request.parse("GET http://a\nboink-credentials\tinclude", "", 0, &hb)).credentials);
     try std.testing.expect(!(try Request.parse("GET http://a\nboink-credentials\tomit", "", 0, &hb)).credentials);
-    try std.testing.expectError(error.FileBodyNotOnDvui, Request.parse("POST http://a\nboink-file\t3", "", 0, &hb));
+}
+
+test "boink-file: the whole file or a part, and the length of the body" {
+    var hb: [4]Header = undefined;
+    const whole = (try Request.parse("POST http://a\nboink-file\t3", "", 0, &hb)).file.?;
+    try std.testing.expectEqual(FilePart{ .id = 3 }, whole);
+    try std.testing.expectEqual(100, whole.within(100).len);
+    const part = (try Request.parse("POST http://a\nboink-file\t3\t10\t20", "", 0, &hb)).file.?;
+    try std.testing.expectEqual(FilePart{ .id = 3, .start = 10, .len = 20 }, part);
+    try std.testing.expectEqual(20, part.within(100).len);
+    try std.testing.expectEqual(5, part.within(15).len);
+    try std.testing.expectEqual(0, part.within(4).len);
+    for ([_][]const u8{ "x", "3\t1", "3\t1\t2\t9", "3\t-1\t2" }) |bad|
+        try std.testing.expectError(error.BadHeader, FilePart.parse(bad));
 }
 
 test "resolve a location" {

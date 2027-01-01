@@ -171,6 +171,9 @@ struct Info {
     top: bool,
     /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
     quiet: bool,
+    /// The spec host with a tape: the sheet of the tape for the kind 149 that runs.
+    #[cfg(feature = "spec")]
+    taped_sheet: Vec<u8>,
 }
 
 struct KeyEntry {
@@ -299,7 +302,20 @@ const TAG_XFER: u64 = 1 << 60;
 const TAG_LOCK: u64 = 1 << 59;
 /// A GPU handle of owner `Task` (kinds 122, 123, 131; `gpu_compute.rs`).
 const TAG_GPU: u64 = 1 << 58;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU;
+/// The watch of changed assets of a scope (kind 146, `media.rs`).
+const TAG_MEDIA: u64 = 1 << 56;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU | TAG_MEDIA;
+// Each bit, and each owner of completions below `u64::MAX`, is used once.
+const _: () = {
+    assert!((TAG_MASK | crate::gpu_compute::SENT).count_ones() == 7);
+    let owners = [crate::store::PICK_TASK, crate::store::WRITE_TASK, crate::store::WATCH_TASK, crate::jobs::JOB_TASK, crate::game::TASK, crate::media::GPU_TASK];
+    let (mut i, mut seen) = (0, 0u64);
+    while i < owners.len() {
+        seen |= 1 << (u64::MAX - owners[i]);
+        i += 1;
+    }
+    assert!(seen.count_ones() as usize == owners.len());
+};
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]
@@ -360,6 +376,10 @@ struct State {
     /// Prints go through the writer thread (`--boink-run`, the window; R16), not straight
     /// to stdout (the script drivers, whose own output is on stdout).
     async_print: bool,
+    /// A window app: it has a pointer to lock.
+    windowed: bool,
+    /// The scopes that watch for changed assets (kind 146).
+    media_scopes: std::collections::HashSet<u64>,
     // WebSockets (simulation).
     ws_rules: Vec<WsRule>,
     sim_conns: Vec<SimConn>,
@@ -377,6 +397,8 @@ struct State {
     /// The timers of delayed awaits (RT14): the pending block and its time on the
     /// scheduler's clock (ns; 0 before the scheduler runs).
     delays: Vec<(u64, u64)>,
+    /// The `Notify` posts that wait for their time, on the same clock.
+    notifications: hostio::notify::Schedule,
 }
 
 struct Global(UnsafeCell<Option<State>>);
@@ -429,6 +451,8 @@ impl State {
             pending: Vec::new(),
             misuse: 0,
             async_print: false,
+            windowed: false,
+            media_scopes: Default::default(),
             ws_rules: Vec::new(),
             sim_conns: Vec::new(),
             sim_next: 1,
@@ -442,6 +466,7 @@ impl State {
             sim_watches: Vec::new(),
             sim_spawns: Vec::new(),
             delays: Vec::new(),
+            notifications: Default::default(),
         }
     }
 }
@@ -540,6 +565,12 @@ pub fn command(w: &[String]) -> bool {
                 seed = e.parse().unwrap_or(seed);
             }
             enable_sim(seed);
+            true
+        }
+        #[cfg(feature = "spec")]
+        "upload-room" => {
+            let Some(n) = num(1).filter(|_| w.len() == 2) else { return bad_usage("upload-room BYTES") };
+            crate::media::spec_room(n as i64);
             true
         }
         "advance" => {
@@ -687,6 +718,7 @@ pub fn enable_real_as(waker: completion::Waker, window: bool, async_print: bool)
     s.t0 = sched::now();
     s.real_trace = std::env::var("BOINK_TRACE").is_ok_and(|v| !v.is_empty() && v != "0");
     s.async_print = async_print;
+    s.windowed = window;
     let q = completion::Queue::new(waker);
     hostio::start(q.clone(), window);
     s.queue = Some(q);
@@ -761,7 +793,7 @@ pub fn wait_bound() -> Option<u64> {
     if ts().queue.as_ref().is_some_and(|q| q.has_items()) || view::task_starts_pending() {
         return Some(0);
     }
-    [sched::next_deadline(), next_delay(), crate::jobs::next_deadline()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
+    [sched::next_deadline(), next_delay(), ts().notifications.next(), crate::jobs::next_deadline()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
 }
 
 /// One loop turn of the real host: start mounted task nodes, wait at most `max_ns` for
@@ -781,6 +813,7 @@ pub fn real_turn(max_ns: u64) {
     drain();
     crate::jobs::expire(sched::now());
     fire_delays(sched::now());
+    fire_notifications(sched::now());
     sched::turn();
     ts().turn_no += 1;
     crate::gpu_compute::end_turn();
@@ -796,7 +829,7 @@ fn real_settle() {
         start_mounted();
         drain();
         if sched::runnable() == 0 && sched::yielded() == 0 {
-            if view::task_starts_pending() {
+            if view::task_starts_pending() || tape_wake() {
                 continue;
             }
             break;
@@ -855,6 +888,13 @@ fn drain() {
         }
         if c.task == store::WATCH_TASK {
             store::external_changed();
+            continue;
+        }
+        // Parts of uploads wait for the GPU.
+        if c.task == crate::media::GPU_TASK {
+            if let Some(m) = crate::media::loaded() {
+                m.pump(crate::gpu_compute::upload);
+            }
             continue;
         }
         // A mapped slab of the frame loop: `game::pump` takes it.
@@ -1178,6 +1218,7 @@ pub fn deinit() {
         roc::decref_fn(f);
     }
     s.delays.clear();
+    s.notifications.clear();
     if mode() == Mode::Record {
         return;
     }
@@ -1185,6 +1226,8 @@ pub fn deinit() {
         sched::deinit();
     }
     crate::jobs::deinit();
+    // Before the GPU goes: the saves that were asked for are finished.
+    crate::media::shutdown();
     crate::game::shutdown();
     crate::gpu_compute::shutdown();
     let s = ts();
@@ -1202,6 +1245,9 @@ fn settle() {
         start_mounted();
         let due = sched::next_deadline().is_some_and(|d| d <= ts().vnow);
         if sched::runnable() == 0 && sched::yielded() == 0 && !due {
+            if tape_wake() {
+                continue;
+            }
             break;
         }
         if turns >= MAX_TURNS {
@@ -1224,7 +1270,8 @@ fn advance(by: u64) {
     loop {
         let d_delay = next_delay();
         let d_job = crate::jobs::next_deadline();
-        let Some(d) = [sched::next_deadline(), d_delay, d_job].into_iter().flatten().min() else { break };
+        let d_notify = ts().notifications.next();
+        let Some(d) = [sched::next_deadline(), d_delay, d_job, d_notify].into_iter().flatten().min() else { break };
         if d > target {
             break;
         }
@@ -1235,6 +1282,9 @@ fn advance(by: u64) {
         }
         if d_job == Some(d) {
             crate::jobs::expire(d);
+        }
+        if d_notify == Some(d) {
+            fire_notifications(d);
         }
         settle();
     }
@@ -1461,6 +1511,8 @@ fn start_task_as(block: u64, key: &str, task: RocErasedCallable, act: Option<(en
         writes,
         top,
         quiet,
+        #[cfg(feature = "spec")]
+        taped_sheet: Vec::new(),
     }));
     s.live.push(i);
     if block != 0 {
@@ -1525,6 +1577,8 @@ pub fn spawn_child(task: RocErasedCallable) -> u64 {
         writes: c.writes,
         top: c.top,
         quiet: false,
+        #[cfg(feature = "spec")]
+        taped_sheet: Vec::new(),
     }));
     s.live.push(i);
     if inf(i).env_block != 0 {
@@ -1722,7 +1776,11 @@ pub fn apply_queued() {
 fn after_write() {
     let s = ts();
     s.woke_epoch = engine::epoch();
-    let ps = std::mem::take(&mut s.parked);
+    wake_parked();
+}
+
+fn wake_parked() {
+    let ps = std::mem::take(&mut ts().parked);
     for (id, seq) in ps {
         sched::wake_if(id, seq);
     }
@@ -1972,6 +2030,23 @@ fn digest(alg: &str, bytes: &[u8]) -> Answer {
     answer(200, out.len() as u64, b"", &out)
 }
 
+/// The largest count of kind 4.
+const RANDOM_MAX: u64 = 65536;
+
+/// Kind 4 (`Io.random_bytes!`): `num` bytes of the operating system's random source, real ones
+/// in the simulation too.
+fn random_bytes(num: u64) -> hostio::files::Answer {
+    let failed = |why: &str| (6, 0, why.into(), Vec::new());
+    if num > RANDOM_MAX {
+        return failed("more than 65536 random bytes");
+    }
+    let mut out = vec![0; num as usize];
+    match getrandom::fill(&mut out) {
+        Ok(()) => (200, num, Vec::new(), out),
+        Err(_) => failed("no random source"),
+    }
+}
+
 /// Kinds 70 to 77, 83 and 84 (`store.rs`). A read answers at once. A write (71, 72, 75, 76)
 /// of the local area on the real host answers when its file is written (the task waits for
 /// the turn's flush: 200, 8 for a full disk or quota, 6 for any other failure); elsewhere
@@ -2145,6 +2220,88 @@ fn print_real(stderr: bool, text: &str) {
 
 /// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
 pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
+    #[cfg(feature = "spec")]
+    if mode() != Mode::Record && crate::tape::has(kind) && crate::tape::present() {
+        return taped_call(kind, num, a);
+    }
+    host_call(kind, num, a)
+}
+
+/// A call of the spec host with a tape: the answer that a replay gives (tape.rs), in its order.
+#[cfg(feature = "spec")]
+fn taped_call(kind: u32, num: u64, a: &mut Args) -> Answer {
+    use crate::tape::{self, Form};
+    let play = |f: &mut dyn FnMut(&mut tape::Player<tape::Wait>)| tape::with(f).expect("a tape plays");
+    let i = current_info();
+    let (mut number, mut form, mut given) = (0, Form::Taped, None);
+    play(&mut |p| {
+        number = p.ask(kind);
+        (form, given) = (p.form(number), p.answer(number));
+    });
+    let mut own = wait_status(false);
+    if form == Form::Taped {
+        a.release();
+    } else {
+        let text = if kind == 143 { a.text() } else { String::new() };
+        if let Some(i) = i {
+            inf(i).taped_sheet = given.as_ref().filter(|_| kind == 149).map_or(Vec::new(), |t| t.body.clone());
+        }
+        own = host_call(kind, num, a);
+        play(&mut |p| p.own(number, kind, num, &text, (own.status, own.num, own.text.as_slice(), own.body.as_slice())));
+    }
+    let mut now = None;
+    play(&mut |p| now = p.now(number));
+    if now.is_none() {
+        if i.is_none() {
+            play(&mut |p| p.differ(format!("call {number} of the game, of kind {kind}, is not at its place on the tape")));
+        }
+        // Park until the tape is at the answer.
+        let waited = i.is_some_and(|i| {
+            let Some(seq) = sched::begin_wait() else { return false };
+            play(&mut |p| p.wait(number, (inf(i).id, seq)));
+            sched::end_wait()
+        });
+        if !waited {
+            play(&mut |p| p.forget(number));
+            return own;
+        }
+    }
+    let taped = given.expect("the tape has the answer that it gave");
+    if form == Form::Own {
+        return own;
+    }
+    if kind == 137 && !tape::within(&taped.text, own.text.as_slice()) {
+        play(&mut |p| p.note("this GPU has lower limits or fewer formats than that of the recording".into()));
+        return own;
+    }
+    // Its file is of this host, and `text_call` gave it the boxes of the tape.
+    if kind == 149 && own.status == 200 && taped.status == 200 {
+        return own;
+    }
+    unsafe {
+        own.text.decref(host());
+        own.body.decref(host());
+    }
+    answer(taped.status, taped.num, &taped.text, &taped.body)
+}
+
+/// No task can run: the next answer of the tape goes to its task. False: the tape waits for a turn,
+/// for a call, or for an answer of this host.
+fn tape_wake() -> bool {
+    #[cfg(feature = "spec")]
+    if let Some(Some((task, seq))) = crate::tape::with(|p| p.wake()) {
+        sched::wake_if(task, seq);
+        return true;
+    }
+    #[cfg(feature = "spec")]
+    if !ts().parked.is_empty() && crate::tape::with(|p| p.looks()) == Some(true) {
+        wake_parked();
+        return true;
+    }
+    false
+}
+
+fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
     if kind == 0 {
         return answer(0, 0, b"", b"");
     }
@@ -2198,6 +2355,8 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             // `Ctx.scroll_to!` (say kind 3, WN4): "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN";
             // the lazy each scrolls after the update (`ui::run`, `lazy::scroll_to`).
             crate::ui::request_scroll(String::from_utf8_lossy(&a.body()).into_owned());
+        } else if num == 6 && a.text() == "boink.tell" {
+            crate::game::tell_game(&a.body());
         } else {
             crate::ignored::call(num);
         }
@@ -2217,6 +2376,9 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");
     }
     match kind {
+        4 => return file_answer(random_bytes(num)),
+        // Core `Media` (kinds 160 to 179): Blitz has no microphone, camera or sound.
+        160..=179 => return answer(3, 0, b"media: not on Blitz", b""),
         5 => return answer(200, if m == Mode::Real { wall_ms() } else { vms() }, b"", b""),
         16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
@@ -2241,13 +2403,13 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         // A kind that runs in a task has no business off one; any other kind is unknown, which
         // an answer says (3), as the DVUI host does.
-        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56 | 105..=109) {
+        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56 | 105..=109 | 180..=182) {
             guard::fatal("Host.call!: this kind runs in a task");
         }
         note(format!("kind {kind}: unknown off a task"));
         return answer(3, 0, b"unknown host operation", b"");
     };
-    if matches!(kind, 1 | 2 | 10 | 13) {
+    if matches!(kind, 1 | 2 | 10 | 13 | 180) {
         inf(i).busy_turns = 0;
     }
     let serial = inf(i).serial;
@@ -2365,16 +2527,193 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             res_call(i, kind, num, a)
         }
         80..=82 => picked_call(i, kind, num, a),
+        180..=182 => notify_call(i, kind, a),
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
         120..=138 => gpu_call(i, kind, num, a),
         150..=152 => service_call(i, kind, num, a),
-        // The other GPU kinds (GPU2) and the other Worker kinds: not on this host yet (status 3).
-        139 | 143..=149 | 153..=159 => answer(3, 0, b"not on blitz", b""),
+        // `core.Facts`: a fact that is 0 is left out, and this host has only its processors.
+        157 => answer(200, 0, crate::controls::labels().as_bytes(), b""),
+        158 => answer(200, 0, facts().as_bytes(), b""),
+        143..=146 | 153 | 154 | 159 => media_call(i, kind, num, a),
+        147 | 155 | 156 => media_tell(kind, num, a),
+        149 => text_call(i, num, a),
+        // The free kinds.
+        139 | 148 => answer(3, 0, b"not on blitz", b""),
+        // Core `Print`.
+        186 | 187 => answer(3, 0, b"print: not on Blitz", b""),
         _ => {
+            // A kind with no service here answers 3 (`NotHere`), never 0.
             note(format!("t{serial} kind {kind}: unknown"));
-            answer(0, 0, b"unknown host operation", b"")
+            answer(3, 0, b"not on blitz", b"")
         }
+    }
+}
+
+/// `core.Facts`: a fact that is 0 is left out. The files, sounds and saves are those of
+/// `libboink_media`, and text needs it for its pixels.
+fn facts() -> String {
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    let mut lines = format!("cores {cores}");
+    let mut add = |name: &str| {
+        lines.push('\n');
+        lines.push_str(name);
+        lines.push_str(" 1");
+    };
+    if mode() == Mode::Real && crate::media::available() {
+        for name in ["assets", "audio", "saves", "text-glyphs", "text-shaping"] {
+            add(name);
+        }
+    }
+    if crate::gamepad::supported() {
+        add("pads");
+        add("rumble");
+    }
+    if ts().windowed {
+        add("pointer-lock");
+    }
+    lines
+}
+
+/// `libboink_media` in the real task layer, or the answer that says why not.
+fn media() -> Result<(&'static crate::media::Media, completion::Queue), Answer> {
+    let q = ts().queue.clone().filter(|_| mode() == Mode::Real);
+    let Some(q) = q else { return Err(answer(3, 0, b"files and sounds need the real task layer (a spec with no seed)", b"")) };
+    let m = crate::gpu_compute::on_main(|| crate::media::get(&q));
+    m.map(|m| (m, q)).ok_or_else(|| answer(3, 0, b"no libboink_media beside the program", b""))
+}
+
+/// Start `kind` in the library and wait for its answer (a cancellation point).
+fn media_wait(i: *mut Info, m: &'static crate::media::Media, q: &completion::Queue, kind: u32, num: u64, text: &[u8], body: &[u8]) -> Option<crate::media::Answer> {
+    inf(i).busy_turns = 0;
+    // The library names a watcher of changed files (kind 146) by this, and `release_conn` ends it.
+    let scope = if kind == 146 { sched::scope_id() } else { inf(i).id };
+    let mut ticket = 0;
+    let done = io_wait(i, |w| {
+        ticket = m.submit(kind, num, text, body, scope, w, q);
+        if ticket == 0 {
+            q.push(Completion::new(w, 8, 0, Vec::new(), Vec::new()));
+        }
+        hostio::Cancel::new()
+    });
+    let Some(done) = done else {
+        m.cancel(ticket);
+        return None;
+    };
+    if ticket == 0 {
+        return Some(crate::media::Answer { status: done.status, num: 0, text: Vec::new(), body: Vec::new() });
+    }
+    m.take(ticket)
+}
+
+fn media_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    let (m, q) = match media() {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    // A canceled task starts nothing, also no write of a save.
+    if inf(i).canceled {
+        return answer(2, 0, b"", b"");
+    }
+    // The watch of changed files ends with the scope of the task.
+    if kind == 146 {
+        let scope = sched::scope_id();
+        if ts().media_scopes.insert(scope) {
+            sched::add_conn(TAG_MEDIA | scope);
+        }
+    }
+    match media_wait(i, m, &q, kind, num, text.as_bytes(), &body) {
+        Some(r) => answer(r.status, r.num, &r.text, &r.body),
+        None => answer(2, 0, b"", b""),
+    }
+}
+
+/// Kinds 147, 155 and 156: no answer, no wait.
+fn media_tell(kind: u32, num: u64, a: &mut Args) -> Answer {
+    let body = a.body();
+    a.release();
+    if let Some(m) = crate::media::loaded() {
+        m.tell(kind, num, &body);
+    }
+    answer(200, 0, b"", b"")
+}
+
+/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK", the texts
+/// in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK").
+fn text_call(i: *mut Info, num: u64, a: &mut Args) -> Answer {
+    let (text, body) = (a.text(), a.body());
+    a.release();
+    let (m, q) = match media() {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    let canceled = || answer(2, 0, b"", b"");
+    if inf(i).canceled {
+        return canceled();
+    }
+    let mut fields = text.split('\t');
+    let (family, spec) = (fields.next().unwrap_or("").to_string(), fields.next().unwrap_or(""));
+    let job = if num == 1 {
+        let (file, slice) = spec.split_once(' ').unwrap_or((spec, ""));
+        match media_wait(i, m, &q, 144, file.parse().unwrap_or(0), slice.as_bytes(), b"") {
+            Some(r) if r.status == 200 => crate::text::Job::Font { family, bytes: r.body },
+            Some(r) => return answer(r.status, 0, &r.text, b""),
+            None => return canceled(),
+        }
+    } else {
+        let mut words = spec.split(' ');
+        let mut number = || words.next().and_then(|w| w.parse::<u32>().ok());
+        let (weight, px, spread) = (number(), number(), number());
+        let colour = spec.ends_with(" colour");
+        match (weight, px, spread) {
+            (Some(weight @ 1..=1000), Some(px @ 1..=8192), Some(spread @ 0..=8192)) => {
+                let texts = String::from_utf8_lossy(&body).split('\0').map(str::to_string).collect();
+                crate::text::Job::Raster { family, weight: weight as f32, px, spread, colour, texts }
+            }
+            _ => return answer(9, 0, format!("font {spec}").as_bytes(), b""),
+        }
+    };
+    let task = inf(i).id;
+    let mut started = false;
+    let done = io_wait(i, |w| {
+        started = crate::text::start(job, w, q.clone());
+        if !started {
+            q.push(Completion::new(w, 8, 0, Vec::new(), Vec::new()));
+        }
+        hostio::Cancel::new()
+    });
+    // A canceled request is drawn all the same, and its result is dropped at the task's next one.
+    if done.is_none() {
+        return canceled();
+    }
+    match crate::text::take(task) {
+        Some(crate::text::Done::Status(status, why)) => answer(status, 0, why.as_bytes(), b""),
+        Some(crate::text::Done::Sheet { sheet, pixels }) => {
+            #[cfg(feature = "spec")]
+            let (sheet, pixels) = in_taped_boxes(i, sheet, pixels, if spec.ends_with(" colour") { 4 } else { 1 });
+            match media_wait(i, m, &q, 143, 1, b"\tboink:core.TextRaster", &pixels) {
+                Some(r) if r.status == 200 => answer(200, r.num, b"", &sheet),
+                Some(r) => answer(r.status, 0, &r.text, b""),
+                None => canceled(),
+            }
+        }
+        None => answer(8, 0, b"no thread to draw text", b""),
+    }
+}
+
+/// A replay: the texts of this host's fonts in the boxes of the tape.
+#[cfg(feature = "spec")]
+fn in_taped_boxes(i: *mut Info, sheet: Vec<u8>, pixels: Vec<u8>, px: usize) -> (Vec<u8>, Vec<u8>) {
+    let taped = std::mem::take(&mut inf(i).taped_sheet);
+    if taped.is_empty() || taped == sheet {
+        return (sheet, pixels);
+    }
+    crate::tape::with(|p| p.note("the fonts of this device are not those of the recording".into()));
+    match crate::tape::fit(&sheet, &pixels, &taped, px) {
+        Some(fitted) => (taped, fitted),
+        None => (sheet, pixels),
     }
 }
 
@@ -2820,6 +3159,14 @@ fn expect_sent(url: &str, w: &[String]) {
 /// A scope ended (`sched` `release_conn`): Close 1001 (R6, 5.1).
 fn release_conn(t: *mut Task, id: u64) {
     let label = unsafe { (*t).label };
+    if id & TAG_MEDIA != 0 {
+        let scope = id & !TAG_MASK;
+        ts().media_scopes.remove(&scope);
+        if let Some(m) = crate::media::loaded() {
+            m.end_scope(scope);
+        }
+        return;
+    }
     if id & TAG_GPU != 0 {
         let n = id & !TAG_MASK;
         if n & crate::gpu_compute::SENT != 0 {
@@ -2894,6 +3241,11 @@ fn sendable_code(code: u16) -> bool {
 pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
     if mode() == Mode::Record {
         guard::fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
+    }
+    // Its kinds and answers are those of the web, so a tape has them for each host.
+    #[cfg(feature = "spec")]
+    if crate::tape::present() {
+        return taped_call(kind, conn, a);
     }
     if mode() == Mode::Real {
         return ws_call_real(kind, conn, num, a);
@@ -2975,7 +3327,7 @@ pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
             }
             answer(200, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3073,7 +3425,7 @@ fn ws_call_real(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
         25 => res_answer(hostio::ws::close(conn, u16::try_from(num).unwrap_or(0), &a.body())),
         26 | 27 => res_answer(hostio::ws::ping(conn, kind == 27, a.body())),
         28 => res_answer(hostio::ws::buffered(conn)),
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3349,6 +3701,64 @@ fn xfer_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     }
 }
 
+/// Core `Notify` (kinds 180 post, 181 cancel: only a waiting post can go, 182 permission: a
+/// desktop notification needs none).
+fn notify_call(i: *mut Info, kind: u32, a: &mut Args) -> Answer {
+    let serial = inf(i).serial;
+    let text = a.text();
+    a.release();
+    if inf(i).canceled {
+        sched::begin_wait();
+        return wait_status(false);
+    }
+    if kind == 181 {
+        ts().notifications.remove(&text);
+        return answer(200, 0, b"", b"");
+    }
+    let real = mode() == Mode::Real;
+    // The simulation shows nothing, so it has notifications on every system.
+    if cfg!(windows) && real {
+        return answer(3, 0, b"desktop notifications are not supported on Windows", b"");
+    }
+    if kind == 182 {
+        return answer(200, 0, b"", b"");
+    }
+    let Some(post) = hostio::notify::parse(&text) else {
+        return answer(6, 0, b"a notification post is malformed", b"");
+    };
+    if post.has_actions {
+        return answer(3, 0, b"actions", b"");
+    }
+    let now_ms = if real { wall_ms() } else { vms() } as i64;
+    if post.at_ms > now_ms {
+        let wait_ns = ((post.at_ms - now_ms) as u64).saturating_mul(MS);
+        ts().notifications.put(&post, (sched::st().clock)().saturating_add(wait_ns));
+        return answer(200, 0, b"", b"");
+    }
+    ts().notifications.remove(post.id);
+    let shown = format!("{}\0{}", post.title, post.body);
+    if !real {
+        note(format!("t{serial} notify {shown}"));
+        return answer(200, 0, b"", b"");
+    }
+    match io_wait(i, |w| hostio::desktop::launch(w, true, &shown)) {
+        Some(c) if c.status == 200 && c.num != 0 => answer(6, 0, b"the notification program failed", b""),
+        done => done_answer(done),
+    }
+}
+
+/// Show the waiting `Notify` posts due at clock time `now`, in time order.
+fn fire_notifications(now: u64) {
+    loop {
+        let Some(w) = ts().notifications.take_due(now) else { return };
+        if mode() == Mode::Real {
+            hostio::desktop::notify_unwaited(&w.title, &w.body);
+        } else {
+            note(format!("notify {}\0{}", w.title, w.body));
+        }
+    }
+}
+
 /// Files, processes and the desktop on the real host (`hostio`).
 fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     let serial = inf(i).serial;
@@ -3475,7 +3885,7 @@ fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
             };
             answer(if ok { 200 } else { 3 }, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 
@@ -3511,7 +3921,7 @@ fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
         51 => spawn_call(i, a),
         52 | 55 => proc_wait(i, kind, num, a),
         53 | 54 | 56 => proc_ctl(i, kind, num),
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 
@@ -3890,4 +4300,19 @@ fn res_command(w: &[String]) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_bytes_have_the_asked_length_up_to_65536() {
+        for n in [0, 1, 32, 65536] {
+            let (status, _, _, bytes) = random_bytes(n);
+            assert_eq!((status, bytes.len()), (200, n as usize));
+        }
+        assert_ne!(random_bytes(32).3, random_bytes(32).3);
+        assert_eq!(random_bytes(65537).0, 6);
+    }
 }

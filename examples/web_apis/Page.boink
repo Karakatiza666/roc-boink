@@ -1,0 +1,904 @@
+<script lang="roc">
+import core.Await
+import core.Clipboard
+import core.Ctx
+import core.Files
+import core.Hmac
+import core.Http
+import core.Input
+import core.Io
+import core.Js
+import core.Media
+import core.Os
+import core.Print
+import core.Region
+import core.Writer
+import html.Html
+import Fx
+import Holder
+
+# One field for each output that the test reads, and `file` the id of the picked file
+# (the digest and upload cases; 0 none).
+Model : {
+	pasted : Str,
+	copied : Str,
+	from_ctx : Str,
+	first : Str,
+	second : Str,
+	uuid : Str,
+	over : Str,
+	file : U32,
+	paste_got : Str,
+	paste_newer : Bool,
+	paste_id : U32,
+	paste_text : Str,
+	ctx_range : Str,
+	range : Str,
+	whole : Str,
+	mac1 : Str,
+	mac2 : Str,
+	answer : Str,
+	shortcuts : Str,
+	extra : Bool,
+	key_down : Str,
+	key_up : Str,
+	menu : Bool,
+	banner : Bool,
+	menu_outside : U64,
+	link_outside : U64,
+	message : Str,
+	target_id : Str,
+	online : Bool,
+	visible : Bool,
+	focused : Bool,
+	wide : Bool,
+	region : Region,
+	asked_region : Str,
+	greeted : Str,
+	printed : Str,
+	doubled : Str,
+	js_calls : Str,
+	js_slow : Str,
+	js_handle : Str,
+	js_gone : Str,
+	js_listen : Str,
+	js_endless : Str,
+	js_file : Str,
+	# The section `listen`: the cases js-sub and js-component-handle.
+	sub_on : Bool,
+	sub_name : Str,
+	sub_value : Str,
+	finite_on : Bool,
+	sub_values : Str,
+	sub_ends : Str,
+	sub_fails : Str,
+	sub_crash : Str,
+	held : Bool,
+	holder : List(Js.Handle(Fx.Counter)),
+	held_use : Str,
+	box_width : U64,
+	box_padding : U64,
+	size : Str,
+	tall_size : Str,
+	seen : Str,
+	watched : Bool,
+	watched_width : U64,
+	watched_log : Str,
+	capturing : Bool,
+	cap : Cap,
+	clip_info : Str,
+	photo : Str,
+	opened : Str,
+	devices : Str,
+	paused : Bool,
+	time : F64,
+	duration : F64,
+	volume : F64,
+	muted : Bool,
+	rate : F64,
+	peaks : Str,
+	sound : Str,
+}
+
+# What the capture task writes: the size of the camera, the preview URL, the loudest level,
+# the recording's URL and size, or the problem.
+Cap : { size : Str, preview : Str, level : F64, clip : Str, bytes : U64, problem : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, ctx| {
+	# Sent while the app mounts: ports.js has it, as the boot gives it to `mount`.
+	ctx.port_send!("ready", "sent by init!")
+	{
+	pasted: "",
+	copied: "",
+	from_ctx: "",
+	first: "",
+	second: "",
+	uuid: "",
+	over: "",
+	file: 0,
+	ctx_range: "",
+	range: "",
+	whole: "",
+	mac1: "",
+	mac2: "",
+	answer: "",
+	shortcuts: "",
+	extra: Bool.True,
+	key_down: "",
+	key_up: "",
+	menu: Bool.False,
+	banner: Bool.True,
+	menu_outside: 0,
+	link_outside: 0,
+	message: "",
+	target_id: "",
+	online: Bool.False,
+	visible: Bool.False,
+	focused: Bool.False,
+	wide: Bool.False,
+	region: Region.default,
+	asked_region: "",
+	greeted: "",
+	printed: "",
+	doubled: "",
+	js_calls: "",
+	js_slow: "",
+	js_handle: "",
+	js_gone: "",
+	js_listen: "",
+	js_endless: "",
+	js_file: "",
+	sub_on: Bool.False,
+	sub_name: "a",
+	sub_value: "",
+	finite_on: Bool.False,
+	sub_values: "",
+	sub_ends: "",
+	sub_fails: "",
+	sub_crash: "",
+	held: Bool.False,
+	holder: [],
+	held_use: "",
+	box_width: 100,
+	box_padding: 5,
+	size: "",
+	paste_got: "",
+	paste_newer: Bool.False,
+	paste_id: 0,
+	paste_text: "",
+	tall_size: "",
+	seen: "",
+	watched: Bool.True,
+	watched_width: 100,
+	watched_log: "",
+	capturing: Bool.False,
+	cap: { size: "", preview: "", level: 0, clip: "", bytes: 0, problem: "" },
+	clip_info: "",
+	photo: "",
+	opened: "",
+	devices: "",
+	paused: Bool.True,
+	time: 0,
+	duration: 0,
+	volume: 1,
+	muted: Bool.False,
+	rate: 1,
+	peaks: "",
+	sound: "",
+	}
+}
+
+# ---- clipboard ----
+
+shown : Try(Str, Clipboard.Problem) -> Str
+shown = |r|
+	match r {
+		Ok(text) => "text: ${text}"
+		Err(Empty) => "empty"
+		Err(Denied) => "denied"
+		Err(NotHere(why)) => "not here: ${why}"
+		Err(Canceled) => "canceled"
+	}
+
+task_copy! : Io(Model) => Try({}, [Canceled])
+task_copy! = |io| {
+	result =
+		match Clipboard.set_text!(io, "from a task") {
+			Ok({}) => "copied"
+			Err(Denied) => "denied"
+			Err(NotHere(why)) => "not here: ${why}"
+			Err(Canceled) => return Err(Canceled)
+		}
+	io.write!(|m| { ..m, copied: result })
+	Ok({})
+}
+
+task_paste! : Io(Model) => Try({}, [Canceled])
+task_paste! = |io| {
+	result = shown(Clipboard.text!(io))
+	io.write!(|m| { ..m, pasted: result })
+	Ok({})
+}
+
+# ---- random ----
+
+fill! : Io(Model) => Try({}, [Canceled])
+fill! = |io| {
+	first = Io.to_hex(io.random_bytes!(32))
+	second = Io.to_hex(io.random_bytes!(32))
+	uuid = io.uuid!()
+	# The bound of one call, then one over it: no bytes.
+	over = "${io.random_bytes!(65536).len().to_str()} ${io.random_bytes!(65537).len().to_str()}"
+	io.write!(|m| { ..m, first: first, second: second, uuid: uuid, over: over })
+	Ok({})
+}
+
+# ---- announce ----
+
+announce! : Io(Model) => Try({}, [Canceled])
+announce! = |io| {
+	Os.announce!(io, "Saved", Polite)
+	Os.announce!(io, "Failed", Assertive)
+	Ok({})
+}
+
+# ---- digest ----
+
+hex_or : Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)]) -> Str
+hex_or = |r|
+	match r {
+		Ok(bytes) => Io.to_hex(bytes)
+		Err(_) => "failed"
+	}
+
+# Bytes 10 to 29 of the picked file, then all of it.
+hash_file! : U32, Io(Model) => Try({}, [Canceled])
+hash_file! = |file, io| {
+	range = hex_or(io.digest_file_range!(Sha256, file, 10, 20))
+	whole = hex_or(io.digest_file!(Sha256, file))
+	io.write!(|m| { ..m, range: range, whole: whole })
+	Ok({})
+}
+
+# The test cases 1 and 2 of RFC 4231.
+sign! : Io(Model) => Try({}, [Canceled])
+sign! = |io| {
+	mac1 = Io.to_hex(Hmac.sign!(io, Sha256, List.repeat(0x0b, 20), "Hi There".to_utf8()))
+	mac2 = Io.to_hex(Hmac.sign!(io, Sha256, "Jefe".to_utf8(), "what do ya want for nothing?".to_utf8()))
+	io.write!(|m| { ..m, mac1: mac1, mac2: mac2 })
+	Ok({})
+}
+
+# ---- ports ----
+
+call_double! : Await => (Model -> Model)
+call_double! = |aw| {
+	answer = aw.port_call!("double", "21") ?? "no reply"
+	|m| { ..m, doubled: answer }
+}
+
+# ---- JS effects (Fx.roc, Fx.js) ----
+
+# The text of an outcome: `ok` of the answer, or the English line of the error.
+said : Try(a, Js.Error(e)), (a -> Str) -> Str
+said = |r, ok|
+	match r {
+		Ok(v) => ok(v)
+		Err(err) => Js.message(err)
+	}
+
+# An answer, a typed failure, a throw, an answer that does not decode, and `{}` from `undefined`.
+js_calls! : Io(Model) => Try({}, [Canceled])
+js_calls! = |io| {
+	echo = said(Fx.echo.ask!(io, { text: "hi", list: [1, 2, 3] }), |v| "${v.text} ${Str.join_with(v.list.map(|n| n.to_str()), ",")}")
+	refused = said(Fx.refuse.ask!(io, "no"), |_| "ok")
+	crashed = said(Fx.explode.ask!(io, "boom"), |_| "ok")
+	wrong = said(Fx.wrong.ask!(io, {}), |v| v.count.to_str())
+	nothing = said(Fx.nothing.ask!(io, {}), |{}| "empty")
+	io.write!(|m| { ..m, js_calls: Str.join_with([echo, refused, crashed, wrong, nothing], "\n") })
+	Ok({})
+}
+
+js_slow! : Io(Model) => Try({}, [Canceled])
+js_slow! = |io| {
+	answer = said(Fx.slow.ask!(io, 300), |v| v)
+	io.write!(|m| { ..m, js_slow: answer })
+	Ok({})
+}
+
+# Two bumps of a counter through a nested input. The scope end frees it.
+js_handle! : Io(Model) => Try({}, [Canceled])
+js_handle! = |io| {
+	text =
+		match Fx.counter.ask!(io, 5) {
+			Ok(c) => {
+				a = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				b = said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+				"${a} ${b}"
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_handle: text })
+	Ok({})
+}
+
+# A bump after `free!`.
+js_gone! : Io(Model) => Try({}, [Canceled])
+js_gone! = |io| {
+	text =
+		match Fx.counter.ask!(io, 0) {
+			Ok(c) => {
+				Js.free!(io, c)
+				said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+			}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_gone: text })
+	Ok({})
+}
+
+# The values of a stream until its end, or `most` of them.
+ticks! : Io(Model), U32, U64 => Str
+ticks! = |io, count, most|
+	match Fx.ticks.listen!(io, { count: count }) {
+		Ok(listener) => read!(listener, most, "")
+		Err(err) => Js.message(err)
+	}
+
+read! : Js.Listener(U32, [Never]), U64, Str => Str
+read! = |listener, most, text|
+	if most == 0 {
+		text
+	} else {
+		match listener.next!() {
+			Ok(n) => read!(listener, most - 1, "${text}${n.to_str()} ")
+			Err(Ended) => "${text}ended"
+			Err(Canceled) => "${text}canceled"
+			Err(Failed(_)) => "${text}failed"
+			Err(JsErr(problem)) => "${text}${Js.message(JsErr(problem))}"
+		}
+	}
+
+# A stream of 3 values that ends, then a stream with no end, read twice: its scope stops it.
+js_listen! : Io(Model) => Try({}, [Canceled])
+js_listen! = |io| {
+	ended = ticks!(io, 3, 10)
+	io.write!(|m| { ..m, js_listen: ended })
+	Ok({})
+}
+
+js_endless! : Io(Model) => Try({}, [Canceled])
+js_endless! = |io| {
+	two = ticks!(io, 0, 2)
+	io.write!(|m| { ..m, js_endless: two })
+	Ok({})
+}
+
+# One bump of the counter that the component Holder gave.
+js_use! : Io(Model) => Try({}, [Canceled])
+js_use! = |io| {
+	text =
+		match io.read!(|m| m.holder) {
+			[c, ..] => said(Fx.bump.ask!(io, { at: { counter: c } }), |n| n.to_str())
+			[] => "no handle"
+		}
+	io.write!(|m| { ..m, held_use: text })
+	Ok({})
+}
+
+# The JS reads the picked file `file`, and makes a file that Roc reads.
+js_file! : U32, Io(Model) => Try({}, [Canceled])
+js_file! = |file, io| {
+	size = said(Fx.size.ask!(io, file), |v| "${v.size.to_str()} ${v.head}")
+	made =
+		match Fx.make_file.ask!(io, "made by JS") {
+			Ok(id) =>
+				match io.read_file!(id) {
+					Ok(bytes) => Str.from_utf8_lossy(bytes)
+					Err(_) => "unreadable"
+				}
+			Err(err) => Js.message(err)
+		}
+	io.write!(|m| { ..m, js_file: "${size}; ${made}" })
+	Ok({})
+}
+
+# ---- keys ----
+
+described : Html.KeyEvent -> Str
+described = |e| {
+	held = |on, name| if on " ${name}" else ""
+	"${e.key} ${e.code}${held(e.mods.primary, "primary")}${held(e.mods.shift, "shift")}${held(e.repeat, "repeat")}"
+}
+
+# ---- observers ----
+
+sized : Input.Size -> Str
+sized = |s| "${s.width.to_str()} ${s.height.to_str()}"
+
+# ---- media ----
+
+media_problem : Media.Problem -> Str
+media_problem = |p|
+	match p {
+		Denied => "denied"
+		NoDevice => "no device"
+		NotHere(why) => "not here: ${why}"
+		Canceled => "canceled"
+		Failed(why) => "failed: ${why}"
+	}
+
+# The camera and the microphone while the `{#if}` is open: a preview, the loudest of 30 levels,
+# then a recording of 1 s. The stream stays open until the `{#if}` closes.
+capture! : Io({}), Writer(Cap) => Try({}, [Canceled])
+capture! = |io, w|
+	match recorded!(io, w) {
+		Ok({}) => io.sleep!(3600000)
+		Err(Canceled) => Err(Canceled)
+		Err(p) => {
+			w.write!(|c| { ..c, problem: media_problem(p) })
+			Ok({})
+		}
+	}
+
+recorded! : Io({}), Writer(Cap) => Try({}, Media.Problem)
+recorded! = |io, w| {
+	stream = Media.open!(io, Media.camera)?
+	w.write!(|c| { ..c, size: "${stream.width.to_str()} ${stream.height.to_str()}", preview: stream.url })
+	level = loudest!(io, stream, 30, 0)?
+	w.write!(|c| { ..c, level: level })
+	recording = Media.record!(io, stream, "")?
+	if io.sleep!(1000).is_err() {
+		return Err(Canceled)
+	}
+	clip = Media.finish!(io, recording)?
+	url = io.file_url!(clip.file) ?? ""
+	w.write!(|c| { ..c, clip: url, bytes: clip.size })
+	Ok({})
+}
+
+loudest! : Io({}), Media.Capture, U64, F64 => Try(F64, Media.Problem)
+loudest! = |io, stream, left, most|
+	if left == 0 {
+		Ok(most)
+	} else {
+		level = Media.level!(io, stream)?
+		loudest!(io, stream, left - 1, if level > most level else most)
+	}
+
+# A photo of the camera, and one of a microphone, which has no picture.
+snap! : Io(Model) => Try({}, [Canceled])
+snap! = |io| {
+	camera =
+		match Media.open!(io, { audio: Bool.False, camera: Any, device: "" }) {
+			Ok(stream) =>
+				match Media.photo!(io, stream) {
+					Ok(c) => "${c.mime} ${if c.size > 0 "bytes" else "empty"} ${c.ms.to_str()} ${io.read_file!(c.file).map_ok(|b| b.len().to_str()) ?? "unreadable"}"
+					Err(p) => media_problem(p)
+				}
+			Err(p) => media_problem(p)
+		}
+	mic =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => Media.photo!(io, stream).map_ok(|_| "a photo") ?? "no photo"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, photo: "${camera}; ${mic}" })
+	Ok({})
+}
+
+# Open the microphone, close it, then ask its level: the capture is gone.
+open_mic! : Io(Model) => Try({}, [Canceled])
+open_mic! = |io| {
+	text =
+		match Media.open!(io, Media.microphone) {
+			Ok(stream) => {
+				Media.close!(io, stream)
+				match Media.level!(io, stream) {
+					Ok(_) => "open after close!"
+					Err(p) => "closed: ${media_problem(p)}"
+				}
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, opened: text })
+	Ok({})
+}
+
+# The permission of the camera, and the kinds of the devices.
+list_devices! : Io(Model) => Try({}, [Canceled])
+list_devices! = |io| {
+	permission =
+		match Media.permission!(io, Camera) {
+			Granted => "granted"
+			Denied => "denied"
+			Ask => "ask"
+			Unknown => "unknown"
+		}
+	kinds =
+		match Media.devices!(io) {
+			Ok(list) => {
+				kind_in = |k| list.any(|d| d.kind == k)
+				"${if kind_in(Mic) "mic" else ""} ${if kind_in(Camera) "camera" else ""}"
+			}
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, devices: "${permission} ${kinds}" })
+	Ok({})
+}
+
+# 200 peaks of the picked file.
+peaks! : U32, Io(Model) => Try({}, [Canceled])
+peaks! = |file, io| {
+	text =
+		match Media.waveform!(io, file, 200) {
+			Ok(peaks) => "${peaks.len().to_str()} ${peaks.fold(0, |most, p| if p > most p else most).to_str()}"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, peaks: text })
+	Ok({})
+}
+
+# The picked file as a sound, then a URL that is no sound.
+play! : U32, Io(Model) => Try({}, [Canceled])
+play! = |file, io| {
+	url = io.file_url!(file) ?? ""
+	first = Media.play_sound!(io, url).map_ok(|{}| "ended") ?? "failed"
+	second =
+		match Media.play_sound!(io, "/no-such-sound.wav") {
+			Ok({}) => "ended"
+			Err(Failed(_)) => "failed"
+			Err(p) => media_problem(p)
+		}
+	io.write!(|m| { ..m, sound: "${first} ${second}" })
+	Ok({})
+}
+
+# ---- upload ----
+
+part : U32, U64, U64 -> Http
+part = |file, start, len| Http.post("/upload").file_part_body(file, start, len)
+
+answered : Try(Str, Http.Error) -> Str
+answered = |r|
+	match r {
+		Ok(text) => text
+		Err(HttpErr(p)) => Http.message(HttpErr(p))
+		Err(Canceled) => "canceled"
+	}
+
+send! : Http, Io(Model) => Try({}, [Canceled])
+send! = |req, io| {
+	answer = answered(req.send!(io, Http.as_text))
+	io.write!(|m| { ..m, answer: answer })
+	Ok({})
+}
+
+# The same request through a transfer (`open!`), which the stream add-on sends.
+stream! : Http, Io(Model) => Try({}, [Canceled])
+stream! = |req, io| {
+	answer =
+		match req.open!(io) {
+			Ok(transfer) => answered(transfer.collect!(Http.as_text, |_| {}))
+			Err(e) => answered(Err(e))
+		}
+	io.write!(|m| { ..m, answer: answer })
+	Ok({})
+}
+# `window.print()` for the panel; the web makes no PDF.
+print_page! : Io({}), Writer(Str) => Try({}, [Canceled])
+print_page! = |io, w| {
+	printed = match Print.page!(io) {
+		Ok(Printed) => "printed"
+		_ => "not printed"
+	}
+	pdf = match Print.pdf!(io, "print") {
+		Err(NotHere(_)) => "no PDF here"
+		_ => "a PDF"
+	}
+	w.write!(|_| "${printed}, ${pdf}")
+	Ok({})
+}
+
+# The files of a paste: `NAME:MIME:SIZE` each.
+paste_files : List(Io.FileInfo) -> Str
+paste_files = |files|
+	Str.join_with(files.map(|f| "${f.name}:${f.mime}:${f.size.to_str()}"), " ")
+
+read_paste! : U32, Io({}), Writer(Str) => Try({}, [Canceled])
+read_paste! = |id, io, w| {
+	text = io.read_file!(id).map_ok(Str.from_utf8_lossy) ?? "unreadable"
+	w.write!(|_| text)
+	Ok({})
+}
+
+ask_region! : Io({}), Writer(Str) => Try({}, [Canceled])
+ask_region! = |io, w| {
+	region = Region.current!(io)
+	w.write!(|_| "${Region.id(region)} ${Region.integer(region, 1234567)}")
+	Ok({})
+}
+</script>
+
+<main>
+	<section id="clipboard">
+		<button id="copy" onclick={|_, ctx| Clipboard.copy!(ctx, "from a handler")}>Copy</button>
+		<button id="paste" onclick={|_, ctx| Clipboard.paste!(ctx, |r| |m| { ..m, pasted: shown(r) })}>Paste</button>
+		<button id="task-copy" onclick={|_, ctx| ctx.run!(task_copy!)}>Copy in a task</button>
+		<button id="task-paste" onclick={|_, ctx| ctx.run!(task_paste!)}>Paste in a task</button>
+		<p id="copied">{copied}</p>
+		<p id="pasted">{pasted}</p>
+	</section>
+	<section id="random">
+		<button id="random-ctx" onclick={|_, ctx| Ctx.random_bytes!(ctx, 32, |bytes| |m| { ..m, from_ctx: Ctx.to_hex(bytes) })}>From a handler</button>
+		<button id="random-task" onclick={|_, ctx| ctx.run!(fill!)}>From a task</button>
+		<p id="from-ctx">{from_ctx}</p>
+		<p id="first">{first}</p>
+		<p id="second">{second}</p>
+		<p id="uuid">{uuid}</p>
+		<p id="over">{over}</p>
+	</section>
+	<section id="announce">
+		<button id="announce-task" onclick={|_, ctx| ctx.run!(announce!)}>Announce</button>
+	</section>
+	<section id="digest">
+		<input id="file" type="file" onchange={|e| file = Ctx.picked(e).files.first().map_ok(|f| f.id) ?? 0} />
+		<p id="picked">{file.to_str()}</p>
+		<button id="digest-ctx" onclick={|_, ctx| Ctx.digest_file_range!(ctx, Sha256, file, 10, 20, |bytes| |m| { ..m, ctx_range: Ctx.to_hex(bytes) })}>Hash a part from a handler</button>
+		<button id="digest-task" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| hash_file!(id, io))}>Hash in a task</button>
+		<button id="hmac" onclick={|_, ctx| ctx.run!(sign!)}>HMAC</button>
+		<p id="ctx-range">{ctx_range}</p>
+		<p id="range">{range}</p>
+		<p id="whole">{whole}</p>
+		<p id="mac1">{mac1}</p>
+		<p id="mac2">{mac2}</p>
+	</section>
+	<section id="upload">
+		<button id="part" onclick={|_, ctx|
+			req = part(file, 10, 20)
+			ctx.run!(|io| send!(req, io))}>Send a part</button>
+		<button id="tail" onclick={|_, ctx|
+			req = part(file, 90, 20)
+			ctx.run!(|io| send!(req, io))}>Send past the end</button>
+		<button id="stream" onclick={|_, ctx|
+			req = part(file, 10, 20)
+			ctx.run!(|io| stream!(req, io))}>Stream a part</button>
+		<p id="answer">{answer}</p>
+	</section>
+	<section id="shortcut">
+		<boink:key event="shortcut" keys="mod+k, mod+minus, k, shift+slash, alt+page_down" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		<boink:key event="shortcut" keys="mod+j" repeat on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{#if extra}
+			<boink:key event="shortcut" keys="mod+u" on={|k| shortcuts = "${shortcuts} ${k}"} />
+		{/if}
+		<input id="typing" />
+		<input id="box" type="checkbox" />
+		<!-- Typing changes its text: the render law takes no account of the content of a custom element. -->
+		<edit-box id="editable" contenteditable="true"></edit-box>
+		<button id="drop-extra" onclick={|_| extra = Bool.False}>Drop mod+u</button>
+		<p id="shortcuts">{shortcuts}</p>
+	</section>
+	<section id="keydown">
+		<boink:key event="keydown" on={|e| key_down = described(e)} />
+		<boink:key event="keyup" on={|e| key_up = described(e)} />
+		<p id="key-down">{key_down}</p>
+		<p id="key-up">{key_up}</p>
+	</section>
+	<section id="outside">
+		<button id="open-menu" onclick={|_| menu = Bool.True}>Menu</button>
+		{#if menu}
+			<ul id="menu" out:fade={{ duration: 3000 }} onpointerdown|outside={|_| {
+				menu = Bool.False
+				menu_outside = menu_outside + 1
+			}}>
+				<li><button id="item">Copy</button></li>
+			</ul>
+		{/if}
+		{#if banner}
+			<div id="banner" out:fade={{ duration: 3000 }}>Banner</div>
+		{/if}
+		<button id="drop-banner" onclick={|_| banner = Bool.False}>Drop the banner</button>
+		<a id="link" href="#link" onclick|outside={|_| link_outside = link_outside + 1}>A link</a>
+		<p id="elsewhere">Elsewhere</p>
+		<p id="menu-outside">{menu_outside.to_str()}</p>
+		<p id="link-outside">{link_outside.to_str()}</p>
+	</section>
+	<section id="window-path">
+		<boink:window event="message" on|data.text={|t| message = t} />
+		<boink:window event="click" on|target.id={|id| target_id = id} />
+		<p id="message">{message}</p>
+		<p id="target-id">{target_id}</p>
+	</section>
+	<section id="status">
+		<boink:status of="online" on={|on| online = on} />
+		<boink:status of="visible" on={|on| visible = on} />
+		<boink:status of="focused" on={|on| focused = on} />
+		<p id="online">{if online "online" else "offline"}</p>
+		<p id="visible">{if visible "visible" else "hidden"}</p>
+		<p id="focused">{if focused "focused" else "blurred"}</p>
+	</section>
+	<section id="match">
+		<boink:match query="(min-width: 40rem)" on={|on| wide = on} />
+		<p id="wide">{if wide "wide" else "narrow"}</p>
+	</section>
+	<section id="region">
+		<boink:region on={|r| region = r} />
+		<p id="formats">{Region.id(region)} {Region.number(region, 1234.567, 2)} {Region.date(region, { year: 2028, month: 5, day: 3 }, Medium)} {Region.time(region, { hour: 14, minute: 5 })}</p>
+		<button id="ask-region" onclick={|_, ctx| ctx.at(asked_region).run!(ask_region!)}>Ask</button>
+		<p id="asked-region">{asked_region}</p>
+	</section>
+	<section id="print">
+		<button id="print-page" onclick={|_, ctx| ctx.at(printed).run!(print_page!)}>Print</button>
+		<p id="printed">{printed}</p>
+	</section>
+	<section id="pasting">
+		<boink:paste on={|p| match p {
+			Files({ files, refused: _ }) => {
+				paste_got = "files ${paste_files(files)}"
+				paste_id = files.first().map_ok(|f| f.id) ?? 0
+			},
+			Text(t) => { paste_got = "text ${t}" },
+			TooLarge => { paste_got = "too large" },
+		}} />
+		{#if paste_newer}
+			<boink:paste on={|_| paste_got = "the newer one"} />
+		{/if}
+		<button id="paste-newer" onclick={|_| paste_newer = !paste_newer}>Newer</button>
+		<textarea id="paste-field"></textarea>
+		<div id="paste-taken" onpaste|prevent={|_| paste_got = "the element"}>Taken</div>
+		<button id="paste-read" onclick={|_, ctx| {
+			id = paste_id
+			ctx.at(paste_text).run!(|io, w| read_paste!(id, io, w))
+		}}>Read</button>
+		<p id="paste-got">{paste_got}</p>
+		<p id="paste-text">{paste_text}</p>
+	</section>
+	<section id="ports">
+		<boink:port name="greet" on={|text| greeted = text} />
+		<button id="echo" onclick={|_, ctx| ctx.port_send!("echo", "from a handler")}>Send</button>
+		<button id="double" onclick={|_, ctx| ctx.spawn!(call_double!)}>Call</button>
+		<!-- An overflow crashes, so the app restarts. -->
+		<button id="crash" onclick={|_| link_outside = link_outside - 1000}>Crash</button>
+		<p id="greeted">{greeted}</p>
+		<p id="doubled">{doubled}</p>
+	</section>
+	<section id="effects">
+		<button id="js-calls" onclick={|_, ctx| ctx.run!(js_calls!)}>Calls</button>
+		<button id="js-slow" onclick={|_, ctx| ctx.latest!("slow", js_slow!)}>Slow</button>
+		<button id="js-handle" onclick={|_, ctx| ctx.run!(js_handle!)}>Handle</button>
+		<button id="js-gone" onclick={|_, ctx| ctx.run!(js_gone!)}>Gone</button>
+		<button id="js-listen" onclick={|_, ctx| ctx.run!(js_listen!)}>Listen</button>
+		<button id="js-endless" onclick={|_, ctx| ctx.run!(js_endless!)}>Endless</button>
+		<button id="js-file" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| js_file!(id, io))}>File</button>
+		<pre id="js-calls-out">{js_calls}</pre>
+		<p id="js-slow-out">{js_slow}</p>
+		<p id="js-handle-out">{js_handle}</p>
+		<p id="js-gone-out">{js_gone}</p>
+		<p id="js-listen-out">{js_listen}</p>
+		<p id="js-endless-out">{js_endless}</p>
+		<p id="js-file-out">{js_file}</p>
+	</section>
+	<section id="listen">
+		<button id="sub-toggle" onclick={|_| sub_on = !sub_on}>Stream</button>
+		<button id="sub-rename" onclick={|_| sub_name = "b"}>Rename</button>
+		<button id="finite" onclick={|_| finite_on = !finite_on}>Finite</button>
+		{#if sub_on}
+			<boink:listen to={Fx.named} args={{ name: sub_name }} on={|v| sub_value = v} />
+		{/if}
+		{#if finite_on}
+			<boink:listen to={Fx.ticks} args={{ count: 3 }} on={|n| sub_values = "${sub_values}${n.to_str()} "} onend={|_| sub_ends = "${sub_ends}end"} />
+			<boink:listen to={Fx.stillborn} on={|n| sub_values = "${sub_values}c${n.to_str()} "} onfail={|err| sub_crash = Js.message(err)} />
+			<boink:listen to={Fx.handed} on={|h| holder = [h]} />
+			<boink:listen to={Fx.broken} on={|n| sub_values = "${sub_values}b${n.to_str()} "} onfail={|err| sub_fails = "${sub_fails}${Js.message(err)}"} />
+		{/if}
+		<p id="sub-value">{sub_value}</p>
+		<p id="sub-values">{sub_values}</p>
+		<p id="sub-ends">{sub_ends}</p>
+		<p id="sub-fails">{sub_fails}</p>
+		<p id="sub-crash">{sub_crash}</p>
+		<button id="held" onclick={|_| held = !held}>Component</button>
+		<button id="held-use" onclick={|_, ctx| ctx.run!(js_use!)}>Use</button>
+		{#if held}
+			<Holder onready={|h| holder = [h]} />
+		{/if}
+		<p id="held-has">{holder.len().to_str()}</p>
+		<p id="held-use-out">{held_use}</p>
+	</section>
+	<section id="size">
+		<div id="size-box" style={"width: ${box_width.to_str()}px; height: 50px; padding: ${box_padding.to_str()}px; border: 1px solid"} onsize={|s| size = sized(s)}></div>
+		<!-- Of a vertical writing mode: the box sizes of the browser are logical. -->
+		<div id="tall" style="writing-mode: vertical-rl; width: 30px; height: 70px" onsize={|s| tall_size = sized(s)}></div>
+		<button id="widen" onclick={|_| box_width = 200}>Widen</button>
+		<button id="pad" onclick={|_| box_padding = 10}>Pad</button>
+		<p id="box-size">{size}</p>
+		<p id="tall-size">{tall_size}</p>
+	</section>
+	<section id="visible-box">
+		<div id="scroller" style="height: 50px; overflow: auto">
+			<div style="height: 500px"></div>
+			<div id="seen" style="height: 20px" onvisible={|on| seen = "${seen}${if on "in" else "out"} "}>Seen</div>
+		</div>
+		<p id="seen-log">{seen}</p>
+	</section>
+	<section id="unobserve">
+		{#if watched}
+			<!-- The observed element is inside the node that leaves. -->
+			<div out:fade={{ duration: 3000 }}>
+				<div id="watched" style={"width: ${watched_width.to_str()}px; height: 20px"} onsize={|s| watched_log = "${watched_log}${s.width.to_str()} "} onvisible={|on| watched_log = "${watched_log}${if on "seen " else ""}"}></div>
+			</div>
+		{/if}
+		<button id="unwatch" onclick={|_| watched = Bool.False}>Remove</button>
+		<button id="rewatch" onclick={|_| watched = Bool.True}>Add</button>
+		<p id="watched-log">{watched_log}</p>
+	</section>
+	<section id="capture">
+		<button id="capture-on" onclick={|_| capturing = Bool.True}>Capture</button>
+		<button id="capture-off" onclick={|_| capturing = Bool.False}>Stop</button>
+		{#if capturing}
+			<boink:effect at={cap} run={capture!} />
+			{#if cap.preview != ""}
+				<video id="preview" src={cap.preview} autoplay muted playsinline></video>
+			{/if}
+		{/if}
+		{#if cap.clip != ""}
+			<video id="clip" src={cap.clip} onloadedmetadata={|i| clip_info = "${i.width.to_str()} ${i.height.to_str()}"}></video>
+		{/if}
+		<p id="cap-size">{cap.size}</p>
+		<p id="cap-level">{cap.level.to_str()}</p>
+		<p id="cap-bytes">{cap.bytes.to_str()}</p>
+		<p id="cap-problem">{cap.problem}</p>
+		<p id="clip-info">{clip_info}</p>
+	</section>
+	<section id="photo">
+		<button id="snap" onclick={|_, ctx| ctx.run!(snap!)}>Photo</button>
+		<button id="open-mic" onclick={|_, ctx| ctx.run!(open_mic!)}>Open the microphone</button>
+		<button id="devices" onclick={|_, ctx| ctx.run!(list_devices!)}>Devices</button>
+		<p id="photo-out">{photo}</p>
+		<p id="opened">{opened}</p>
+		<p id="devices-out">{devices}</p>
+	</section>
+	<section id="playback">
+		<audio id="player" src="/tone.wav" bind:paused={paused} bind:time={time} bind:volume={volume} bind:muted={muted} bind:rate={rate} onloadedmetadata={|i| duration = i.duration}></audio>
+		<button id="play" onclick={|_| paused = Bool.False}>Play</button>
+		<button id="pause" onclick={|_| paused = Bool.True}>Pause</button>
+		<button id="seek" onclick={|_| time = 2}>Seek</button>
+		<button id="half" onclick={|_| volume = 0.5}>Half</button>
+		<button id="mute" onclick={|_| muted = Bool.True}>Mute</button>
+		<button id="fast" onclick={|_| rate = 2}>Fast</button>
+		<p id="paused">{if paused "paused" else "playing"}</p>
+		<p id="time">{time.to_str()}</p>
+		<p id="duration">{duration.to_str()}</p>
+		<p id="volume">{volume.to_str()}</p>
+		<p id="muted">{if muted "muted" else "sound"}</p>
+		<p id="rate">{rate.to_str()}</p>
+	</section>
+	<section id="sound">
+		<button id="peaks" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| peaks!(id, io))}>Waveform</button>
+		<button id="play-sound" onclick={|_, ctx|
+			id = file
+			ctx.run!(|io| play!(id, io))}>Play the file</button>
+		<p id="peaks-out">{peaks}</p>
+		<p id="sound-out">{sound}</p>
+	</section>
+	<section id="warn">
+		<input id="target" />
+		<div id="not-dialog">Not a dialog</div>
+		<button id="focus-found" onclick={|_, ctx| ctx.focus!("#target")}>Focus</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus!("nowhere")}>focus!</button>
+		<button class="misses" onclick={|_, ctx| ctx.focus_last!(".nowhere")}>focus_last!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!(".no-dialog")}>show_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.show_modal!("#not-dialog")}>show_modal! on a div</button>
+		<button class="misses" onclick={|_, ctx| ctx.close_modal!(".no-dialog")}>close_modal!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!(".no-list", Index(0), Start)}>scroll_to!</button>
+		<button class="misses" onclick={|_, ctx| ctx.scroll_to!("#not-dialog", Index(0), Start)}>scroll_to! with no list</button>
+		<!-- A name that the build check cannot read, so it is no PORT HANDLER. -->
+		<button class="misses" onclick={|_, ctx| ctx.port_send!(Str.concat("no", "body"), "x")}>port_send!</button>
+	</section>
+</main>

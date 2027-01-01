@@ -18,6 +18,8 @@ Checks, against the server over stdio:
   debounce  a burst of edits gives one diagnostics run, not one per edit
   crossfile an edit of a component's props that breaks a template using it shows a
             diagnostic in that template; the fix clears it
+  dead      the save check with a roc that dies, or stops with no text: an error at the app file, and none after a
+            good check
   imports   imports by path (tests/boink/lib_imports): definition, completion, diagnostics,
             open buffers across directories, and a save in lib/
   unblocked a completion answers while the save check (roc) still runs
@@ -426,13 +428,14 @@ def check_complete(srv):
     # The html `events` list (XS1): the nine common events first, then the rest of the known events.
     in_tag = srv.at("textDocument/completion", feat, ln, col + 3)
     first = ["bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick", "onabort"]
-    expect_order("complete: schema order of directives and events in a tag", {"items": [{"label": l} for l in labels(in_tag)[:len(first)]]}, first)
+    # These, in this order; the schema can add binds and directives between them.
+    expect_order("complete: schema order of directives and events in a tag", in_tag, first, lambda l: l in first)
     expect_labels("complete: the known html events (XS1); EV1: not the retired ones", in_tag, ["onpointerdown", "onhover", "onlock", "ontransitionend", "onfullscreenerror"], ["ontouchstart", "onmouseover", "onkeypress"])
     # The static directives of packages/core/boink.zon (D3); `animate:` is not in the schema.
     expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
-    expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
-                 ["boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame", "boink:title", "boink:leave", "boink:persist", "boink:head"], lambda l: l.startswith("boink:"))
+    subs = ["boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame", "boink:title", "boink:leave", "boink:persist", "boink:head"]
+    expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1), subs, lambda l: l in subs)
     srv.edit(feat, (ln, col), (ln, col + 2), "<boink:effect ", 9)
     expect_order("complete: the attributes of <boink:effect>, and no `on`", srv.at("textDocument/completion", feat, ln, col + 14), ["run", "do", "at", "key", "name"])
     # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).
@@ -923,6 +926,33 @@ def check_crossfile(srv):
     srv.notes.clear()
 
 
+def check_dead(srv_cmd):
+    case = os.path.join(WORK, "dead")
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "tests/boink/features"), case, ignore=shutil.ignore_patterns(".boink"))
+    path = os.path.join(case, "Features.boink")
+    fake = os.path.join(WORK, "dead_roc.sh")
+    app = uri(os.path.join(case, "app.roc"))
+    srv = Server(srv_cmd, {"roc": fake})
+    srv.open(path)
+    srv.diagnostics(uri(path), 10)
+    for what, does, is_good in [
+        ("a signal", "kill -KILL $$", False),
+        ("exit 0 and no text", "exit 0", False),
+        ("one report and no end", "echo '\u2500\u2500 \u2717 type mismatch \u2500\u2500\u2500 app.roc:1:1'; echo; echo Bad.; exit 1", False),
+        ("a good check", "echo 'No errors found in 1ms for app.roc'", True),
+    ]:
+        with open(fake, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n{does}\n")
+        os.chmod(fake, 0o755)
+        srv.notify("textDocument/didSave", {"textDocument": {"uri": uri(path)}})
+        ds = srv.diagnostics(app, 30)
+        said = [d for d in ds or [] if d["severity"] == 1 and "did not come to its end" in d["message"]]
+        if ds is not None and (not ds if is_good else len(said) == 1):
+            ok(f"dead: {what}")
+        else:
+            fail(f"dead: {what}", f"got {ds}")
+    srv.stop()
 def check_imports(srv):
     """Imports by path (docs/design/lib-imports-design.md 5.7) in a copy of tests/boink/lib_imports:
     definition, completion, diagnostics and open buffers through `/lib/...`."""
@@ -1373,6 +1403,8 @@ def main():
             fail("exit", f"status {code} after shutdown and exit, want 0")
     if roc and want("report"):
         check_report(cmd, roc)
+    if want("dead"):
+        check_dead(cmd)
     if roc and want("imports"):
         check_imports_save(cmd, roc)
     if roc and want("unblocked"):

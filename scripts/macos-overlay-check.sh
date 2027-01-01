@@ -18,7 +18,9 @@
 #                                                           (platforms/macos/host): a geometry
 #                                                           type (CGFloat, NSPoint, NSRect, ...)
 #                                                           as the element, key or value of an
-#                                                           Array, Dictionary or Set
+#                                                           Array, Dictionary or Set, or in a
+#                                                           stored property or an associated
+#                                                           value
 #
 # Stubs: TAPI text, v4 YAML (`--- !tapi-tbd` documents: `install-name`, `exports` and `reexports`
 # with `symbols`, `weak-symbols`, `thread-local-symbols`, `objc-classes`, and
@@ -127,7 +129,8 @@ PY
 }
 
 # source FILE...: the source lint (python3 -I); exit 1 when a geometry type is the element, key or
-# value of a collection. A heuristic: it does not see a CGFloat boxed into `Any` or a generic call.
+# value of a collection, or the type of a stored property or of an associated value. A heuristic: it
+# does not see a CGFloat boxed into `Any`, a generic call or a closure's capture.
 source_lint() {
 	python3 -I - "$@" << 'PY'
 import re, sys
@@ -140,18 +143,58 @@ RULES = [
     re.compile(r"\(\s*\w+\s*:[^()\n]*\b" + GEO + r"\b[^()\n]*\)\s*\?"),  # (place: Int, offset: CGFloat)?
     re.compile(r"\b(?:Array|ContiguousArray|Set|Dictionary)\s*<[^<>\n]*\b" + GEO + r"\b"),
 ]
+# A stored property (or an enum's associated value) of a geometry type: Swift's field metadata of
+# the type that holds it names CGFloat, also for a C struct such as NSSize.
+STORED = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|internal|public|final|weak|unowned|lazy)(?:\(set\))?\s+)*(?:var|let)\s+(.*)$")
+HELD = r"(?:" + GEO + r"|NSDirectionalEdgeInsets|NSFont\.Weight)\b"
+TYPED = re.compile(r":[^={]*\b" + HELD)          # var size: NSSize?
+INITIAL = re.compile(r"=\s*" + HELD + r"\s*[.(]")  # var size = NSSize.zero
+ASSOCIATED = re.compile(r"^\s*(?:indirect\s+)?case\s+\w+\(.*\b" + HELD)
+OPENER = re.compile(r"\b(class|struct|enum|actor|extension|protocol|func|init|var|let)\b")
+
+def stored(code, block):
+    if block == "enum" and ASSOCIATED.search(code):
+        return True
+    if block not in ("class", "struct", "enum", "actor"):
+        return False
+    m = STORED.match(code)
+    if not m:
+        return False
+    rest = m.group(1)
+    computed = "=" not in rest.split("{", 1)[0] and "{" in rest
+    return not computed and bool(TYPED.search(rest) or INITIAL.search(rest))
+
 bad = []
 for path in sys.argv[1:]:
+    blocks = []  # the kind of each open brace: a type's keyword, or "code"
+    head = ""  # the text since the last brace, which says what the next one opens
     for n, line in enumerate(open(path), 1):
-        code = line.split("//", 1)[0]
-        if any(r.search(code) for r in RULES):
+        code = re.sub(r'"(?:\\.|[^"\\])*"', '""', line).split("//", 1)[0]
+        if any(r.search(code) for r in RULES) or stored(code, blocks[-1] if blocks else ""):
             bad.append("%s:%d: %s" % (path, n, line.strip()))
+        for part in re.split(r"([{}])", code.rstrip("\n")):
+            if part == "{":
+                words = OPENER.findall(head)
+                # `class func` and `class var` are members, not a class.
+                kind = words[0] if words else "code"
+                if kind == "class" and len(words) > 1:
+                    kind = words[1]
+                blocks.append(kind if kind in ("class", "struct", "enum", "actor") else "code")
+                head = ""
+            elif part == "}":
+                if blocks:
+                    blocks.pop()
+                head = ""
+            elif OPENER.search(part):
+                head = part
+            else:
+                head += " " + part
 if bad:
-    print("macos-overlay-check: FAIL: %d line(s) keep a geometry type in a collection, which needs the CGFloat metadata no stub exports (convert it to Double at once; docs/BOINK_MACOS_HANDOVER.md 1.6):" % len(bad))
+    print("macos-overlay-check: FAIL: %d line(s) keep a geometry type in a collection or a stored property, which needs the CGFloat metadata no stub exports (keep Doubles; docs/BOINK_MACOS_HANDOVER.md 1.6):" % len(bad))
     for b in bad:
         print("  " + b)
     sys.exit(1)
-print("macos-overlay-check: source ok (%d Swift files, no geometry type in a collection)" % len(sys.argv[1:]))
+print("macos-overlay-check: source ok (%d Swift files, no geometry type in a collection or a stored property)" % len(sys.argv[1:]))
 PY
 }
 
@@ -168,8 +211,8 @@ case "${1:-}" in
 		echo "macos-overlay-check: self-test FAIL: ok.swift (Doubles, a CGFloat outside a collection) failed the source lint"
 		exit 1
 	fi
-	if source_lint "$fx/cgfloat.swift" | grep -c '^  ' | grep -qx 6; then :; else
-		echo "macos-overlay-check: self-test FAIL: the source lint did not flag each of the 6 lines of cgfloat.swift"
+	if source_lint "$fx/cgfloat.swift" | grep -c '^  ' | grep -qx 11; then :; else
+		echo "macos-overlay-check: self-test FAIL: the source lint did not flag each of the 11 lines of cgfloat.swift"
 		exit 1
 	fi
 	if ! check "$fx/ok.undefined" "$fx/defined" "$fx"/*.tbd; then
@@ -180,10 +223,10 @@ case "${1:-}" in
 		echo "macos-overlay-check: self-test FAIL: _\$s12CoreGraphics7CGFloatVMn, which no fixture exports, passed"
 		exit 1
 	fi
-	echo "macos-overlay-check: self-test ok (exported symbols pass, the CGFloat metadata fails; the source lint flags each geometry type in a collection)"
+	echo "macos-overlay-check: self-test ok (exported symbols pass, the CGFloat metadata fails; the source lint flags each geometry type in a collection or a stored property)"
 	;;
 "" | -h | --help)
-	sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 *)

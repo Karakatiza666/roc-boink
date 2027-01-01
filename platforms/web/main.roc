@@ -13,7 +13,7 @@ platform ""
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
 		law: "./law/check/main.roc",
 		# The Roc nightly that this release is built and tested with.
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
@@ -30,6 +30,7 @@ platform ""
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
+		"roc_keep_text": keep_text_for_host,
 		"roc_kernel": kernel_for_host,
 		"roc_render": render_for_host,
 		"roc_render_page": page_for_host,
@@ -58,7 +59,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_list", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "fork_run", "lane_run", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_list", "stat_keys", "keep_save", "keep_put", "keep_status", "keep_text", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "fork_run", "lane_run", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -69,6 +70,8 @@ import core.Out
 import core.Await
 import core.Template exposing [Block]
 import core.App
+import core.Grant
+import core.Io
 import core.Worker
 import core.Frame
 import Host
@@ -80,9 +83,23 @@ import WebSocket
 # never sees the model layout. A boxed function takes one record and consumes
 # it: the host adds a reference to the model first when it keeps the model.
 
+# The app's `grants`, if it has them, checked before `init!`: a list that is not valid stops
+# the app with the reason.
+check_grants! : {} => {}
+check_grants! = |{}|
+	match main.?grants {
+		Ok(grants) =>
+			match Grant.check(grants) {
+				Ok({}) => {}
+				Err(problem) => crash Grant.describe(problem)
+			}
+		Err(MissingField) => {}
+	}
+
 # The root block has handle 0, so replies of `init!` go to the root.
 init_for_host! : Str => Box(Model)
 init_for_host! = |flags| {
+	check_grants!({})
 	model = Box.box(app_init!(flags, ctx_for(0)))
 	# An app with a `game`: the host starts its frame loop (`frame` in host.zig). The compiler
 	# drops this call for an app with no `game`, so the host's loop code is not in its wasm.
@@ -112,7 +129,12 @@ ctx_for = |block| {
 				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
 				match e {
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
-					Call(k, n, t, b) => Host.call!(block, k, n, t, b, r)
+					Call(k, n, t, b) =>
+						match refusal!(k, n, t) {
+							Ok({}) => Host.call!(block, k, n, t, b, r)
+							# The reply gets the refusal in place of the host's answer, after the turn.
+							Err(answer) => Host.timer!(block, "", 0, Box.box(|got| apply(got.model, reply({ status: answer.status, headers: [], body: answer.body, time: 0, value: answer.text }), got.env)))
+						}
 				}
 			}
 			# Experimental: the task runs in a JSPI call and gives the reply.
@@ -162,7 +184,45 @@ io_access! = |mode, r| {
 
 # The direct-style capability of a task (Await.roc).
 await_for : {} -> Await
-await_for = |{}| Await.new(|k, n, a, b, c| Host.wait!(k, n, a, b, c))
+await_for = |{}| Await.new(|k, n, a, b, c| guarded_wait!(k, n, a, b, c))
+
+# `Ok` when the app's `grants` allow the operation `kind`, else the guard's answer.
+refusal! : U32, U64, Str => Try({}, Io.Answer)
+refusal! = |kind, num, text|
+	match main.?grants {
+		Ok(grants) => {
+			# The guard asked over a host that does nothing: only a refusal has status 3.
+			allow! = |_, _, _, _| { status: 200, num: 0, text: "", body: [] }
+			answer = (Grant.guard(grants, allow!))(kind, num, text, [])
+			if (answer.status == 3) Err(answer) else Ok({})
+		}
+		Err(MissingField) => Ok({})
+	}
+
+# `Host.wait!` behind the grants. Kind 100 + k is the `Io.call!` kind k; 1 is HTTP (`a` the
+# method, `b` the URL) and 4 the digest of a picked file; the other kinds are free.
+guarded_wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U8) }
+guarded_wait! = |kind, n, a, b, c| {
+	refused = if kind >= 100 {
+		refusal!(kind - 100, n, a)
+	} else if kind == 1 {
+		refusal!(1, 0, "${a} ${b}")
+	} else if kind == 4 {
+		refusal!(81, n, a)
+	} else {
+		Ok({})
+	}
+	match refused {
+		Ok({}) => Host.wait!(kind, n, a, b, c)
+		Err(answer) =>
+			if kind >= 100 {
+				Await.packed(answer.status, answer.body, answer.text, answer.num)
+			} else {
+				# HTTP status 0 is a network error, and a digest with no bytes is a failure.
+				{ status: 0, body: [] }
+			}
+	}
+}
 
 after_task : Out.Reply(Model) -> ({ model : Box(Model), env : List(U64) } -> Box(Model))
 after_task = |reply| |r| apply(r.model, reply, r.env)
@@ -207,6 +267,10 @@ keep_load_for_host = |text, b|
 		Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
 		Err(MissingField) => Err("no keep")
 	}
+
+# The model as text, for `boink ask APP state`.
+keep_text_for_host : Box(Model) -> Str
+keep_text_for_host = |b| Str.inspect(Box.unbox(b))
 
 # A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142), in a lane's kept instance
 # (www/jobs.js), which never ran `roc_init`. The message is the name, a 0 byte and the input; the

@@ -1,0 +1,542 @@
+> host-parts
+= | views 0 calls 0 blocks 0
+> start
+= TEMPLATE 1 PROTO 31 ATTRDEF 10 HANDLER 11 CLONE 1 TEXT 1 ATTR 6 | views 17 calls 7 blocks 1
+> click button "facts"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 start
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> await-work
+= | views 0 calls 0 blocks 1
+> click button "labels"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t2 start
+  @0 t2 write (calls 1)
+  @0 t2 write (calls 1)
+  @0 t2 end
+> await-work
+= | views 0 calls 0 blocks 1
+> labels "13\tZ\n0\tQ\n63\tfn"
+= | views 0 calls 0 blocks 1
+> click button "labels"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t3 start
+  @0 t3 write (calls 1)
+  @0 t3 write (calls 1)
+  @0 t3 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "KeyW\tZ|KeyA\tQ")))
+> click button "facts"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t4 start
+  @0 t4 write (calls 1)
+  @0 t4 write (calls 1)
+  @0 t4 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "audio assets saves glyphs shaping pads rumble lock labels")))
+> click button "files"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t5 start
+  @0 t5 media 143: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t5 media 143: 200
+  @0 t5 media 144: asked
+  @0 t5 media 144: 200
+  @0 t5 media 144: asked
+  @0 t5 media 144: 200
+  @0 t5 write (calls 1)
+  @0 t5 write (calls 1)
+  @0 t5 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "file 67 PNG 8x1 32")))
+> click button "none"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t6 start
+  @0 t6 media 143: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t6 media 143: 7
+  @0 t6 write (calls 1)
+  @0 t6 write (calls 1)
+  @0 t6 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "not found: none.png")))
+> click button "saves"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t7 start
+  @0 t7 media 159: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t7 media 159: 200
+  @0 t7 media 159: asked
+  @0 t7 media 159: 200
+  @0 t7 media 159: asked
+  @0 t7 media 159: 200
+  @0 t7 media 159: asked
+  @0 t7 media 159: 200
+  @0 t7 media 159: asked
+  @0 t7 media 159: 200
+  @0 t7 media 159: asked
+  @0 t7 media 159: 200
+  @0 t7 write (calls 1)
+  @0 t7 write (calls 1)
+  @0 t7 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "saves [slot 2] 2 left 0")))
+> click button "font"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t8 start
+  @0 t8 media 143: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t8 media 143: 200
+  @0 t8 media 144: asked
+  @0 t8 media 144: 200
+  @0 t8 write (calls 1)
+  @0 t8 write (calls 1)
+  @0 t8 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "font added")))
+> click button "no font"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t9 start
+  @0 t9 media 143: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t9 media 143: 200
+  @0 t9 media 144: asked
+  @0 t9 media 144: 200
+  @0 t9 write (calls 1)
+  @0 t9 write (calls 1)
+  @0 t9 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "invalid: font: not a font")))
+> click button "text"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t10 start
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t10 media 143: asked
+  @0 t10 media 143: 200
+  @0 t10 media 144: asked
+  @0 t10 media 144: 200
+  @0 t10 write (calls 1)
+  @0 t10 write (calls 1)
+  @0 t10 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "text 3 A yes space no AB yes pixels yes height yes AV closer yes")))
+> frame 1000
+= | views 0 calls 0 blocks 1
+> input focus 0 1
+= | views 0 calls 0 blocks 1
+> input key 13 0
+= | views 0 calls 0 blocks 1
+> input pointer 0 100 50
+= | views 0 calls 0 blocks 1
+> input pointer 0 104 47
+= | views 0 calls 0 blocks 1
+> input button 0 1 1
+= | views 0 calls 0 blocks 1
+> input wheel 0 0 12 0 1
+= | views 0 calls 0 blocks 1
+> input touch 9 5 6 0
+= | views 0 calls 0 blocks 1
+> pads 1 77 1 1 1
+= | views 0 calls 0 blocks 1
+> frame 1016
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "W +W primary +primary focused; at 104,47 moved 4,-3; wheel 0,12 zoom 0; pads [0 playstation buttons 1]; touches [9 began 5,6]; virtual 0 0 0; labels 1; audio off")))
+> input key 13 2
+= | views 0 calls 0 blocks 1
+> input button 0 0
+= | views 0 calls 0 blocks 1
+> input touch 9 7 8 2
+= | views 0 calls 0 blocks 1
+> pads 1 77 1 1 3
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "-W -primary focused; at 104,47 moved 0,0; wheel 0,0 zoom 0; pads [0 playstation buttons 3]; touches [9 ended 7,8]; virtual 0 0 0; labels 1; audio off")))
+> click button "post"
+= | views 0 calls 0 blocks 1
+> frame 1048
+host: rumble pad 0 device 1 0.5 1 200 ms
+host: rumble pad 4 device 0 1 0 100 ms
+host: focus 6
+host: focus 0
+= | views 0 calls 0 blocks 1
+> input key 13 0
+= | views 0 calls 0 blocks 1
+> frame-visible 0
+= | views 0 calls 0 blocks 1
+> frame-visible 1
+= | views 0 calls 0 blocks 1
+> pads
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "+W -W focused; at 104,47 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 0 0 0; labels 1; audio off")))
+> input virtual 1 3 1
+= | views 0 calls 0 blocks 1
+> input virtual 2 5 1
+= | views 0 calls 0 blocks 1
+> input virtual 4 3 1
+= | views 0 calls 0 blocks 1
+> input virtual 6 32 1
+= | views 0 calls 0 blocks 1
+> frame 1068
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "focused; at 104,47 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 40 40 0; labels 1; audio off")))
+> input virtual 1 3 0
+= | views 0 calls 0 blocks 1
+> input virtual 2 5 0
+= | views 0 calls 0 blocks 1
+> input virtual 9 5 0
+= | views 0 calls 0 blocks 1
+> frame 1070
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "focused; at 104,47 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 8 0 32; labels 1; audio off")))
+> input lock 0 1
+= | views 0 calls 0 blocks 1
+> input motion 0 3 -2
+= | views 0 calls 0 blocks 1
+> input focus 0 0
+= | views 0 calls 0 blocks 1
+> frame 1080
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "locked; at 104,47 moved 3,-2; wheel 0,0 zoom 0; pads []; touches []; virtual 0 0 8; labels 1; audio off")))
+> click button "sound"
+host: audio opens
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t11 start
+  @0 t11 media 153: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t11 media 153: 200
+  @0 t11 media 143: asked
+  @0 t11 media 143: 200
+  @0 t11 media 154: asked
+  @0 t11 media 154: 200
+  @0 t11 write (calls 1)
+  @0 t11 write (calls 1)
+  @0 t11 end
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "sound 2 on port 2147483649")))
+> frame 1096
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "locked; at 104,47 moved 0,0; wheel 0,0 zoom 0; pads []; touches []; virtual 0 0 0; labels 1; audio running")))
+> app hidden
+app: 1
+= | views 0 calls 0 blocks 1
+> app audio-lost
+app: 1
+= | views 0 calls 0 blocks 1
+> app audio-back
+app: 1
+= | views 0 calls 0 blocks 1
+> app shown
+app: 1
+= | views 0 calls 0 blocks 1
+> app flush 2000
+app: 1
+= | views 0 calls 0 blocks 1

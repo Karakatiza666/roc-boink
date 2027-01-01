@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn boink_engine_frame_put(model: RocBox);
     fn boink_engine_frame_init(at: *const u8, len: usize);
     fn boink_engine_frame_label(label: *const u8, len: usize);
-    fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool;
+    fn boink_engine_frame_write(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) -> bool;
     fn boink_engine_frame_pending() -> bool;
     fn boink_engine_env(block: u64) -> RocListWith<u64, false>;
     fn boink_engine_live(handle: u64) -> bool;
@@ -191,6 +191,9 @@ impl fmt::Display for Op {
                 if flags & crate::router::SAMPLES != 0 {
                     write!(f, " samples")?;
                 }
+                if flags & crate::router::OUTSIDE != 0 {
+                    f.write_str(" |outside")?;
+                }
                 if flags & crate::router::LOCK != 0 {
                     write!(f, " lock")?;
                 }
@@ -234,7 +237,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         ATTR => Op::Attr { h: o.a, name: s1(), value: s2() },
         PROP => Op::Prop { h: o.a, name: s1(), value: s2() },
         BOOL => Op::Bool { h: o.a, name: s1(), on: o.b != 0 },
-        ON => Op::On { h: o.a, event: s1(), block: o.block, handler: o.c & 0x07ff_ffff, flags: crate::router::listener_flags(o.c) },
+        ON => Op::On { h: o.a, event: s1(), block: o.block, handler: o.c & 0x03ff_ffff, flags: crate::router::listener_flags(o.c) },
         MOVE => Op::Move { first: o.a, last: o.b, before: o.c },
         REMOVE => Op::Remove { first: o.a, last: o.b },
         SUB => Op::Sub { block: o.block, index: o.b, kind: s1(), arg: s2() },
@@ -710,8 +713,8 @@ pub fn frame_label(label: &str) {
 }
 
 /// The labeled refresh of a turn's `changed`; true when there are ops to apply or a report.
-pub fn frame_write(changed: u64, now_ns: u64, every_ns: u64, idle: bool) -> bool {
-    unsafe { boink_engine_frame_write(changed, now_ns, every_ns, idle) }
+pub fn frame_write(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) -> bool {
+    unsafe { boink_engine_frame_write(changed, now_ns, every_ns, at_once) }
 }
 
 /// The view is behind the writes of the frames.

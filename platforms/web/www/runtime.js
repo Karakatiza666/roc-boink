@@ -22,7 +22,8 @@
 // the nearest element first, then on its ancestors. An event that does not
 // bubble runs only the handlers of its target. A `|stop` handler is the last on
 // the path, and a `|prevent` one calls preventDefault (JF4; the flags of all the
-// handlers the event runs are ORed). Events that the ops fire while
+// handlers the event runs are ORed). A `|outside` handler is not on that path:
+// it has a capture listener on `document` (`runOutside`). Events that the ops fire while
 // they are applied (blur of a moved element) are dropped. The event data is the
 // key name (key events), "true"/"false" (checkbox, radio), or the value.
 //
@@ -147,6 +148,7 @@ const LEAVE = 13;
 const REVIVE = 14;
 const FLIP = 15;
 const LAZY = 16;
+const MEDIA = 17;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -237,6 +239,10 @@ function propertyOf(n, name) {
 const bindEvents = (n, name) => ['input', 'change', 'show', 'after-show', 'hide', 'after-hide', 'open', 'close', 'toggle'].flatMap((e) => [e, `${nameOf(n).split('-')[0]}-${e}`]).concat(name + '-changed');
 // The children of a `template` are in its `.content` (as the HTML parser has them): the node
 // whose child nodes the reader, a ref path and the law read.
+// The `flags` bit of a `|outside` handler (bit 26 of the handler word).
+const OUTSIDE = 32;
+// The events of `<boink:window>` that `document` gets.
+const DOCUMENT_EVENTS = /^(visibilitychange|selectionchange|readystatechange|pointerlockchange|fullscreenchange)$/;
 const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
 
 // Elements whose children are HTML again, as the HTML parser has it:
@@ -383,6 +389,8 @@ function restartable(module, options) {
   const ports = new Map();
   const calls = new Map();
   let live = null;
+  // `export default` of ports.js (mount option `ports`): it runs once, for the first instance that is up.
+  let start = options.ports?.default;
   let up, fail;
   const ready = new Promise((ok, no) => ((up = ok), (fail = no)));
   const run = async (opts) => {
@@ -420,6 +428,9 @@ function restartable(module, options) {
       onPortCall: (name, f) => (calls.set(name, f), live?.onPortCall(name, f)),
     });
     up(app);
+    const first = start;
+    start = null;
+    first?.(app);
   };
   run(options);
   return ready;
@@ -428,7 +439,7 @@ function restartable(module, options) {
 // One instance of the app's module. `life`: its restart number `n` and the `limit`, `dead`
 // once it trapped, `trap` (called on a trap), `drop` (set here: what it owns goes), the
 // page's `records` and port handlers (`ports`, `calls`).
-async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }, life) {
+async function boot(module, { wasm, root, addons, pages, title, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':', ports: handlers = {}, warn = false, fx }, life) {
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
@@ -462,6 +473,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   // Port listeners: name -> Set of "block:index". JS handlers of outgoing ports: name -> function.
   const ports = new Map();
   const outPorts = new Map();
+  // `warn` (dev and check builds): says once that a call or a port found nothing.
+  const told = new Set();
+  const tell = (text) => {
+    if (!warn || told.has(text)) return;
+    told.add(text);
+    console.warn(`boink: ${text}`);
+  };
   // `Ctx.focus!` and `focus_last!` ("first SELECTOR" or "last SELECTOR"): after the
   // update that asked, in a task of its own, so the rest of the key press that asked
   // (keypress, which a browser sends to the element focused by then) does not reach it:
@@ -472,8 +490,10 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     try {
       all = root.querySelectorAll(v.slice(i + 1));
     } catch {}
-    const el = v.startsWith('last') ? all[all.length - 1] : all[0];
+    const last = v.startsWith('last');
+    const el = last ? all[all.length - 1] : all[0];
     if (el) setTimeout(focusOn, 0, el);
+    else tell(`focus${last ? '_last' : ''}!: no element matches "${v.slice(i + 1)}"`);
   });
   // Add-ons (RT4, EV2): the first use of a port that has one (a subscription, a command) loads it
   // with the page's importer, `await addons[name]()`, and calls `name(sendPort, root)`, which gives
@@ -485,17 +505,27 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   const site = pages && { root, pages, inLeave, title: (t = own) => ((titles[0][0] = t), showTitle()) };
   const nav = (v) => (nav.f ??= Promise.all([addon('router'), site && typeof pages !== 'string' && addon('pages')]).then(([m, p]) => m.router(sendPort, root, p?.pages(site)))).then((f) => f(v));
   outPorts.set('boink.nav', nav);
-  for (const [name, f] of life.ports) outPorts.set(name, f);
-  // Files picked in file inputs, by id. The bytes stay in JS.
+  // The handlers of ports.js, before `init!` runs; then what the page registered on an instance before this one.
+  const given = Object.entries(handlers).filter(([name, f]) => name !== 'default' && typeof f === 'function');
+  for (const [name, f] of [...given, ...life.ports]) outPorts.set(name, f);
+  // Files picked in file inputs, by id (`files.next` the next one; effects.js adds files too). The bytes stay in JS.
   const files = new Map();
-  let nextFile = 1;
-  // The add-ons of core Http's transfers (F10, stream.js: kinds 105 to 109) and of `Io.exclusive!`
-  // (ST10, locks.js: 78 and 79) and of core GpuDevice and Gpu (gpu.js: 120 to 137) and of core
-  // Worker (jobs.js: 140 to 142, 150 to 152): `m[name](files, storagePrefix, root, module, signal, addon)` gives the handler, `(k, num, text,
-  // body, task, ac)` to [status, text, body, num]. A hold goes to the task's current scope, which
-  // ends it with the task; `ac.signal` is the task's cancel. A missing add-on is a failure (status
-  // 0; for gpu, 3: not on this page). `streams['=' + name]`: the loaded handler, for gpu's kind 127.
-  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon)))).then((f) => f(...a), (e) => [name == 'gpu' || name == 'jobs' ? 3 : 0, e.message]);
+  files.next = 1;
+  // The add-on of an `Io` kind. The names are in the order of their kinds. The numbers are the first
+  // kind of each name after `locks`. locks.js has `Io.exclusive!` (ST10: 78 and 79), stream.js core Http's
+  // transfers (F10: 105 to 109), gpu.js core GpuDevice and Gpu, jobs.js core Worker, assets.js core
+  // Asset, text.js core TextRaster, audio.js core Audio, devices.js core Facts and
+  // `Controls.labels!`, saves.js core Saves, media.js core Media (and the calls 'set' and 'src' of the media holes and `src`),
+  // region.js core Region, effects.js core Js (with the mount option `fx`). The kinds 180 to 199 and
+  // 201 to 229 never come here: `ioWait` answers 3.
+  const addonOf = (k) => 'locks stream gpu jobs assets text jobs audio devices saves media region effects'.split(' ')[[105, 120, 140, 143, 149, 150, 153, 157, 159, 160, 200, 230].filter((n) => k >= n).length];
+  // `m[name](files, storagePrefix, root, module, signal, addon, streams, fx, warn, handle)` gives the handler of an
+  // add-on, `(k, num, text, body, task, ac)` to [status, text, body, num] or a promise of it. A
+  // hold goes to the task's current scope, which ends it with the task; `ac.signal` is the task's
+  // cancel. `streams(name, ...a)` loads add-on `name` and calls its handler with `a`, also for an
+  // add-on that uses the kinds of another one. `streams['=' + name]`: the loaded handler, for a
+  // GPU free (127). A missing add-on answers 3 (not on this page), or 0 for a transfer, a network error.
+  const streams = (name, ...a) => (streams[name] ??= addon(name).then((m) => (streams['=' + name] = m[name](files, storagePrefix, root, module, owned.signal, addon, streams, fx, warn, handle)))).then((f) => f(...a), (e) => [name == 'stream' ? 0 : 3, e.message]);
   // The id of the last job of `core.Worker` this instance asked for.
   let jobsMade = 0;
   // The pointer add-on (EV2, pointer.js): capture, lock, long press, the moves of a finger, the
@@ -504,7 +534,13 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let hooks;
   const withPointer = (f) => (withPointer.p ??= addon('pointer').then((m) => (hooks = m.pointer({ root, signal: owned.signal, scan, handle, c, rectOf })), (e) => console.error(e.message))).then((h) => h && f(h));
   outPorts.set('boink.pointer', (v) => withPointer((p) => p.say(v)));
+  // The observer add-on (web-apis 3.6, observe.js): `onsize` and `onvisible`, which are no DOM
+  // events. `withObserver(f)` loads it and calls `f(observer)`; `observer` once it is there.
+  let observer;
+  const withObserver = (f) => (withObserver.p ??= addon('observe').then((m) => (observer = m.observe({ signal: owned.signal, handle })), (e) => console.error(e.message))).then((o) => o && f(o));
   outPorts.set('boink.scroll', (v) => lazyScroll(v));
+  // `Frame.tell!`, for the frame loop of game.js.
+  outPorts.set('boink.tell', (v) => root[Symbol.for('boink.services')]?.tell?.(v));
   // The lazy `{#each}` (WN3, docs/GUIDE.md "Lazy lists"). The engine mounts the rows at
   // places [start, end) of the list and keeps the row that holds the focus; the host owns the window,
   // and this is the web host of it. `lazyOp(record)` runs for each
@@ -924,7 +960,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       const s = find(el);
       const b = v.slice(nl + 1);
       const sp = b.lastIndexOf(' ');
-      if (!s) return;
+      if (!s) return tell(`scroll_to!: ${el ? 'no lazy list in' : 'no element matches'} "${v.slice(0, nl)}"`);
       const arg = b.slice(2, sp);
       let p = b[0] === 'i' ? Number(arg) : x.lazy_find(...two(s.bh), s.si, ...writeStr(arg)) >>> 0;
       if (p !== NONE) goto(s, p, b.slice(sp + 1));
@@ -1033,7 +1069,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       fire(block, index, '');
       naming = '';
     }
-    // Media subscriptions mounted by this update send their first value now. An entry
+    // Subscriptions to a value mounted by this update send their first value now. An entry
     // whose subscription went, or was replaced under the same id, in that update does not.
     while (mounted.length > 0) {
       const [id, stop, send] = mounted.shift();
@@ -1388,11 +1424,18 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           break;
         }
         case ATTR:
-        case PROP: {
+        case PROP:
+        case MEDIA: {
           const n = nodes[w[i++]];
           let name;
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
+          if (op === MEDIA) {
+            streams('media', 'set', n, name, s);
+            break;
+          }
+          // A capture's `boink-media:` URL shows as the element's `srcObject` (media.js, once it is there).
+          if (name === 'src') streams['=media']?.('src', n, s);
           if (name[0] === '.') {
             take(n, name.slice(1), s);
             break;
@@ -1444,13 +1487,15 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           let ev;
           [ev, i] = sref(w, i);
           // [block, handler index, flags]: flags (bits 27 to 31) 1 `|lock`, 2 a samples reader, 4
-          // `|capture`, 8 `|prevent`, 16 `|stop`. A pointer event, a menu or a pointer flag loads
-          // the pointer add-on, which marks the node.
+          // `|capture`, 8 `|prevent`, 16 `|stop`, and from bit 26 32 `|outside`. A pointer event, a
+          // menu or a pointer flag loads the pointer add-on, which marks the node.
           const block = w[i++] + w[i++] * 4294967296;
           const h = w[i++];
-          const f = h >>> 27;
-          (n[HANDLERS] ??= {})[ev] = [block, h & 0x7ffffff, f];
-          if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
+          const f = (h >>> 27) | ((h >>> 21) & OUTSIDE);
+          (n[HANDLERS] ??= {})[ev] = [block, h & 0x3ffffff, f];
+          if (ev === 'size' || ev === 'visible') withObserver((o) => o.watch(n, ev));
+          else if (f & OUTSIDE) watchOutside(n, ev);
+          else if (/^[.']/.test(ev)) for (const e of bindEvents(n, ev.slice(1))) listen(e, f);
           else listen(ev.split('|')[0], f);
           if (f & 7 || ev.startsWith('pointer') || ev === 'contextmenu') withPointer((p) => p.mark(n, ev, f));
           break;
@@ -1472,6 +1517,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         case REMOVE: {
           optionsIn(parentOf(nodes[w[i]]));
           for (const n of range(w[i++], w[i++])) removeNode(n);
+          observer?.sweep();
           break;
         }
         case SUB: {
@@ -1615,6 +1661,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         return i;
       case ATTR:
       case PROP:
+      case MEDIA:
         i++;
         skipName();
         skipInline();
@@ -2008,35 +2055,102 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     return `${k}\t${e.code}\t${String.fromCharCode(64 + f)}`;
   }
 
+  // ---- shortcuts (`<boink:key event="shortcut">`) ----
+
+  // The bits of `keyData`'s flag byte that a modifier of shortcut.zig needs. `mod` is primary;
+  // `ctrl` is the Control key (primary off Apple, secondary on Apple), `cmd` the other one.
+  const MOD_BITS = { mod: 1, ctrl: apple ? 8 : 1, cmd: apple ? 1 : 8, alt: 4, shift: 2 };
+  // The keys of shortcut.zig that match the physical key (`code`), so on every keyboard layout.
+  const CODE_WORDS = { Space: 'space', Minus: 'minus', Equal: 'equal', Comma: 'comma', Period: 'period', Slash: 'slash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'backquote', Backslash: 'backslash', BracketLeft: 'bracket_left', BracketRight: 'bracket_right' };
+  // The key of a key event as shortcut.zig names it: a Latin letter by the key it types, a
+  // digit and punctuation by `code`.
+  function keyWord(e, key) {
+    if (/^[a-z]$/i.test(key)) return key.toLowerCase();
+    if (/^Digit[0-9]$/.test(e.code)) return e.code[5];
+    if (Object.hasOwn(CODE_WORDS, e.code)) return CODE_WORDS[e.code];
+    // Option on a Mac types another character: the letter is that of `code`.
+    if (e.altKey && /^Key[A-Z]$/.test(e.code)) return e.code[3].toLowerCase();
+    return key.replace(/^Arrow/, '').replace(/^Page(?=.)/, 'page_').toLowerCase();
+  }
+  // An element that takes text: a shortcut with no `mod`, `ctrl`, `cmd` or `alt` is typing there.
+  const takesText = (n) => n.isContentEditable || n.localName === 'textarea' || (n.localName === 'input' && !/^(button|checkbox|radio|range|color|file|image|reset|submit)$/.test(n.type));
+
+  // The keydown listener of `shortcuts` (canonical: `mod+shift+k`): `go` gets the one that
+  // matches, whose default action is prevented. `repeat`: '1' to also give the repeats.
+  function shortcutListener([repeat, ...shortcuts], go) {
+    const wanted = shortcuts.map((text) => {
+      const mods = text.split('+');
+      const word = mods.pop();
+      return { text, word, bits: mods.reduce((bits, m) => bits | MOD_BITS[m], 0) };
+    });
+    return (e) => {
+      if (composingKey(e)) return;
+      const data = keyData(e);
+      const bits = data.charCodeAt(data.length - 1) & 15;
+      const word = keyWord(e, data.slice(0, data.indexOf('\t')));
+      const hit = wanted.find((w) => w.bits === bits && w.word === word);
+      if (!hit || (!(bits & ~MOD_BITS.shift) && takesText(e.composedPath()[0]))) return;
+      e.preventDefault();
+      if (!e.repeat || repeat === '1') go(hit.text);
+    };
+  }
+
   const currentUrl = () => location.pathname + location.search + location.hash;
 
   // Start a source. Returns its stop function.
   function startSub(block, index, kind, arg) {
     const go = (data) => fire(block, index, data);
+    // A value with a change event on each of `sources` ([target, type]): sent after the update
+    // that mounts the node, then on each change, only when it differs from the last one sent.
+    const follow = (read, sources) => {
+      let sent;
+      const send = () => {
+        const value = String(read());
+        if (value !== sent) go((sent = value));
+      };
+      for (const [target, type] of sources) target.addEventListener(type, send);
+      const stop = () => {
+        for (const [target, type] of sources) target.removeEventListener(type, send);
+      };
+      mounted.push([`${block}:${index}`, stop, send]);
+      return stop;
+    };
     switch (kind) {
       case 'every': {
         const h = setInterval(() => go(String(Date.now())), Number(arg));
         return () => clearInterval(h);
       }
       case 'window': {
+        // `EVENT|PATH`: the handler reads that part of the event, as JSON.
+        const [type, path] = arg.split('|');
+        const target = DOCUMENT_EVENTS.test(type) ? document : window;
         // KE1: a key of a composition reaches no window subscription.
         const f = (e) => {
           if (e.type.startsWith('key') && composingKey(e)) return;
-          go(e.type.startsWith('key') ? e.key : '');
+          if (path) go(json(path.split('.').reduce((o, k) => o?.[k], e) ?? null) ?? 'null');
+          else go(e.type.startsWith('key') ? e.key : '');
         };
-        window.addEventListener(arg, f);
-        return () => window.removeEventListener(arg, f);
+        target.addEventListener(type, f);
+        return () => target.removeEventListener(type, f);
       }
       case 'key': {
-        // arg: event, prevent flag, keys (an empty list matches all keys), split by newlines.
-        const [event, prevent, ...keys] = arg.split('\n');
-        const f = (e) => {
-          if (composingKey(e)) return;
-          const data = keyData(e);
-          if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
-          if (prevent === '1') e.preventDefault();
-          go(data);
-        };
+        // arg: `shortcut`, repeat flag and shortcuts; or event, prevent flag and keys (an empty
+        // list matches all keys), split by newlines.
+        let [event, ...rest] = arg.split('\n');
+        let f;
+        if (event === 'shortcut') {
+          event = 'keydown';
+          f = shortcutListener(rest, go);
+        } else {
+          const [prevent, ...keys] = rest;
+          f = (e) => {
+            if (composingKey(e)) return;
+            const data = keyData(e);
+            if (keys.length > 0 && !keys.includes(data.slice(0, data.indexOf('\t')))) return;
+            if (prevent === '1') e.preventDefault();
+            go(data);
+          };
+        }
         document.addEventListener(event, f);
         return () => document.removeEventListener(event, f);
       }
@@ -2065,20 +2179,32 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         starts.push([block, index, arg.trim()]);
         return () => {};
       // A media preference (`Html.on_scheme`): arg is the feature, then its keywords, split by
-      // newlines; the last is the default. The matching keyword is sent after the update that
-      // mounts the node, then on each change, but only when it differs from the last one sent.
+      // newlines; the last is the default. The matching keyword is sent.
       case 'media': {
         const [feature, ...values] = arg.split('\n');
         const lists = values.map((v) => matchMedia(`(${feature}: ${v})`));
-        let sent;
-        const send = () => {
-          const v = values[lists.findIndex((l) => l.matches)] ?? values.at(-1);
-          if (v !== sent) go((sent = v));
-        };
-        lists.forEach((l) => l.addEventListener('change', send));
-        const stop = () => lists.forEach((l) => l.removeEventListener('change', send));
-        mounted.push([`${block}:${index}`, stop, send]);
-        return stop;
+        return follow(() => values[lists.findIndex((l) => l.matches)] ?? values.at(-1), lists.map((l) => [l, 'change']));
+      }
+      // `<boink:match query>`: any media query, true while it holds.
+      case 'match': {
+        const list = matchMedia(arg);
+        return follow(() => list.matches, [[list, 'change']]);
+      }
+      // `<boink:status of>`: a fact of the page.
+      case 'status':
+        if (arg === 'online') return follow(() => navigator.onLine, [[window, 'online'], [window, 'offline']]);
+        if (arg === 'visible') return follow(() => document.visibilityState === 'visible', [[document, 'visibilitychange']]);
+        return follow(() => document.hasFocus(), [[window, 'focus'], [window, 'blur']]);
+      // `<boink:listen>`: effects.js runs the stream of `arg` and gives its stop function.
+      case 'js': {
+        const stop = streams('effects', 0, 0, arg, go);
+        return () => stop.then((f) => f.call?.());
+      }
+      // `<boink:region>` and `<boink:paste>`: the add-on calls `go` and gives its stop function.
+      case 'boink:core.Region':
+      case 'paste': {
+        const stop = streams(kind === 'paste' ? 'paste' : 'region', 0, go);
+        return () => stop.then((f) => f.call?.());
       }
       // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
       // frame while the node is mounted, the frame time in ms (the rAF time stamp). After its
@@ -2205,8 +2331,44 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     }
   }
 
-  // A picked file `num` (80 read, `text` "START\tLEN" a range; 81 digest; 82 save, `num` 0
-  // the body; 83 release; 84 a `blob:` URL). An answer, or a promise of one for 80 and 81.
+  // `n` random bytes (kind 4): 6 over the 65536 that one call of the browser takes.
+  const random = (n) => (n > 65536 ? [6] : [200, '', crypto.getRandomValues(new Uint8Array(n))]);
+
+  // The clipboard (40 read, 41 write `text`): 7 no text, 5 refused, 3 no clipboard here. It
+  // starts in the caller's turn, so a write from a handler is inside the user's gesture.
+  async function clipboard(k, text) {
+    try {
+      if (k === 41) return await navigator.clipboard.writeText(text), [200];
+      const got = await navigator.clipboard.readText();
+      return got ? [200, got] : [7];
+    } catch (err) {
+      if (err.name === 'NotAllowedError') return [5];
+      return [3, navigator.clipboard ? String(err) : 'the clipboard needs https or localhost'];
+    }
+  }
+
+  // `Os.announce!` (188), `MODE\0TEXT`: one hidden live region per mode, made on first use. The
+  // text comes later: a screen reader says a change of a region that it knows already.
+  const regions = {};
+  function announce(v) {
+    const [mode, text] = v.split('\0');
+    const el = (regions[mode] ||= document.body.appendChild(document.createElement('div')));
+    el.setAttribute('aria-live', mode);
+    el.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)';
+    el.textContent = '';
+    setTimeout(() => (el.textContent = text), 100);
+  }
+
+  // The body of the directive `boink-file`: the picked file `ID`, or its part `ID\tSTART\tLEN`.
+  function fileBody(v) {
+    const [id, at, len] = v.split('\t');
+    const f = files.get(+id);
+    return len === undefined ? f : f?.slice(+at, +at + +len);
+  }
+
+  // A picked file `num` (80 read, `text` "START\tLEN" a range or ""; 81 digest, `text` "ALG" or
+  // "ALG\tSTART\tLEN"; 82 save, `num` 0 the body; 83 release; 84 a `blob:` URL). An answer,
+  // or a promise of one for 80 and 81.
   function pickedFile(k, num, text, data) {
     const f = files.get(num);
     if (k === 82) {
@@ -2225,21 +2387,30 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       return [200];
     }
     if (k === 84) return [200, (f.url ||= URL.createObjectURL(f))];
-    const [at, len] = k === 80 && text ? text.split('\t').map(Number) : [0, f.size];
+    const range = text.split('\t');
+    const alg = k === 81 && range.shift();
+    const [at, len] = range.length === 2 ? range.map(Number) : [0, f.size];
     if (!text && f.size > 268435456) return [8, '', undefined, f.size];
     return f
       .slice(at, at + len)
       .arrayBuffer()
-      .then((b) => (k === 80 ? b : crypto.subtle.digest(text, b)))
+      .then((b) => (alg ? crypto.subtle.digest(alg, b) : b))
       .then((b) => [200, '', new Uint8Array(b)], (err) => [6, String(err)]);
   }
 
-  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest, 70 to
-  // 77 storage, 80 to 84 picked files.
+  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 4 random bytes, 6 the URL, 16 a
+  // digest, 40 and 41 the clipboard, 70 to 77 storage, 80 to 84 picked files.
   function call(e) {
     const k = e.kind;
     const done = ([s, t, b, n]) => replyCall(e.id, s, t, b, n);
-    if (k === 6) done([200, currentUrl()]);
+    if (k === 4) done(random(e.num));
+    else if (k === 6) done([200, currentUrl()]);
+    else if (k === 40 || k === 41)
+      clipboard(k, e.text).then((a) => {
+        // `Clipboard.copy!` reads no answer: a failed write shows in the console only.
+        if (k === 41 && a[0] !== 200) console.error(`boink: clipboard: ${a[1] || 'the write was refused'}`);
+        done(a);
+      });
     else if (k === 16) crypto.subtle.digest(e.text, e.data).then((h) => done([200, '', new Uint8Array(h)]), () => done([6]));
     else if ((k >= 70 && k <= 77) || (k >= 80 && k <= 84)) Promise.resolve((k < 80 ? store : pickedFile)(k, e.num, e.text, e.data)).then(done);
     else done([3, `not on the web: kind ${k}`]);
@@ -2253,9 +2424,12 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     x.drop_reply(t.id);
   }
 
-  function dialog(selector) {
+  // `call`: `show_modal!` or `close_modal!`, for the warning.
+  function dialog(selector, call) {
     const el = document.querySelector(selector);
-    return el && typeof el.showModal === 'function' ? el : null;
+    if (typeof el?.showModal === 'function') return el;
+    tell(`${call}: ${el ? 'not a <dialog>:' : 'no element matches'} "${selector}"`);
+    return null;
   }
 
   // Effects read from the host and not run yet. Reading them also files task effects at
@@ -2309,12 +2483,15 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         case 8:
           console.log(e.text);
           break;
-        case 12:
-          outPorts.get(e.name)?.(e.value);
+        case 12: {
+          const f = outPorts.get(e.name);
+          if (f) f(e.value);
+          else tell(`port "${e.name}" has no handler: add export function ${e.name} to ports.js`);
           break;
+        }
         case 13: {
           // The view can set `open` first. close() here would send a close event.
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'show_modal!');
           if (d && !d.matches(':modal')) {
             d.open = false;
             d.showModal();
@@ -2322,7 +2499,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           break;
         }
         case 14: {
-          const d = dialog(e.text);
+          const d = dialog(e.text, 'close_modal!');
           // The view can remove `open` first.
           if (d && (d.open ||= d.matches(':modal'))) d.close();
           break;
@@ -2357,7 +2534,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let pendingTasks = 0;
   const { taskErrors, taskFailures } = life.records;
   // JS handlers of port calls (`Await.port_call!`): name -> function (value) -> string or promise.
-  const portCalls = new Map(life.calls);
+  const portCalls = new Map([...given, ...life.calls]);
 
   // Running tasks: id -> task (`newTask`). A task keeps its scopes (pf.Task, R8): the
   // body scope first, then each open `Task.scope!`; a scope holds its spawned children,
@@ -2371,7 +2548,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   let parked = [];
   // Task nodes mounted by the update being applied: [block, index, label], started after it.
   const starts = [];
-  // Media subscriptions mounted by the update being applied: [id, stop, send] (`startSub`).
+  // Subscriptions to a value (media, match, status) mounted by the update being applied: [id,
+  // stop, send] (`follow` of `startSub`).
   const mounted = [];
   // The label of the task node whose starter runs now, for the task path (R12).
   let naming = '';
@@ -2527,19 +2705,28 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     const live = x.task_ctl(task, 0) === 1;
     const k = kind - 100;
     const text = str(ap, al);
-    // Worker submit (140), cancel (142) and service close (151) answer at once, so the id of a
-    // job is made here; jobs.js gets them in order. Its waits (141, 150) are below.
-    if (k === 140 || k === 142 || k === 151) {
-      if (!live) return 2;
+    const bytes = () => u8().slice(cp, cp + cl);
+    // Worker submit (140), cancel (142) and service close (151), `Asset.close!` (147),
+    // `Audio.free!` (155) and `Audio.send!` (156) answer at once: the id of a job is made here, and
+    // the add-on gets them in order. A canceled task still closes, frees and sends. The waits of
+    // the add-ons are below.
+    if ([140, 142, 147, 151, 155, 156].includes(k)) {
+      const name = addonOf(k);
+      // A canceled task still closes its service too (core `Worker.stream!`).
+      if (!live && name == 'jobs' && k !== 151) return 2;
       const id = k === 140 ? ++jobsMade : num;
-      streams('jobs', k, id, text, u8().slice(cp, cp + cl), ioTasks.get(task));
+      streams(name, k, id, text, bytes(), ioTasks.get(task));
       return answer(out, 200, '', id);
     }
-    // The transfer kinds 105 to 109 (stream.js), the GPU kinds from 120 (gpu.js) and the job wait
-    // 141 (jobs.js) wait as kind 1 does; not 127 (a GPU free), which does not wait.
-    switch ((k > 77 && k < 80 || k > 104) && k != 127 ? 1 : k) {
+    // The kinds of an add-on wait as kind 1 does; not 127 (a GPU free), 188 (announce), 231 (a JS
+    // handle free) and 234 (a JS stream stop), which do not wait.
+    switch ((k > 77 && k < 80 || k > 104 && k != 186 && k != 187) && k != 127 && k != 188 && k != 231 && k != 234 ? 1 : k) {
       case 0:
         return 0;
+      case 4: {
+        const [s, , b] = random(num);
+        return answer(out, s, '', 0, b);
+      }
       case 5:
         return answer(out, 200, '', Date.now());
       case 18:
@@ -2574,14 +2761,21 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
         t.scopes.push(sc);
         return answer(out, 200, '', sc.id);
       }
+      case 188:
+        if (live) announce(text);
+        return 200;
       case 127:
         // A GPU free: no add-on yet, no handle to free.
         return streams['=gpu']?.(k, num)[0] ?? 200;
+      case 231:
+      case 234:
+        // With no add-on yet there is no handle or stream.
+        return answer(out, ...(streams['=effects']?.(k, num) ?? [4]));
       case 21:
       case 22:
       case 25:
       case 28:
-        return wsNow(k, num, text, u8().slice(cp, cp + cl), out);
+        return wsNow(k, num, text, bytes(), out);
       case 70:
       case 71:
       case 72:
@@ -2594,7 +2788,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 84: {
         // A canceled task writes and saves nothing (status 2).
         if (!live && [71, 72, 75, 76, 82].includes(k)) return 2;
-        const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, u8().slice(cp, cp + cl));
+        const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, bytes());
         return answer(out, s, t, n, b);
       }
       case 1:
@@ -2605,12 +2799,15 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       case 20:
       case 23:
       case 24:
+      case 40:
+      case 41:
       case 60:
       case 61:
       case 63:
       case 77:
       case 80:
-      case 81: {
+      case 81:
+      case 186: {
         const t = ioTasks.get(task);
         // A join, a first or a scope close needs the spawns and defers made so far.
         if (k >= 60) drainEffects();
@@ -2625,7 +2822,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           return 2;
         }
         queueMicrotask(flush);
-        return ioWait(t, task, k, num, text, u8().slice(cp, cp + cl), out);
+        return ioWait(t, task, k, num, text, bytes(), out);
       }
       default:
         return answer(out, 3, `not on the web: kind ${k}`);
@@ -2657,12 +2854,17 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     let rtext = '';
     let rnum = 0;
     try {
-      if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(k > 139 ? 'jobs' : k > 119 ? 'gpu' : k > 104 ? 'stream' : 'locks', k, num, text, c, t, ac), stop.then(() => [2])]);
+      // `Print.page!`: after this turn's patches, and outside the wasm that asked.
+      if (k === 186) await sleep(0), print();
+      // No add-on has these: desktop, folders, TCP and SQLite are not on the web.
+      else if (k > 179 && k < 230 && k != 200) [status, rtext] = [3, 'not on the web'];
+      else if (k > 77 && k < 80 || k > 104) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([streams(addonOf(k), k, num, text, c, t, ac), stop.then(() => [2])]);
       else if (k === 2) await Promise.race([sleep(num), stop]);
       else if (k === 3) {
         if (!budgetLeft()) await Promise.race([sleep(0), stop]);
       } else if (k === 13) await Promise.race([new Promise((done) => parked.push(done)), stop]);
       else if (k === 16) body = new Uint8Array(await crypto.subtle.digest(text, c));
+      else if (k === 40 || k === 41) [status, rtext = ''] = await Promise.race([clipboard(k, text), stop.then(() => [2])]);
       else if (k === 60) {
         // Join a child: 3 when it gave a result, 2 when not (or this task was canceled).
         const ch = spawned.get(num);
@@ -2687,7 +2889,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       else {
         // "METHOD URL\nname\tvalue..." (repeated names kept); a `boink-` name is a directive
         // for the host, never a header (core Http, H6): `boink-max-bytes` the body limit,
-        // `boink-file` the picked file that is the body, `boink-credentials` and
+        // `boink-file` the picked file (or a part of it) that is the body, `boink-credentials` and
         // `boink-redirect` fetch's options, `boink-init` (JSON) the other fetch options, spread
         // first so they never replace these. The answer: status 4 for an opaque response
         // (no-cors, a manual redirect), else the headers and `boink-url` the final URL.
@@ -2700,8 +2902,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
           if (n.startsWith('boink-')) d[n.slice(6)] = v.join('\t');
           else if (v.length) headers.push([n, v.join('\t')]);
         }
-        const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? files.get(+d.file) : c.length ? c : null };
-        if (d.file && !opts.body) throw 0;
+        const opts = { ...(d.init && JSON.parse(d.init)), method: first.slice(0, sp), headers, credentials: d.credentials, redirect: d.redirect, signal: ac.signal, body: d.file ? fileBody(d.file) : c.length ? c : null };
+        if (d.file && !opts.body) throw (rtext = 'no such file');
         let late = false;
         const timer = num > 0 ? setTimeout(() => ((late = true), ac.abort()), num) : null;
         try {
@@ -2907,6 +3109,8 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     if (life.dead) return false;
     try {
       const r = f();
+      // A turn that does not refresh the view can write lines too.
+      drainLog();
       // An idle frame loop (game.js) starts again after an update.
       root[WAKE]?.();
       return r;
@@ -2975,7 +3179,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     for (const n of path) {
       if (n[LEAVING]) return null;
       const hs = flags & 16 ? null : n[HANDLERS];
-      if (hs?.[type]) {
+      if (hs?.[type] && !(hs[type][2] & OUTSIDE)) {
         found.push([...hs[type], n]);
         flags |= hs[type][2];
       }
@@ -3065,10 +3269,11 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
     // that is no number (the browser's `value` is "") sends U+0015, which `Bind.entry` reads as
     // `Bad("")`; a `select multiple` sends its chosen values joined by ",".
     // A pointer event, a click or a menu (EV2): `pointerData` for the element of each handler.
-    // `hover`: "true" or "false"; a wheel: `wheelData`; `given`: the data of pointer.js.
+    // `hover`: "true" or "false"; a wheel: `wheelData`; `given`: the data of pointer.js (or of
+    // observe.js, media.js). `loadedmetadata`: "DURATION\tWIDTH\tHEIGHT" (`Media.info`).
     const anim = e?.propertyName ?? e?.animationName;
     const ptr = /^(pointer|click|auxclick|contextmenu)/.test(type) && given == null;
-    const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
+    const data = given ?? (anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type === 'hover' ? String(e.type === 'pointerenter') : type === 'wheel' ? wheelData(e, t) : type === 'loadedmetadata' ? `${t.duration}\t${t.videoWidth | 0}\t${t.videoHeight | 0}` : ptr ? '' : t && t.type === 'file' ? fileData(t) : type === 'keydown' || type === 'keyup' ? keyData(e) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t?.validity?.badInput ? '\x15' : t?.multiple && t.selectedOptions ? [...t.selectedOptions].map((o) => o.value) + '' : t && t.value != null ? String(t.value) : '');
     for (const h of found) h[4] = h[4] ? selected(e, h[3], h[4]) : ptr ? pointerData(e, t, h[3], h[2], type) : data;
     write();
     // G4: hold the click of a toggle (not a prevented one, R-b; not one of a bound radio button
@@ -3085,6 +3290,42 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
       answering = null;
     }
     if (own) showModel(field);
+  }
+
+  // ---- clicks outside (`|outside`) ----
+
+  // Event type -> the elements that have an `|outside` handler of it.
+  const outsiders = new Map();
+  function watchOutside(n, type) {
+    let elements = outsiders.get(type);
+    if (!elements) {
+      outsiders.set(type, (elements = new Set()));
+      listenOn(document, type, (e) => runOutside(e, elements), { capture: true, signal: owned.signal });
+    }
+    elements.add(n);
+  }
+
+  // Run the handlers of the elements that the event's path does not have (a target in a shadow
+  // root counts by the path). A leaving block is inert: its elements get no event, and its events
+  // run no handler. An element that is gone is forgotten here.
+  function runOutside(e, elements) {
+    if (painting) return;
+    if (heldClick) runHeld();
+    const path = e.composedPath();
+    if (path.some((n) => n[LEAVING])) return;
+    const found = [];
+    for (const n of elements) {
+      if (!isIn(n)) elements.delete(n);
+      else if (!path.includes(n) && !inLeave(n)) {
+        const [block, handler, flags] = n[HANDLERS][e.type];
+        found.push([block, handler, flags, n, pointerData(e, e.target, n, flags, e.type)]);
+      }
+    }
+    for (const f of found) {
+      if (f[2] & 8) e.preventDefault();
+      if (f[2] & 16) e.stopPropagation();
+      dispatch(f);
+    }
   }
 
   // ---- custom elements (docs/BOINK_SCHEMA.md 11.2) ----
@@ -3335,7 +3576,7 @@ async function boot(module, { wasm, root, addons, pages, title, flags = '', chec
   function fileData(t) {
     const f = t.files && t.files[0];
     if (!f) return '';
-    const id = nextFile++;
+    const id = files.next++;
     files.set(id, f);
     return `${id}\t${f.size}\t${f.type}\t${f.name}`;
   }

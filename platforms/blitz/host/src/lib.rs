@@ -71,6 +71,12 @@ pub mod fragment;
 pub mod goldens;
 // The frame loop and the GPU command list of core `Frame` and `Encoder`.
 pub mod game;
+/// Gamepads and rumble (`evdev`).
+pub mod gamepad;
+/// Text as pictures (kind 149).
+pub mod text;
+#[cfg(feature = "spec")]
+pub mod tape;
 /// The frame counters of the spec host (perf-010 T6, T7).
 #[cfg(feature = "spec")]
 pub mod framestats;
@@ -88,6 +94,8 @@ pub mod jobs;
 pub mod ignored;
 /// What a click on an `<a href>` does (DF5).
 pub mod lazy;
+/// Files, uploads, sounds and saves: `libboink_media`, loaded at its first use.
+pub mod media;
 pub mod links;
 /// Exclusive sections (`io.exclusive!`, call kinds 78 and 79; ST10).
 pub mod locks;

@@ -1,6 +1,8 @@
-# Mutants of the labeled refresh in the frame loop of the macOS engine (platforms/macos/engine/
-# frame_loop.zig; Android stages the same file): each edit must fail tests/macos/frame-write.out.
-# Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC
+# Mutants of the labeled refresh and of `Frame.tell!` in the frame loop of the macOS engine (platforms/macos/engine/
+# frame_loop.zig; Android stages the same file): each edit must fail
+# tests/macos/frame-write.out or frame-tell.out.
+# Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC [K/N]
+# K/N: every Nth mutant, from the Kth. All six take more than the 600 s of one job.
 # A copy of the tree's layout (as scripts/macos-misplaced-mutant.sh: the Roc sources copied, the
 # rest linked) keeps one cache for all mutants. Exits 1 when a mutant survives, does not apply or
 # does not compile.
@@ -8,11 +10,12 @@ import os, shutil, subprocess, sys
 
 F = "platforms/macos/engine/frame_loop.zig"
 muts = [
-    ("no labeled refresh", "    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, idle);\n", ""),
-    ("no rate limit", "turn.now_ns, ui_every_ns, idle);", "turn.now_ns, 0, idle);"),
-    ("an Idle turn does not show at once", "ui_every_ns, idle);", "ui_every_ns, false);"),
+    ("no labeled refresh", '    _ = A.E.frameTurn(r.out.changed, turn.now_ns, ui_every_ns, r.out.run != .@"continue");\n', ""),
+    ("no rate limit", "frameTurn(r.out.changed, turn.now_ns, ui_every_ns,", "frameTurn(r.out.changed, turn.now_ns, 0,"),
+    ("an Idle turn does not show at once", 'ui_every_ns, r.out.run != .@"continue");', "ui_every_ns, false);"),
     ("no labels", "    for (r.spec.labels.items()) |*l| A.E.frameLabel(str(l));\n", ""),
     ("no part path", "A.E.frameInit(str(&r.spec.at));", 'A.E.frameInit("");'),
+    ("a text of the page is lost", "    tasks.tell_game = &tellGame;\n", "", "frame-tell"),
 ]
 
 
@@ -41,24 +44,27 @@ def main():
     copy_tree(root, work)
     path = os.path.join(work, F)
     text = open(path, encoding="utf-8").read()
-    build = ["timeout", "590", zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=frame-write"]
+    k, n = (int(x) for x in sys.argv[3].split("/")) if len(sys.argv) > 3 else (1, 1)
+    mine = muts[k - 1 :: n] if 1 <= k <= n else []
     killed = 0
-    for name, old, new in muts:
+    for name, old, new, *app in mine:
+        app = app[0] if app else "frame-write"
         if text.count(old) != 1:
             print("NOT APPLIED:", name)
             continue
         open(path, "w", encoding="utf-8").write(text.replace(old, new))
+        build = ["timeout", "590", zig, "build", "-Droc=" + roc, "macos-linux-test", "-Dmacos-only=" + app]
         r = subprocess.run(build, cwd=work, capture_output=True, text=True)
         log = r.stdout + r.stderr
         # A transcript diff; a build error has none.
-        failed = r.returncode != 0 and "+++ " in log and "frame-write.out" in log
+        failed = r.returncode != 0 and "+++ " in log and app + ".out" in log
         killed += failed
         print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
         if not failed and r.returncode != 0:
             print(log[-2000:])
     shutil.rmtree(work, ignore_errors=True)
-    print(f"frame write mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    print(f"frame write mutants: {killed} of {len(mine)} killed")
+    return 0 if mine and killed == len(mine) else 1
 
 
 if __name__ == "__main__":

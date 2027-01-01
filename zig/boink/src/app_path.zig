@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const projectm = @import("project.zig");
 
 /// The app file of a directory.
 pub const name = "app.roc";
@@ -12,6 +13,9 @@ pub const name = "app.roc";
 pub const src_name = "src/" ++ name;
 /// The files that a command looks for, in this order.
 const defaults = [_][]const u8{ name, src_name };
+
+/// The file of a project of many apps (web-tooling 3.4): a `Build.roc` with `apps`.
+pub const project_name = "Build.roc";
 
 /// The app file of the directory `dir_path`: `app.roc`, `main.roc` (also the one of a package), else a
 /// `.roc` file whose header is `app`.
@@ -49,7 +53,35 @@ pub fn resolve(a: std.mem.Allocator, io: Io, dir: Io.Dir, cmd: []const u8, given
         if (st.kind == .file)
             return .{ .path = path, .line = try std.fmt.allocPrint(a, "boink {s}: using {s} of the working directory\n", .{ cmd, path }) };
     }
+    if (try projectHere(a, io, dir) != null)
+        return .{ .path = null, .line = try std.fmt.allocPrint(a, "boink {s}: the {s} of the working directory is a project of many apps: give the file of one of them, such as shop/app.roc\n", .{ cmd, project_name }) };
     return .{ .path = null, .line = try std.fmt.allocPrint(a, "boink {s}: no {s} or {s} in the working directory: give the app file\n", .{ cmd, name, src_name }) };
+}
+
+/// The project of a command that builds or checks all of its apps (`boink build`, `boink check`).
+pub const Project = struct {
+    /// The project's `Build.roc`.
+    path: []const u8,
+    /// What the command says on stderr ("" for a file of the arguments).
+    line: []const u8,
+};
+
+/// The project of `boink <cmd>`: the file of the arguments when it is a `Build.roc`; with no file
+/// in them, the `Build.roc` of the working directory `dir` when it names `apps` (an `app.roc` beside
+/// it is then one of its apps). Null: not a project.
+pub fn project(a: std.mem.Allocator, io: Io, dir: Io.Dir, cmd: []const u8, given: ?[]const u8) !?Project {
+    if (given) |path| return if (std.mem.eql(u8, std.fs.path.basename(path), project_name)) .{ .path = path, .line = "" } else null;
+    _ = try projectHere(a, io, dir) orelse return null;
+    return .{ .path = project_name, .line = try std.fmt.allocPrint(a, "boink {s}: using the project {s} of the working directory\n", .{ cmd, project_name }) };
+}
+
+/// The text of the `Build.roc` of `dir` when it names `apps`; else null.
+fn projectHere(a: std.mem.Allocator, io: Io, dir: Io.Dir) !?[]const u8 {
+    const src = dir.readFileAlloc(io, project_name, a, .limited(16 << 20)) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    return if (projectm.namesApps(src)) src else null;
 }
 
 /// The roc arguments of `boink <cmd>` that name no app, with `path` added: at the end, and for
@@ -100,6 +132,36 @@ test "resolve: the argument, else app.roc of the directory, else src/app.roc, el
     const given = try resolve(a, io, tmp.dir, "run", "x/other.roc");
     try std.testing.expectEqualStrings("x/other.roc", given.path.?);
     try std.testing.expectEqualStrings("", given.line);
+}
+
+test "project: a Build.roc of the arguments, else one with apps in the directory" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try std.testing.expect(try project(a, io, tmp.dir, "build", null) == null);
+    try std.testing.expectEqualStrings("site/Build.roc", (try project(a, io, tmp.dir, "build", "site/Build.roc")).?.path);
+    try std.testing.expect(try project(a, io, tmp.dir, "build", "site/app.roc") == null);
+    // A Build.roc of one app is no project.
+    try tmp.dir.writeFile(io, .{ .sub_path = project_name, .data = "build = Build.{ web: Web.site(\"dist\") }\n" });
+    try std.testing.expect(try project(a, io, tmp.dir, "build", null) == null);
+
+    try tmp.dir.writeFile(io, .{ .sub_path = project_name, .data = "build = Build.{\n\tapps: [\"shop/app.roc\"],\n}\n" });
+    const found = (try project(a, io, tmp.dir, "check", null)).?;
+    try std.testing.expectEqualStrings("Build.roc", found.path);
+    try std.testing.expectEqualStrings("boink check: using the project Build.roc of the working directory\n", found.line);
+    // With an app.roc beside it the project still wins, and `resolve` (one app) names that app.
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "" });
+    try std.testing.expect(try project(a, io, tmp.dir, "build", null) != null);
+    try std.testing.expectEqualStrings("app.roc", (try resolve(a, io, tmp.dir, "dev", null)).path.?);
+    // No app.roc: a command of one app says that the directory is a project.
+    try tmp.dir.deleteFile(io, name);
+    const none = try resolve(a, io, tmp.dir, "dev", null);
+    try std.testing.expect(none.path == null);
+    try std.testing.expect(std.mem.indexOf(u8, none.line, "is a project of many apps") != null);
 }
 
 test "add: the path at the end, for run before --" {

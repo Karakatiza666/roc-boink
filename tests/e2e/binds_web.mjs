@@ -152,7 +152,7 @@ async function open(at, ...inits) {
     const texture = await made(131, 4 * 2 ** 32 + 4, 'Rgba8\t17\t1\tapp\tD2\t1\t1\t1\tFalse', new Uint8Array(0));
     const load = await made(121, 1, '@group(0) @binding(0) var t : texture_2d<f32>;\n@group(0) @binding(1) var<storage, read_write> o : array<u32>;\n@compute @workgroup_size(1) fn main() { o[0] = pack4x8unorm(textureLoad(t, vec2u(2, 2), 0)); }', text('main\n1\n0 s 0\n1 rw 4\n'));
     const texel = await made(123, 16, '1\tapp');
-    out.texture = await run(list([0x0202, texture, 1, 1, 2, 2, 12, 20, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404], dispatch(load, texture, texel), read(texel)));
+    out.texture = await run(list([0x0202, texture, 1, 1, 2, 2, 12, 20, 0, 0, 0x01010101, 0x02020202, 0x99999999, 0x03030303, 0x04040404], dispatch(load, texture, texel), read(texel)));
     await ask(127, texel);
     await ask(127, texture);
 

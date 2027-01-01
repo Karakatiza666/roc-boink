@@ -1,0 +1,60 @@
+> host-parts
+> start
+> visible
+visible: yes
+> await-work
+> frames cove 1000 50 10
+frames cove: 10 refreshes, 10 drawables
+> click button "show"
+> dump
+(window
+  (vstack :spacing "4"
+    (gpu-surface :id "cove" :name "cove" :width "fixed:960" :height "fixed:540")
+    (text :id "status" "ready")
+    (text :id "note" "")
+    (text :id "shown" "at the start, coins 0, audio running")
+    (text :id "saved" "")
+    (hstack :spacing "4"
+      (button "show")
+      (button "save")
+      (button "load"))))
+> capture cove start 40
+capture cove start: drawn
+> mac-key 13 up
+> input focus 0 1
+> mac-key 13 down
+> frames cove 1500 50 20
+frames cove: 20 refreshes, 20 drawables
+> mac-key 49 down
+> frames cove 2500 50 2
+frames cove: 2 refreshes, 2 drawables
+> mac-key 49 up
+> mac-key 13 up
+> mac-key 3 down
+> frames cove 2600 50 4
+frames cove: 4 refreshes, 4 drawables
+> mac-key 3 up
+> click button "show"
+> capture cove walked 40
+capture cove walked: drawn
+> click button "save"
+> frames cove 2800 50 40
+frames cove: 40 refreshes, 40 drawables
+> advance 16
+> await-work
+> dump
+(window
+  (vstack :spacing "4"
+    (gpu-surface :id "cove" :name "cove" :width "fixed:960" :height "fixed:540")
+    (text :id "status" "ready")
+    (text :id "note" "saved")
+    (text :id "shown" "walked, coins 0, audio running")
+    (text :id "saved" "a world")
+    (hstack :spacing "4"
+      (button "show")
+      (button "save")
+      (button "load"))))
+> frame-times cove 300
+frame-times cove: all refreshes, drawn
+> capture cove after 40
+capture cove after: drawn

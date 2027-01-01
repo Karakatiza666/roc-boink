@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { level : I64 }
+</script>
+
+<!-- `<form-row>` is a row of a `<form-grid>`, which holds nothing else. -->
+<vstack>
+	<form-row><text>a</text></form-row>
+	<form-grid><text>b</text></form-grid>
+</vstack>

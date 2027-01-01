@@ -1,0 +1,21 @@
+description = "The rocl command for .rocl level files: check, tree, diff, fmt and eval"
+tags = ["boink", "cli", "game", "level", "formatter", "diff"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/blob/master/docs/design/rocconstein-author-design.md"
+examples = '''
+`roc install rocl <rocl URL>`, then `roc run rocl check Yard.rocl`. `rocl` with no argument shows all commands. `check --json` gives the errors for an editor or a model, and `diff OLD NEW` tells which items have another owner. The program needs `roc` in the PATH, or `--roc PATH`. The program imports the package `roc-boink-rocl`, as your tool can:
+
+```roc
+app [main!] {
+	rocl: "<roc-boink-rocl URL>",
+}
+
+import rocl.Diff
+import rocl.Doc
+
+main! = |_args| {
+	echo!(Diff.text(Diff.changes(Doc.read("a = f(1)\n"), Doc.read("a = f(2)\n"))))
+	Ok({})
+}
+```
+'''

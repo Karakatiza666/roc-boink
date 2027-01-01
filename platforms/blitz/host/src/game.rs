@@ -8,7 +8,8 @@
 //! | Arrival turn (GL1) | after a task turn (`tasks::real_turn`), when the last turn set `on_arrival`, answers are there and no redraw is queued (T4) |
 //! | All or nothing (R12) | every record is checked before the first is encoded; one list is one command encoder and one submission |
 //! | Split (R13) | a list with a render pass after a `ReadBuffer` is two submissions, split after the last such read, so that read does not wait for the render work |
-//! | Render records | 0x0101 to 0x010C; a depth texture of another size than the target skips the pass and reports `PassInvalid` (a task's list fails) |
+//! | Render records | 0x0101 to 0x010C; a depth or resolve texture of another size than the color target skips the pass and reports `PassInvalid` (a task's list fails) |
+//! | Times (0x0402) | one u64 of ns for each section (a render pass, or a run of dispatches), after the reads of the list; no bytes with no timestamps |
 //! | Indirect (0x010B, 0x010C, 0x0209) | the arguments are in a buffer of the `Indirect` usage, the offset is a multiple of 4 and they end inside it; a dispatch that writes its own arguments is refused |
 //! | Cache | a dispatch's bind group and the texture views of a list are kept (`bindcache.rs`): a list like the one before makes none |
 //! | Errors | a frame list: the uncaptured-error callback in release builds (`gpu_compute::captured`; an error before the submit: nothing is submitted), error scopes in debug builds; a task's list: error scopes. A list that fails drops the bind groups it made |
@@ -16,17 +17,18 @@
 //! | Waits | a list is mapped into a slab of a ring of 8 (full: status 12); the poll thread fires the map, the UI thread never waits |
 //! | Sent lists (kinds 136 and 138) | a task's list is submitted at once; the poll thread or the map's callback notes its end; `ahead` and the 64 ended lists kept count per task, a ticket ends with its scope; with timestamps, the slab has them behind the reads and they give the time |
 //! | Answers | in ask order |
-//! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing |
+//! | `Post` | its records go to the services (`jobs/services.rs`) at once, with no GPU; the list of an arrival turn with a render pass posts nothing. A port from 0x80000000 is a host service: 0x80000001 is the mixer (`media.rs`), 0x80000002 the devices (`controls.rs`), and a post to another one is dropped |
 //! | Mail | the answers of the services are `mail`, and run an arrival turn; `ServiceLost` and `ServiceBehind` are reports |
 
 use crate::completion::{Completion, Queue, Waiter};
 use crate::gpu_compute::{self as gpu, Job, Obj, Open, Reply, bindcache};
-use crate::roc_platform_abi::{AnonStruct7b4b272252381730 as Raw, ContinueOrIdle, RocListWith, roc_frame, roc_frame_spec};
+use crate::roc_platform_abi::{AnonStruct7b4b272252381730 as Raw, ContinueOrIdleOrWake, RocListWith, roc_frame, roc_frame_spec};
 use crate::store::mutant;
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -36,6 +38,8 @@ pub const TASK: u64 = u64::MAX - 4;
 const RING: usize = 8;
 const READ_BYTES: u64 = 4 << 20;
 const READ_RECORDS: usize = 256;
+/// The passes of a list that get times: half of the most queries that one query set holds.
+const TIMED_PASSES: u32 = 2048;
 /// The offset alignment of a binding window (the WebGPU default, on every host).
 const WINDOW_ALIGN: u64 = 256;
 /// The frame length in ns before two frames gave one.
@@ -135,8 +139,9 @@ enum Cmd<'a> {
     Read { buffer: u32, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(&'a [u8]),
     Post,
-    BeginPass { target: u32, keep: bool, clear: [f32; 4], depth: u32, depth_clear: f32 },
+    BeginPass { color: u32, resolve: u32, flags: u32, clear: [f32; 4], depth: u32, depth_clear: f32 },
     EndPass,
+    Times { tag: u32, stamp: u64 },
     Pipeline(u32),
     Group { index: u32, group: u32, offsets: &'a [u8] },
     Vertex { slot: u32, buffer: u32, offset: u64 },
@@ -150,7 +155,7 @@ enum Cmd<'a> {
     /// `DrawIndirect` and, `indexed`, `DrawIndexedIndirect`: the buffer and offset of the
     /// arguments.
     DrawIndirect { args: u32, offset: u64, indexed: bool },
-    WriteTexture { texture: u32, at: [u32; 4], bytes_per_row: u32, data: &'a [u8] },
+    WriteTexture { texture: u32, at: [u32; 4], bytes_per_row: u32, level: u32, layer: u32, data: &'a [u8] },
 }
 
 /// Why a list does not run: the record, the text and the status (9 `CommandInvalid`, 3
@@ -185,8 +190,8 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
     let four = || [a.at(0), a.at(1), a.at(2), a.at(3)];
     Ok(match r.op {
         0x0101 => {
-            want(8)?;
-            Cmd::BeginPass { target: a.at(0), keep: a.at(1) == 1, clear: [float(2), float(3), float(4), float(5)], depth: a.at(6), depth_clear: float(7) }
+            want(9)?;
+            Cmd::BeginPass { color: a.at(0), resolve: a.at(1), flags: a.at(2), clear: [float(3), float(4), float(5), float(6)], depth: a.at(7), depth_clear: float(8) }
         }
         0x0102 => {
             want(0)?;
@@ -251,8 +256,12 @@ fn decode<'a>(r: &Record<'a>, arrival: bool) -> Result<Cmd<'a>, (String, u16)> {
             Cmd::Post
         }
         0x0202 => {
-            let data = payload(6, 7)?;
-            Cmd::WriteTexture { texture: a.at(0), at: [a.at(1), a.at(2), a.at(3), a.at(4)], bytes_per_row: a.at(5), data }
+            let data = payload(6, 9)?;
+            Cmd::WriteTexture { texture: a.at(0), at: [a.at(1), a.at(2), a.at(3), a.at(4)], bytes_per_row: a.at(5), level: a.at(7), layer: a.at(8), data }
+        }
+        0x0402 => {
+            want(3)?;
+            Cmd::Times { tag: a.at(0), stamp: a.wide(1) }
         }
         0x0209 => {
             let ents = a.at(4);
@@ -310,14 +319,14 @@ enum Res {
 enum Step<'a> {
     Write { to: wgpu::Buffer, offset: u64, data: &'a [u8], up: u64 },
     /// `key`: the bind group's key in `Plan::keys`.
-    Dispatch { p: wgpu::ComputePipeline, key: Range<usize>, entries: Vec<(u32, Res)>, groups: [u32; 3], indirect: Option<(wgpu::Buffer, u64)> },
+    Dispatch { p: wgpu::ComputePipeline, key: Range<usize>, entries: Vec<(u32, Res)>, groups: [u32; 3], indirect: Option<(wgpu::Buffer, u64)>, section: u32 },
     DrawIndirect { args: wgpu::Buffer, offset: u64, indexed: bool },
     Copy { from: wgpu::Buffer, from_offset: u64, to: wgpu::Buffer, to_offset: u64, len: u64 },
     Clear { buffer: wgpu::Buffer, offset: u64, len: u64 },
     Read { from: wgpu::Buffer, offset: u64, len: u32, tag: u32, stamp: u64 },
     Mark(String),
-    /// A render pass: the views of its target and depth texture (`stencil`: it has one).
-    BeginPass { color: wgpu::TextureView, keep: bool, clear: [f32; 4], depth: Option<(wgpu::TextureView, bool)>, depth_clear: f32 },
+    /// A render pass: the views of its targets and depth texture (`stencil`: it has one).
+    BeginPass { color: Option<wgpu::TextureView>, resolve: Option<wgpu::TextureView>, flags: u32, clear: [f32; 4], depth: Option<(wgpu::TextureView, bool)>, depth_clear: f32, section: u32 },
     EndPass,
     Pipeline(wgpu::RenderPipeline),
     Group { index: u32, group: wgpu::BindGroup, offsets: Vec<u32> },
@@ -327,8 +336,9 @@ enum Step<'a> {
     DrawIndexed { indices: u32, instances: u32, first: u32, base: i32, first_instance: u32 },
     Viewport([f32; 6]),
     Scissor([u32; 4]),
-    /// The rows of `data`, `pitch` bytes apart at `up` of the upload buffer (256 byte steps).
-    WriteTexture { to: wgpu::Texture, at: [u32; 4], bytes_per_row: u32, row: u32, pitch: u32, data: &'a [u8], up: u64 },
+    /// The `rows` rows of `data` (of blocks in a compressed format), `pitch` bytes apart at `up`
+    /// of the upload buffer (256 byte steps).
+    WriteTexture { to: wgpu::Texture, at: [u32; 4], level: u32, layer: u32, rows: u32, bytes_per_row: u32, row: u32, pitch: u32, data: &'a [u8], up: u64 },
 }
 
 #[derive(Default)]
@@ -344,6 +354,11 @@ struct Plan<'a> {
     upload: u64,
     reads: usize,
     read_bytes: u64,
+    /// The `TimeSections` records (tag, stamp), the sections of the list, and the dispatches and
+    /// passes in them.
+    asked: Vec<(u32, u64)>,
+    sections: u32,
+    timed: u32,
     /// The windows of the surfaces that a dispatch binds.
     surfaces: Vec<usize>,
 }
@@ -355,6 +370,33 @@ fn buffer(g: &gpu::Gpu, id: u32) -> Option<(wgpu::Buffer, u64)> {
     }
 }
 
+/// The bit of a view's generation that tells the view a pass draws into from the one a binding
+/// takes.
+const DRAWN: u32 = 1 << 31;
+
+/// The view of handle `id` that a pass draws into: level 0 of layer 0.
+fn target_view(g: &mut gpu::Gpu, id: u32, version: u32, tex: &wgpu::Texture) -> wgpu::TextureView {
+    let one = wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), mip_level_count: Some(1), array_layer_count: Some(1), ..Default::default() };
+    g.binds.view(id, version | DRAWN, || tex.create_view(&one))
+}
+
+/// The view of the render target `id` and its texture, or None. The window of a surface goes to
+/// `windows`.
+fn attachment(g: &mut gpu::Gpu, windows: &mut Vec<usize>, id: u32) -> Option<(wgpu::TextureView, wgpu::Texture)> {
+    let (tex, version) = match g.h.get(&u64::from(id)) {
+        Some((Obj::Surface(s), _)) if s.target => {
+            windows.push(s.win);
+            (s.tex.clone(), s.version as u32)
+        }
+        Some((Obj::Texture { tex, version, .. }, _)) if tex.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) || mutant("render-sampled-target") => (tex.clone(), *version),
+        _ => return None,
+    };
+    if tex.format().is_depth_stencil_format() {
+        return None;
+    }
+    Some((target_view(g, id, version, &tex), tex))
+}
+
 /// Check every record of `list` on the handle table: the plan, or the first bad record.
 fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: bool) -> Result<Plan<'a>, Bad> {
     let mut plan = Plan::default();
@@ -362,6 +404,8 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
     // The open render pass: whether it is skipped.
     let mut pass: Option<bool> = None;
     let (mut count, mut last_read, mut passes) = (0, None, 0);
+    // Whether the last section is an open run of dispatches.
+    let mut running = false;
     for (at, r) in records.enumerate() {
         let at = at as u32;
         let bad = |why: String| Bad { at, why, status: 9 };
@@ -430,9 +474,9 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                             bindcache::key_binding(&mut plan.keys, id, 0, off, size);
                             Res::Buffer(buf.clone(), part)
                         }
-                        Some((Obj::Texture { tex: t }, _)) if how == "s" && off == 0 && size == 0 => {
-                            bindcache::key_binding(&mut plan.keys, id, 0, 0, 0);
-                            Res::View(g.binds.view(id, 0, || t.create_view(&Default::default())))
+                        Some((Obj::Texture { tex: t, dim, version, .. }, _)) if how == "s" && off == 0 && size == 0 => {
+                            bindcache::key_binding(&mut plan.keys, id, *version, 0, 0);
+                            Res::View(g.binds.view(id, *version, || gpu::kernel_view(t, *dim)))
                         }
                         Some((Obj::Surface(s), _)) if s.target => return Err(entry("a Target surface is not a kernel resource".into())),
                         Some((Obj::Surface(s), _)) if how == "s" && off == 0 && size == 0 => {
@@ -460,7 +504,12 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                         Some((buf, if mutant("game-indirect-dispatch-offset") { 0 } else { off }))
                     }
                 };
-                Step::Dispatch { p: p.clone(), key: start..plan.keys.len(), entries: bound, groups, indirect: args }
+                if !running {
+                    plan.sections += 1;
+                    running = true;
+                }
+                plan.timed += 1;
+                Step::Dispatch { p: p.clone(), key: start..plan.keys.len(), entries: bound, groups, indirect: args, section: plan.sections - 1 }
             }
             Cmd::Copy { source, source_offset, target, target_offset, len } => {
                 let (from, from_len) = buffer(g, source).ok_or_else(|| stale(source))?;
@@ -491,44 +540,81 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                 }
                 plan.reads += 1;
                 plan.read_bytes += u64::from(len);
-                if plan.reads > READ_RECORDS || plan.read_bytes > READ_BYTES {
+                if plan.reads + plan.asked.len() > READ_RECORDS || plan.read_bytes > READ_BYTES {
                     return Err(bad(format!("a list reads at most {READ_RECORDS} times and {READ_BYTES} bytes")));
                 }
                 let offset = if mutant("game-read-at-0") { 0 } else { offset };
                 Step::Read { from, offset, len, tag, stamp }
             }
-            Cmd::Mark(label) => Step::Mark(String::from_utf8_lossy(label).into_owned()),
+            Cmd::Mark(label) => {
+                running = false;
+                Step::Mark(String::from_utf8_lossy(label).into_owned())
+            }
+            Cmd::Times { tag, stamp } => {
+                plan.asked.push((tag, stamp));
+                if plan.reads + plan.asked.len() > READ_RECORDS {
+                    return Err(bad(format!("a list reads at most {READ_RECORDS} times")));
+                }
+                continue;
+            }
             // Sent by `route`.
             Cmd::Post => continue,
-            Cmd::BeginPass { target, keep, clear, depth, depth_clear } => {
-                let wrong = || bad(format!("target {target}: not a Target surface or texture"));
-                let (color, w, h) = match g.h.get(&u64::from(target)) {
-                    Some((Obj::Surface(s), _)) if s.target => {
-                        plan.surfaces.push(s.win);
-                        (g.binds.view(target, s.version as u32, || s.tex.create_view(&Default::default())), s.tex.width(), s.tex.height())
-                    }
-                    Some((Obj::Texture { tex }, _)) if tex.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) || mutant("render-sampled-target") => {
-                        (g.binds.view(target, 0, || tex.create_view(&Default::default())), tex.width(), tex.height())
-                    }
-                    _ => return Err(wrong()),
+            Cmd::BeginPass { color, resolve, flags, clear, depth, depth_clear } => {
+                if flags > 15 {
+                    return Err(bad("unknown flags of a pass".into()));
+                }
+                if color == 0 && depth == 0 {
+                    return Err(bad("a pass with no color and no depth".into()));
+                }
+                if color == 0 && resolve != 0 {
+                    return Err(bad("a resolve target with no color".into()));
+                }
+                let color = match color {
+                    0 => None,
+                    id => Some(attachment(g, &mut plan.surfaces, id).ok_or_else(|| bad(format!("target {id}: not a Target surface or texture")))?),
                 };
                 let mut skipped = false;
+                let resolve = match resolve {
+                    0 => None,
+                    id => {
+                        let (view, to) = attachment(g, &mut plan.surfaces, id).ok_or_else(|| bad(format!("resolve target {id}: not a Target surface or texture")))?;
+                        let Some((_, from)) = &color else { unreachable!("a resolve with no color is refused above") };
+                        if from.sample_count() == 1 || to.sample_count() != 1 || from.format() != to.format() {
+                            return Err(bad(format!("resolve target {id}: it needs 1 sample and the {:?} of a color target with 4 samples", from.format())));
+                        }
+                        if from.size() != to.size() && !mutant("game-resolve-unchecked") {
+                            skipped = true;
+                            plan.reports.push(format!("command {at}: a {}x{} resolve texture for a {}x{} target", to.width(), to.height(), from.width(), from.height()));
+                        }
+                        Some(view)
+                    }
+                };
                 let depth = match depth {
                     0 => None,
                     id => {
-                        let tex = match g.h.get(&u64::from(id)) {
-                            Some((Obj::Texture { tex }, _)) if tex.format().is_depth_stencil_format() => tex,
-                            _ => return Err(bad(format!("depth texture {id}: not a live depth texture"))),
+                        let (tex, version) = match g.h.get(&u64::from(id)) {
+                            Some((Obj::Texture { tex, version, .. }, _)) if tex.format().is_depth_stencil_format() && tex.usage().contains(wgpu::TextureUsages::RENDER_ATTACHMENT) => (tex, *version),
+                            _ => return Err(bad(format!("depth texture {id}: not a live depth texture with the Target usage"))),
                         };
-                        if (tex.width(), tex.height()) != (w, h) && !mutant("render-depth-size") {
-                            skipped = true;
-                            plan.reports.push(format!("command {at}: a {}x{} depth texture for a {w}x{h} target", tex.width(), tex.height()));
+                        if let Some((_, c)) = &color {
+                            if tex.sample_count() != c.sample_count() {
+                                return Err(bad(format!("depth texture {id}: {} samples for a target with {}", tex.sample_count(), c.sample_count())));
+                            }
+                            let (w, h) = (c.width(), c.height());
+                            if (tex.width(), tex.height()) != (w, h) && !mutant("render-depth-size") {
+                                skipped = true;
+                                plan.reports.push(format!("command {at}: a {}x{} depth texture for a {w}x{h} target", tex.width(), tex.height()));
+                            }
                         }
                         let stencil = tex.format() == wgpu::TextureFormat::Depth24PlusStencil8;
-                        Some((g.binds.view(id, 0, || tex.create_view(&Default::default())), stencil)).filter(|_| !mutant("render-no-depth"))
+                        let tex = tex.clone();
+                        Some((target_view(g, id, version, &tex), stencil)).filter(|_| !mutant("render-no-depth"))
                     }
                 };
                 pass = Some(skipped);
+                // A skipped pass is a section too, of 0 ns.
+                plan.sections += 1;
+                running = false;
                 if skipped {
                     continue;
                 }
@@ -536,7 +622,9 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                     plan.split = last_read;
                 }
                 passes += 1;
-                Step::BeginPass { color, keep: keep && !mutant("render-keep-clears"), clear, depth, depth_clear }
+                plan.timed += 1;
+                let flags = if mutant("render-keep-clears") { flags & !3 } else { flags };
+                Step::BeginPass { color: color.map(|c| c.0), resolve, flags, clear, depth, depth_clear, section: plan.sections - 1 }
             }
             Cmd::EndPass => {
                 pass = None;
@@ -550,7 +638,7 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                 _ => return Err(bad(format!("stale or wrong pipeline {id}"))),
             },
             Cmd::Group { index, group: id, offsets } => {
-                let Some((Obj::Group { group, dynamic }, _)) = g.h.get(&u64::from(id)) else {
+                let Some((Obj::Group { group, dynamic, .. }, _)) = g.h.get(&u64::from(id)) else {
                     return Err(bad(format!("stale or wrong bind group {id}")));
                 };
                 let o = Words(offsets);
@@ -602,31 +690,43 @@ fn check<'a>(g: &mut gpu::Gpu, limits: &wgpu::Limits, list: &'a [u8], arrival: b
                 }
                 Step::Scissor(r)
             }
-            Cmd::WriteTexture { texture, at: [x, y, w, h], bytes_per_row, data } => {
-                let Some((Obj::Texture { tex }, _)) = g.h.get(&u64::from(texture)) else {
+            Cmd::WriteTexture { texture, at: [x, y, w, h], bytes_per_row, level, layer, data } => {
+                let Some((Obj::Texture { tex, .. }, _)) = g.h.get(&u64::from(texture)) else {
                     return Err(bad(format!("stale or wrong texture {texture}")));
                 };
                 let px = if tex.format().is_depth_stencil_format() { 0 } else { tex.format().block_copy_size(None).unwrap_or(0) };
-                let row = u64::from(w) * u64::from(px);
+                let side = tex.format().block_dimensions().0;
+                // The bytes of a row of texels, or of a row of blocks, and the rows.
+                let row = u64::from(w.div_ceil(side)) * u64::from(px);
+                let rows = h.div_ceil(side);
                 let plain = tex.usage().contains(wgpu::TextureUsages::COPY_DST) && tex.dimension() == wgpu::TextureDimension::D2 && tex.sample_count() == 1;
                 if row == 0 || !plain {
                     return Err(bad(format!("texture {texture}: a 2D color texture with CopyDst and one sample")));
                 }
-                let past = u64::from(x) + u64::from(w) > u64::from(tex.width()) || u64::from(y) + u64::from(h) > u64::from(tex.height());
-                if h == 0 || (past && !mutant("render-write-bounds")) {
-                    return Err(bad(format!("write {x},{y} {w}x{h} of a {}x{} texture", tex.width(), tex.height())));
+                if level >= tex.mip_level_count() || layer >= tex.depth_or_array_layers() {
+                    return Err(bad(format!("level {level} and layer {layer} of a texture with {} levels and {} layers", tex.mip_level_count(), tex.depth_or_array_layers())));
                 }
-                if u64::from(bytes_per_row) < row || (data.len() as u64) < u64::from(bytes_per_row) * u64::from(h - 1) + row {
+                if [x, y, w, h].iter().any(|v| v % side != 0) {
+                    return Err(bad(format!("write {x},{y} {w}x{h}: not in blocks of {side}x{side} texels")));
+                }
+                // The last block of a level can go past its edge.
+                let size = |n: u32| (n >> level).max(1).next_multiple_of(side);
+                let (tw, th) = (size(tex.width()), size(tex.height()));
+                let past = u64::from(x) + u64::from(w) > u64::from(tw) || u64::from(y) + u64::from(h) > u64::from(th);
+                if h == 0 || (past && !mutant("render-write-bounds")) {
+                    return Err(bad(format!("write {x},{y} {w}x{h} of a {tw}x{th} texture")));
+                }
+                if u64::from(bytes_per_row) < row || (data.len() as u64) < u64::from(bytes_per_row) * u64::from(rows - 1) + row {
                     return Err(bad(format!("{} bytes with {bytes_per_row} bytes a row for {w}x{h} texels", data.len())));
                 }
-                // `row` is at most the width of a texture here, so it fits.
+                // `row` is at most a row of a texture here, so it fits.
                 let row = row as u32;
                 let pitch = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
                 let up = plan.upload.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
-                plan.upload = up + u64::from(pitch) * u64::from(h);
+                plan.upload = up + u64::from(pitch) * u64::from(rows);
                 let bytes_per_row = if mutant("render-write-rows") { row } else { bytes_per_row };
                 let (x, y) = if mutant("render-write-origin") { (0, 0) } else { (x, y) };
-                Step::WriteTexture { to: tex.clone(), at: [x, y, w, h], bytes_per_row, row, pitch, data, up }
+                Step::WriteTexture { to: tex.clone(), at: [x, y, w, h], level: if mutant("game-write-level-ignored") { 0 } else { level }, layer, rows, bytes_per_row, row, pitch, data, up }
             }
         };
         if skip {
@@ -690,6 +790,73 @@ struct ReadAt {
     stamp: u64,
     at: u64,
     len: u32,
+    /// `TimeSections`: the bytes are pairs of timestamps, and the answer is their sums.
+    times: Option<Rc<Times>>,
+}
+
+/// The passes of a timed list: the section of each, of `sections`, at `period` ns a tick.
+struct Times {
+    passes: Vec<u32>,
+    sections: u32,
+    period: f32,
+}
+
+impl Times {
+    /// The ns of each section (u64), from the two timestamps of each pass.
+    fn sum(&self, pairs: &[u8]) -> Vec<u8> {
+        let mut ns = vec![0u64; self.sections as usize];
+        for (section, pair) in self.passes.iter().zip(pairs.chunks_exact(16)) {
+            let at = |i: usize| u64::from_le_bytes(pair[8 * i..8 * i + 8].try_into().expect("8 bytes"));
+            if let Some(ticks) = at(1).checked_sub(at(0)) {
+                ns[*section as usize] += (ticks as f64 * f64::from(self.period)) as u64;
+            }
+        }
+        ns.iter().flat_map(|n| n.to_le_bytes()).collect()
+    }
+}
+
+/// The query set of the passes' timestamps and the buffer it is resolved into, for `passes`
+/// passes. Kept for the next list.
+struct Queries {
+    passes: u32,
+    set: wgpu::QuerySet,
+    resolved: wgpu::Buffer,
+}
+
+/// The queries for a list of `timed` records at most. None on a device with no timestamps.
+fn queries(kept: &mut Option<Rc<Queries>>, d: &wgpu::Device, timed: u32) -> Option<Rc<Queries>> {
+    let most = timed.min(TIMED_PASSES);
+    if most == 0 || !d.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        return None;
+    }
+    if kept.as_ref().is_none_or(|q| q.passes < most) {
+        let passes = most.next_power_of_two();
+        *kept = Some(Rc::new(Queries {
+            passes,
+            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("boink pass times"), ty: wgpu::QueryType::Timestamp, count: 2 * passes }),
+            resolved: d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink pass times"), size: 16 * u64::from(passes), usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }),
+        }));
+    }
+    kept.clone()
+}
+
+/// The `TimeSections` of one list, which can be in two submissions.
+struct Timing {
+    queries: Option<Rc<Queries>>,
+    /// The section of each pass so far.
+    passes: Vec<u32>,
+    sections: u32,
+    period: f32,
+    asked: Vec<(u32, u64)>,
+}
+
+impl Timing {
+    /// The two queries of the next pass, of `section`.
+    fn next(&mut self, section: u32) -> Option<(wgpu::QuerySet, u32)> {
+        let q = self.queries.as_ref().filter(|q| (self.passes.len() as u32) < q.passes)?;
+        self.passes.push(section);
+        Some((q.set.clone(), 2 * (self.passes.len() as u32 - 1)))
+    }
 }
 
 /// A submitted list: its reads in the slab, `end` bytes of it used.
@@ -768,6 +935,8 @@ fn encode(
     up: &mut Option<wgpu::Buffer>,
     slab: Option<&wgpu::Buffer>,
     timer: Option<&Timer>,
+    // With `true`, the submission is the list's last and answers its `TimeSections`.
+    mut timing: Option<(&mut Timing, bool)>,
     scopes: bool,
 ) -> Result<Sent, Reply> {
     let mut reads = Vec::new();
@@ -780,10 +949,21 @@ fn encode(
         timer.iter().for_each(|t| t.mark(&mut e, 0));
         let mut pass: Option<wgpu::ComputePass<'static>> = None;
         let mut draw: Option<wgpu::RenderPass<'static>> = None;
+        // The section of the open compute pass.
+        let mut open = 0;
         for s in steps {
             match s {
-                Step::Dispatch { p, key, entries, groups, indirect } => {
-                    let pass = pass.get_or_insert_with(|| e.begin_compute_pass(&Default::default()).forget_lifetime());
+                Step::Dispatch { p, key, entries, groups, indirect, section } => {
+                    // A timed list has a compute pass for each section.
+                    if timing.is_some() && *section != open {
+                        pass = None;
+                    }
+                    let pass = pass.get_or_insert_with(|| {
+                        open = *section;
+                        let times = timing.as_mut().and_then(|t| t.0.next(*section));
+                        let timestamp_writes = times.as_ref().map(|(set, i)| wgpu::ComputePassTimestampWrites { query_set: set, beginning_of_pass_write_index: Some(*i), end_of_pass_write_index: Some(i + 1) });
+                        e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes }).forget_lifetime()
+                    });
                     let make = || {
                         let entries: Vec<wgpu::BindGroupEntry> = entries
                             .iter()
@@ -812,17 +992,20 @@ fn encode(
                     (None, Some(p)) => p.insert_debug_marker(label),
                     (None, None) => e.insert_debug_marker(label),
                 },
-                Step::BeginPass { color, keep, clear, depth, depth_clear } => {
+                Step::BeginPass { color, resolve, flags, clear, depth, depth_clear, section } => {
                     pass = None;
-                    let load = |clear| if *keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) };
+                    let load = |keep: u32, clear| if flags & keep != 0 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) };
+                    let store = |drop: u32| if flags & drop != 0 { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store };
                     let [r, g, b, a] = clear.map(f64::from);
-                    let color = Some(wgpu::RenderPassColorAttachment { view: color, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: load(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store } });
+                    let color = color.as_ref().map(|view| Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: resolve.as_ref(), ops: wgpu::Operations { load: load(1, wgpu::Color { r, g, b, a }), store: store(4) } }));
                     let depth = depth.as_ref().map(|(view, stencil)| wgpu::RenderPassDepthStencilAttachment {
                         view,
-                        depth_ops: Some(wgpu::Operations { load: if *keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(*depth_clear) }, store: wgpu::StoreOp::Store }),
+                        depth_ops: Some(wgpu::Operations { load: if flags & 2 != 0 { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(*depth_clear) }, store: store(8) }),
                         stencil_ops: stencil.then_some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
                     });
-                    let desc = wgpu::RenderPassDescriptor { color_attachments: &[color], depth_stencil_attachment: depth, ..Default::default() };
+                    let times = timing.as_mut().and_then(|t| t.0.next(*section));
+                    let timestamp_writes = times.as_ref().map(|(set, i)| wgpu::RenderPassTimestampWrites { query_set: set, beginning_of_pass_write_index: Some(*i), end_of_pass_write_index: Some(i + 1) });
+                    let desc = wgpu::RenderPassDescriptor { color_attachments: color.as_slice(), depth_stencil_attachment: depth, timestamp_writes, ..Default::default() };
                     draw = Some(e.begin_render_pass(&desc).forget_lifetime());
                 }
                 Step::EndPass => draw = None,
@@ -840,20 +1023,21 @@ fn encode(
                 Step::DrawIndirect { args, offset, indexed: true } => draw.iter_mut().for_each(|r| r.draw_indexed_indirect(args, *offset)),
                 Step::Viewport([x, y, w, h, near, far]) => draw.iter_mut().for_each(|r| r.set_viewport(*x, *y, *w, *h, *near, *far)),
                 Step::Scissor([x, y, w, h]) => draw.iter_mut().for_each(|r| r.set_scissor_rect(*x, *y, *w, *h)),
-                Step::WriteTexture { to, at: [x, y, w, h], bytes_per_row, row, pitch, data, up: at } => {
+                Step::WriteTexture { to, at: [x, y, w, h], level, layer, rows: count, bytes_per_row, row, pitch, data, up: at } => {
                     pass = None;
                     let Some(u) = up.as_ref() else { continue };
                     // Straight into wgpu's staging memory: the rows at their pitch.
-                    let size = std::num::NonZeroU64::new(u64::from(*pitch) * u64::from(*h));
+                    let size = std::num::NonZeroU64::new(u64::from(*pitch) * u64::from(*count));
                     let Some(mut rows) = size.and_then(|size| q.write_buffer_with(u, *at, size)) else { continue };
-                    for j in 0..*h as usize {
+                    for j in 0..*count as usize {
                         let (from, to) = (j * *bytes_per_row as usize, j * *pitch as usize);
                         rows.slice(to..to + *row as usize).copy_from_slice(&data[from..from + *row as usize]);
                     }
                     drop(rows);
                     let from = wgpu::TexelCopyBufferInfo { buffer: u, layout: wgpu::TexelCopyBufferLayout { offset: *at, bytes_per_row: Some(*pitch), rows_per_image: None } };
                     let mut to = to.as_image_copy();
-                    to.origin = wgpu::Origin3d { x: *x, y: *y, z: 0 };
+                    to.mip_level = *level;
+                    to.origin = wgpu::Origin3d { x: *x, y: *y, z: *layer };
                     e.copy_buffer_to_texture(from, to, wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 });
                 }
                 Step::Write { to, offset, data, up: at } => {
@@ -884,7 +1068,7 @@ fn encode(
                 Step::Read { from, offset, len, tag, stamp } => {
                     pass = None;
                     let size = gpu::pad4(u64::from(*len)).min(from.size() - offset);
-                    reads.push(ReadAt { tag: *tag, stamp: *stamp, at: end, len: *len });
+                    reads.push(ReadAt { tag: *tag, stamp: *stamp, at: end, len: *len, times: None });
                     if let Some(slab) = slab {
                         if *len > 0 {
                             e.copy_buffer_to_buffer(from, *offset, slab, end, size);
@@ -895,6 +1079,20 @@ fn encode(
             }
         }
         drop((pass, draw));
+        if let Some((t, true)) = timing.as_mut() {
+            let n = t.passes.len() as u32;
+            let mut len = 0;
+            if let (Some(q), Some(slab)) = (&t.queries, slab) {
+                if n > 0 {
+                    len = 16 * n;
+                    e.resolve_query_set(&q.set, 0..2 * n, &q.resolved, 0);
+                    e.copy_buffer_to_buffer(&q.resolved, 0, slab, end, u64::from(len));
+                }
+            }
+            let times = t.queries.as_ref().map(|_| Rc::new(Times { passes: std::mem::take(&mut t.passes), sections: t.sections, period: t.period }));
+            reads.extend(t.asked.iter().map(|&(tag, stamp)| ReadAt { tag, stamp, at: end, len, times: times.clone() }));
+            end += u64::from(len);
+        }
         if let (Some(t), Some(slab)) = (timer, slab) {
             t.mark(&mut e, 1);
             e.resolve_query_set(&t.set, 0..2, &t.resolved, 0);
@@ -916,7 +1114,7 @@ fn reads_of(steps: &[Step]) -> Vec<ReadAt> {
     steps
         .iter()
         .filter_map(|s| match s {
-            Step::Read { tag, stamp, .. } => Some(ReadAt { tag: *tag, stamp: *stamp, at: 0, len: 0 }),
+            Step::Read { tag, stamp, .. } => Some(ReadAt { tag: *tag, stamp: *stamp, at: 0, len: 0, times: None }),
             _ => None,
         })
         .collect()
@@ -926,7 +1124,8 @@ fn reads_of(steps: &[Step]) -> Vec<ReadAt> {
 fn answers(out: &mut Vec<u8>, reads: &[ReadAt], frame: u64, status: u32, bytes: Option<&[u8]>) {
     for r in reads {
         let b = bytes.and_then(|b| b.get(r.at as usize..r.at as usize + r.len as usize));
-        answer(out, r.tag, r.stamp, frame, status, b.unwrap_or(&[]));
+        let sums = r.times.as_ref().filter(|_| status == 200).map(|t| t.sum(b.unwrap_or(&[])));
+        answer(out, r.tag, r.stamp, frame, status, sums.as_deref().or(b).unwrap_or(&[]));
     }
 }
 
@@ -997,6 +1196,7 @@ struct Loop {
     jobs: VecDeque<Waiting>,
     slabs: Vec<Slab>,
     up: Option<wgpu::Buffer>,
+    queries: Option<Rc<Queries>>,
     unsupported: bool,
     lost: bool,
 }
@@ -1039,6 +1239,9 @@ pub(crate) fn surface() -> Option<String> {
 /// The loop wants a next frame: it has a `game` and is not `Idle`, or an update ran or its surface
 /// got a new size since it went idle.
 pub fn wants_frame() -> bool {
+    if HELD.load(Ordering::Relaxed) && STEPS.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
     running() && (with(|l| !l.idle || l.epoch != crate::engine::epoch()) || has_new_size())
 }
 
@@ -1053,10 +1256,24 @@ pub fn set_queued(queued: bool) {
     with(|l| l.queued = queued);
 }
 
+/// `boink ask` (devimpl.rs): the loop stands still, but for `STEPS` turns of 1/60 s. `RAN`: how many of them ran.
+pub static HELD: AtomicBool = AtomicBool::new(false);
+pub static STEPS: AtomicU32 = AtomicU32::new(0);
+pub static RAN: AtomicU32 = AtomicU32::new(0);
+
+/// The loop has run a turn.
+pub fn has_run() -> bool {
+    with(|l| l.frame > 0)
+}
+
 /// One vsync turn, on the main stack.
 pub fn vsync() {
     if !wants_frame() {
         return;
+    }
+    if HELD.load(Ordering::Relaxed) {
+        STEPS.fetch_sub(1, Ordering::Relaxed);
+        RAN.fetch_add(1, Ordering::Relaxed);
     }
     flush();
     with(|l| {
@@ -1069,7 +1286,7 @@ pub fn vsync() {
 /// After a task turn, on the main stack: take the mapped answers, and run an arrival turn when the
 /// last turn asked for one.
 pub fn pump() {
-    if with(|l| l.present != Some(true)) {
+    if with(|l| l.present != Some(true)) || HELD.load(Ordering::Relaxed) {
         return;
     }
     flush();
@@ -1098,31 +1315,63 @@ fn now_ns() -> u64 {
     ((crate::anim::now() * 1e9) as u64).max(1)
 }
 
+/// The time words of a turn at `source` ns, by the rule of platforms/web/www/game.js: the time
+/// of the turn, when it is shown, and the time since the last turn. `last` is the time of the last
+/// turn and `interval` the gap of the last vsync turn that had one. The time never goes back, or
+/// the next gap would count that time twice.
+fn tick(last: &mut u64, interval: &mut u64, source: u64, vsync: bool) -> [u64; 3] {
+    let now = source.max(*last).max(1);
+    let gap = if *last == 0 { 0 } else { now - *last };
+    *last = now;
+    if vsync && gap > 0 {
+        *interval = gap;
+    }
+    [now, now + if *interval == 0 { FRAME_NS } else { *interval }, gap]
+}
+
 /// One turn, `n` 0 a vsync turn, else the n-th arrival turn: `roc_frame`, then its list.
 fn turn(n: u32) {
-    let ns = now_ns();
+    // The spec host with a tape: no turn while the tape has another record next, or is at its end.
+    #[cfg(feature = "spec")]
+    let taped = match crate::tape::with(|p| p.turn()) {
+        None => None,
+        Some(None) => return,
+        Some(turn) => turn,
+    };
+    let source = if HELD.load(Ordering::Relaxed) { with(|l| l.last_ns) + FRAME_NS } else { now_ns() };
     let surface = with(|l| l.surface.clone());
     let (w, h) = if surface.is_empty() { (0, 0) } else { gpu::canvas_size(&surface).unwrap_or((0, 0)) };
     let scale = crate::ui::win(0).map_or(1.0, |v| v.doc.viewport().scale_f64()) as f32;
     let host = crate::roc::host();
     let list = |b: &[u8]| unsafe { RocListWith::<u8, false>::from_slice(b, host) };
-    let raw = with(|l| {
+    let (ns, raw) = with(|l| {
         l.size = (w, h);
-        let gap = if l.last_ns == 0 { 0 } else { ns.saturating_sub(l.last_ns) };
-        l.last_ns = ns;
-        if n == 0 && gap > 0 {
-            l.gap_ns = gap;
-        }
-        let present_ns = ns + if l.gap_ns == 0 { FRAME_NS } else { l.gap_ns };
+        let [ns, present_ns, gap] = tick(&mut l.last_ns, &mut l.gap_ns, source, n == 0);
         let wide = |v: u64| [v as u32, (v >> 32) as u32];
+        let mut words = [0u32; crate::controls::FIXED_WORDS];
+        words[..2].copy_from_slice(&[1, crate::controls::FIXED_WORDS as u32]);
+        for (k, v) in [l.frame, ns, present_ns, gap].into_iter().enumerate() {
+            words[2 + 2 * k..4 + 2 * k].copy_from_slice(&wide(v));
+        }
+        words[10..14].copy_from_slice(&[w, h, scale.to_bits(), n]);
+        crate::controls::put(&mut words, n == 0, &surface, w, h, scale, ns);
+        if let Some(m) = crate::media::loaded() {
+            words[192..197].copy_from_slice(&m.audio_state(ns));
+        }
+        #[cfg(feature = "spec")]
+        if let Some(t) = &taped {
+            words = t.fixed;
+            for (list, given) in [&mut l.reports, &mut l.arrived, &mut l.mail].into_iter().zip(&t.lists) {
+                list.clone_from(given);
+            }
+        }
         let mut fixed = std::mem::take(&mut l.fixed);
         fixed.clear();
-        put(&mut fixed, &[1, 37]);
-        for v in [l.frame, ns, present_ns, gap] {
-            put(&mut fixed, &wide(v));
+        put(&mut fixed, &words);
+        #[cfg(feature = "spec")]
+        if let Some(t) = &taped {
+            fixed.truncate(4 * t.words);
         }
-        put(&mut fixed, &[w, h, scale.to_bits(), n]);
-        crate::controls::put(&mut fixed, n == 0, &surface, w, h, scale);
         // The spec host's counters: what the turn is given, then the last turn's report.
         // The lists are counted before the report, which only the spec host adds.
         #[cfg(feature = "spec")]
@@ -1130,10 +1379,19 @@ fn turn(n: u32) {
             let given = l.reports.len() + l.arrived.len() + l.mail.len();
             crate::framestats::copied(2, given);
             crate::framestats::copied(3, given);
-            crate::framestats::given(n > 0, &l.arrived, &mut l.reports);
+            // A turn of a tape has only the reports of the tape: one more changes what the game shows.
+            let mut unread = l.reports.clone();
+            let events = if taped.is_some() { &mut unread } else { &mut l.reports };
+            crate::framestats::given(n > 0, &l.arrived, events);
         }
         // Each list is copied once, into its Roc block. The buffers keep their capacity.
-        let [events, readbacks, mail] = raw_lists(l);
+        #[cfg_attr(not(feature = "spec"), allow(unused_mut))]
+        let mut lists = raw_lists(l);
+        #[cfg(feature = "spec")]
+        if taped.is_some() {
+            lists = [&l.reports, &l.arrived, &l.mail].map(|b| &b[..]);
+        }
+        let [events, readbacks, mail] = lists;
         let raw = Raw { fixed: list(&fixed), events: list(events), readbacks: list(readbacks), mail: list(mail) };
         l.fixed = fixed;
         l.reports.clear();
@@ -1141,12 +1399,19 @@ fn turn(n: u32) {
             l.arrived.clear();
         }
         l.mail.clear();
-        raw
+        (ns, raw)
     });
+    #[cfg(feature = "spec")]
+    crate::framestats::starts();
     #[cfg(feature = "spec")]
     let counts = [crate::roc::ALLOC_CALLS.load(Ordering::Relaxed), crate::roc::ALLOC_BYTES.load(Ordering::Relaxed)];
     // The step changes the model in place: the engine gives its only reference.
-    let r = unsafe { roc_frame(crate::engine::frame_model_take(), raw) };
+    let model = crate::engine::frame_model_take();
+    #[cfg(feature = "spec")]
+    let called = Instant::now();
+    let r = unsafe { roc_frame(model, raw) };
+    #[cfg(feature = "spec")]
+    crate::framestats::timed(called.elapsed().as_nanos() as u64);
     crate::engine::frame_model_put(r.model);
     let out = r.out;
     #[cfg(feature = "spec")]
@@ -1159,14 +1424,28 @@ fn turn(n: u32) {
         crate::framestats::done(calls, bytes, c.length, c.elements as usize, c.capacity_or_alloc_ptr, holders);
     }
     let arrival = n > 0;
-    let idle = out.run == ContinueOrIdle::Idle;
+    let idle = out.run == ContinueOrIdleOrWake::Idle;
+    // A tape says which kind each turn was, and holds no update that would wake an idle loop.
+    #[cfg(feature = "spec")]
+    let arrival = taped.as_ref().map_or(arrival, |t| t.arrival);
+    // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
+    #[cfg(feature = "spec")]
+    let ns = taped.as_ref().map_or(ns, |t| u64::from(t.fixed[4]) | u64::from(t.fixed[5]) << 32);
+    #[cfg(feature = "spec")]
+    let sleeps = idle && taped.is_none();
+    #[cfg(not(feature = "spec"))]
+    let sleeps = idle;
     let frame = with(|l| {
-        l.idle = idle;
+        l.idle = sleeps;
         l.want = out.on_arrival;
         l.frame
     });
     // The list is borrowed for the replay (nothing there calls Roc), then released.
     let commands = out.commands.as_slice();
+    #[cfg(feature = "spec")]
+    if let Some(t) = &taped {
+        crate::tape::check(commands, t.hash);
+    }
     if commands.len() > 4 {
         #[cfg(feature = "spec")]
         crate::framestats::copied(0, commands.len());
@@ -1182,8 +1461,14 @@ fn turn(n: u32) {
         };
         replay(commands, frame, arrival);
     }
+    let listed = commands.len() as u64;
     unsafe { out.commands.decref(host) };
-    refresh(out.changed, ns, idle);
+    // Uploads share their budget with the command list of the frame.
+    if let Some(m) = crate::media::loaded().filter(|_| n == 0) {
+        m.frame(listed);
+    }
+    refresh(out.changed, ns, idle || (out.run == ContinueOrIdleOrWake::Wake && !mutant("game-wake-late")));
+    crate::controls::run_moves();
     // After the refresh: its epoch is not a write that wakes an idle loop.
     with(|l| l.epoch = crate::engine::epoch());
 }
@@ -1196,9 +1481,9 @@ fn raw_lists(l: &Loop) -> [&[u8]; 3] {
 }
 
 /// Show what the turn wrote (design 4.5): the engine calls the holes of the labels that are set.
-fn refresh(changed: u64, ns: u64, idle: bool) {
+fn refresh(changed: u64, ns: u64, at_once: bool) {
     let every = with(|l| l.every_ns);
-    if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, idle) {
+    if mutant("game-no-refresh") || !crate::engine::frame_write(changed, ns, every, at_once) {
         return;
     }
     #[cfg(feature = "spec")]
@@ -1236,7 +1521,7 @@ fn route(list: &[u8], arrival: bool) -> (Vec<(u32, u64, &[u8])>, bool) {
             }
             0x0401 => {}
             0x0101 if arrival && !mutant("service-pass-posts") => return (Vec::new(), true),
-            0x0101..=0x01ff | 0x0201..=0x0209 => gpu = true,
+            0x0101..=0x010c | 0x0201..=0x0209 | 0x0402 => gpu = true,
             _ => return (Vec::new(), true),
         }
     }
@@ -1268,10 +1553,31 @@ pub fn service_event(e: crate::jobs::Event) {
     });
 }
 
+/// `Frame.tell!` of core: a text of the page is mail of the next turn, and wakes an idle loop.
+pub fn tell_game(text: &[u8]) {
+    const PAGE_PORT: u32 = 0x8000_0003;
+    if !present() || mutant("tell-dropped") {
+        return;
+    }
+    with(|l| {
+        answer(&mut l.mail, PAGE_PORT, 0, l.frame, 200, text);
+        l.idle = false;
+    });
+}
+
 /// Replay the list of a turn.
 fn replay(list: &[u8], frame: u64, arrival: bool) {
     let (posts, gpu_work) = route(list, arrival);
     for (port, stamp, bytes) in posts {
+        // A host service: the mixer and the devices. Others give no mail.
+        if port >= 0x8000_0000 && !mutant("game-host-post-mail") {
+            match (port, crate::media::loaded()) {
+                (0x8000_0001, Some(m)) => m.tell(156, u64::from(port), bytes),
+                (0x8000_0002, _) => crate::controls::post(bytes),
+                _ => {}
+            }
+            continue;
+        }
         // The bytes of a post are copied for its service.
         #[cfg(feature = "spec")]
         crate::framestats::copied(1, bytes.len());
@@ -1282,6 +1588,17 @@ fn replay(list: &[u8], frame: u64, arrival: bool) {
     if gpu_work {
         run(list, frame, arrival);
     }
+}
+
+/// What the `TimeSections` of `plan` need. None for a list with none.
+fn timing(kept: &mut Option<Rc<Queries>>, d: &wgpu::Device, q: &wgpu::Queue, plan: &Plan) -> Option<Timing> {
+    (!plan.asked.is_empty()).then(|| Timing {
+        queries: queries(kept, d, plan.timed),
+        passes: Vec::new(),
+        sections: plan.sections,
+        period: q.get_timestamp_period(),
+        asked: plan.asked.clone(),
+    })
 }
 
 /// The GPU records of the list of a turn.
@@ -1338,11 +1655,15 @@ fn run(list: &[u8], frame: u64, arrival: bool) {
         let frame = if mutant("game-frame-after") { frame + 1 } else { frame };
         let mut pending = Vec::new();
         gpu::with(|g| g.binds.next_list());
-        for steps in parts {
-            let reads = steps.iter().filter(|s| matches!(s, Step::Read { .. })).count();
-            let slab = if reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64) } else { None };
+        let mut timing = timing(&mut l.queries, &d, &q, &plan);
+        let last = parts.len() - 1;
+        for (k, steps) in parts.into_iter().enumerate() {
+            let asked: &[(u32, u64)] = if k == last { &plan.asked } else { &[] };
+            let reads = steps.iter().filter(|s| matches!(s, Step::Read { .. })).count() + asked.len();
+            let slab = if reads > 0 { slab_for(l, &d, plan.read_bytes + 8 * READ_RECORDS as u64 + 16 * u64::from(plan.timed)) } else { None };
             let buf = slab.map(|i| l.slabs[i].buf.clone().expect("made"));
-            let sent = encode(&d, &q, steps, &plan.keys, plan.upload, &mut l.up, buf.as_ref(), None, gpu::FRAME_SCOPES);
+            let times = timing.as_mut().map(|t| (t, k == last));
+            let sent = encode(&d, &q, steps, &plan.keys, plan.upload, &mut l.up, buf.as_ref(), None, times, gpu::FRAME_SCOPES);
             let state = Arc::new(AtomicU8::new(1));
             let mut job = Waiting { frame, reads: Vec::new(), slab: None, status: 200, state: state.clone() };
             match sent {
@@ -1363,7 +1684,8 @@ fn run(list: &[u8], frame: u64, arrival: bool) {
                         l.slabs[i].busy = false;
                     }
                     report(&mut l.reports, 0x8001, &[NO_INDEX], &String::from_utf8_lossy(&r.text));
-                    (job.reads, job.status) = (reads_of(steps), 9);
+                    let asked = asked.iter().map(|&(tag, stamp)| ReadAt { tag, stamp, at: 0, len: 0, times: None });
+                    (job.reads, job.status) = (reads_of(steps).into_iter().chain(asked).collect(), 9);
                 }
             }
             l.jobs.push_back(job);
@@ -1397,15 +1719,19 @@ fn redraw(k: usize) {
 
 /// The reads of a list that does not run, in order.
 fn unread(list: &[u8]) -> Vec<ReadAt> {
-    let mut reads = Vec::new();
+    let (mut reads, mut times) = (Vec::new(), Vec::new());
     for r in Records::new(list).into_iter().flatten() {
         let Ok(r) = r else { break };
-        if r.op == 0x0208 && !mutant("game-unrun-dropped") {
-            if let Ok(Cmd::Read { tag, stamp, .. }) = decode(&r, false) {
-                reads.push(ReadAt { tag, stamp, at: 0, len: 0 });
+        if (r.op == 0x0208 || r.op == 0x0402) && !mutant("game-unrun-dropped") {
+            match decode(&r, false) {
+                Ok(Cmd::Read { tag, stamp, .. }) => reads.push(ReadAt { tag, stamp, at: 0, len: 0, times: None }),
+                Ok(Cmd::Times { tag, stamp }) => times.push(ReadAt { tag, stamp, at: 0, len: 0, times: None }),
+                _ => {}
             }
         }
     }
+    // The times are after the reads, as in a list that ran.
+    reads.append(&mut times);
     reads
 }
 
@@ -1455,9 +1781,11 @@ fn flush() {
 // ---------------------------------------------------------------- the task kinds
 
 /// Kind 137: the limits of the device, one `NAME VALUE` a line.
-fn limits_text(l: &wgpu::Limits, timestamps: bool) -> String {
+fn limits_text(l: &wgpu::Limits, features: wgpu::Features) -> String {
+    use wgpu::Features as F;
+    let has = |f| u64::from(features.contains(f));
     let align = if mutant("game-limits-align") { 128 } else { WINDOW_ALIGN };
-    let lines: [(&str, u64); 11] = [
+    let lines: [(&str, u64); 16] = [
         ("storage_buffers", u64::from(l.max_storage_buffers_per_shader_stage)),
         ("storage_binding", l.max_storage_buffer_binding_size),
         ("buffer", l.max_buffer_size),
@@ -1468,7 +1796,12 @@ fn limits_text(l: &wgpu::Limits, timestamps: bool) -> String {
         ("readback_bytes", READ_BYTES),
         ("readback_records", READ_RECORDS as u64),
         ("indirect", u64::from(!mutant("game-limits-no-indirect"))),
-        ("timestamps", u64::from(timestamps)),
+        ("timestamps", has(F::TIMESTAMP_QUERY)),
+        ("bc", has(F::TEXTURE_COMPRESSION_BC)),
+        ("astc", has(F::TEXTURE_COMPRESSION_ASTC)),
+        ("rg11b10", has(F::RG11B10UFLOAT_RENDERABLE)),
+        ("texture_2d", u64::from(l.max_texture_dimension_2d)),
+        ("layers", u64::from(l.max_texture_array_layers)),
     ];
     lines.map(|(n, v)| format!("{n} {v}")).join("\n")
 }
@@ -1536,12 +1869,12 @@ impl List {
 /// Spec host only (`host gpu-hold`): while held, the lists that ended are not told to their
 /// tasks, as on a GPU that has not finished them.
 #[cfg(feature = "spec")]
-static HELD: Mutex<Option<Vec<(EndCell, Instant, bool)>>> = Mutex::new(None);
+static ENDS_HELD: Mutex<Option<Vec<(EndCell, Instant, bool)>>> = Mutex::new(None);
 
 /// `host gpu-hold` (true) and `host gpu-release`: the release tells the held lists, in order.
 #[cfg(feature = "spec")]
 pub(crate) fn hold(on: bool) {
-    let mut held = lock(&HELD);
+    let mut held = lock(&ENDS_HELD);
     if on {
         held.get_or_insert_with(Vec::new);
     } else {
@@ -1552,7 +1885,7 @@ pub(crate) fn hold(on: bool) {
 /// The list of `cell`, submitted at `sent`, has ended.
 fn finish(cell: &EndCell, sent: Instant, ok: bool) {
     #[cfg(feature = "spec")]
-    if let Some(held) = lock(&HELD).as_mut() {
+    if let Some(held) = lock(&ENDS_HELD).as_mut() {
         held.push((cell.clone(), sent, ok));
         return;
     }
@@ -1604,14 +1937,19 @@ fn submit(body: &[u8], timed: bool) -> Result<List, Reply> {
     }
     // A task's own buffer, not one of the ring: the task waits for it.
     let timer = if timed { Timer::new(&d) } else { None };
-    let slab = (plan.reads > 0 || timer.is_some()).then(|| {
-        d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size: pow2(plan.read_bytes + 8 * READ_RECORDS as u64 + TIMES), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
+    let slab = (plan.reads > 0 || !plan.asked.is_empty() || timer.is_some()).then(|| {
+        let size = pow2(plan.read_bytes + 8 * READ_RECORDS as u64 + 16 * u64::from(plan.timed) + TIMES);
+        d.create_buffer(&wgpu::BufferDescriptor { label: Some("boink task read"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     });
     let cell = EndCell::default();
     let sent = Instant::now();
     // A task's list sends no `Post`.
     gpu::with(|g| g.binds.next_list());
-    match with(|l| encode(&d, &q, &plan.steps, &plan.keys, plan.upload, &mut l.up, slab.as_ref(), timer.as_ref(), true)) {
+    let submitted = with(|l| {
+        let mut timing = timing(&mut l.queries, &d, &q, &plan);
+        encode(&d, &q, &plan.steps, &plan.keys, plan.upload, &mut l.up, slab.as_ref(), timer.as_ref(), timing.as_mut().map(|t| (t, true)), true)
+    });
+    match submitted {
         Ok(Sent { index, reads, mut end }) => {
             let period = timer.map(|_| q.get_timestamp_period());
             end += period.map_or(0, |_| TIMES);
@@ -1717,7 +2055,7 @@ pub(crate) fn end_scope(scope: u64) {
 pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply {
     if kind == 137 {
         return gpu::on_main(|| match device() {
-            Ok((d, _)) => gpu::done(0, limits_text(&d.limits(), d.features().contains(wgpu::Features::TIMESTAMP_QUERY))),
+            Ok((d, _)) => gpu::done(0, limits_text(&d.limits(), d.features())),
             Err(r) => r,
         });
     }
@@ -1786,6 +2124,45 @@ pub fn task(kind: u32, num: u64, body: &[u8], io: &mut dyn gpu::TaskIo) -> Reply
 
 #[cfg(test)]
 mod tests {
+    /// The data lines of a shared vector of tests/unit, as fields.
+    fn vector(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
+        text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect())
+    }
+
+    #[test]
+    fn the_times_of_turns_are_those_of_the_shared_vector() {
+        let (mut last, mut interval, mut turns) = (0, 0, 0);
+        for f in vector(include_str!("../../../../tests/unit/frame_time.txt")) {
+            if f[0] == "start" {
+                (last, interval) = (0, 0);
+                continue;
+            }
+            let n = |i: usize| f[i].parse::<u64>().unwrap();
+            assert_eq!(super::tick(&mut last, &mut interval, n(1), f[0] == "vsync"), [n(4), n(5), n(6)], "{f:?}");
+            turns += 1;
+        }
+        assert!(turns > 40);
+    }
+
+    #[test]
+    fn the_routes_of_lists_are_those_of_the_shared_vector() {
+        let mut cases = 0;
+        for f in vector(include_str!("../../../../tests/unit/frame_route.txt")) {
+            let list: Vec<u8> = f[4].split(' ').flat_map(|w| u32::from_str_radix(w, 16).unwrap().to_le_bytes()).collect();
+            let (posts, gpu) = super::route(&list, f[1] == "arrival");
+            let posts: Vec<String> = posts
+                .iter()
+                .map(|&(port, stamp, bytes)| {
+                    let stamp = if port >= 0x8000_0000 { "-".into() } else { stamp.to_string() };
+                    format!("{port:x}:{stamp}:{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+                })
+                .collect();
+            assert_eq!((if posts.is_empty() { "-".into() } else { posts.join(" ") }, gpu), (f[3].to_string(), f[2] == "gpu"), "{f:?}");
+            cases += 1;
+        }
+        assert!(cases > 20);
+    }
+
     use super::*;
 
     fn bytes(words: &[u32]) -> Vec<u8> {
@@ -1827,14 +2204,17 @@ mod tests {
         assert_eq!(d(0x0206, &[7, 4, 0, 9, 8, 0, 32, 0], false).unwrap(), "Copy { source: 7, source_offset: 4, target: 9, target_offset: 8, len: 32 }");
         assert!(d(0x0207, &[7, 0, 0, 0], false).is_err());
         assert_eq!(d(0x0208, &[7, 4, 0, 12, 5, 2, 1], false).unwrap(), "Read { buffer: 7, offset: 4, len: 12, tag: 5, stamp: 4294967298 }");
-        assert_eq!(d(0x0101, &[7, 1, 0, 0, 0, 0x3f80_0000, 9, 0x3f80_0000], false).unwrap(), "BeginPass { target: 7, keep: true, clear: [0.0, 0.0, 0.0, 1.0], depth: 9, depth_clear: 1.0 }");
+        assert_eq!(d(0x0101, &[7, 8, 3, 0, 0, 0, 0x3f80_0000, 9, 0x3f80_0000], false).unwrap(), "BeginPass { color: 7, resolve: 8, flags: 3, clear: [0.0, 0.0, 0.0, 1.0], depth: 9, depth_clear: 1.0 }");
+        assert_eq!(d(0x0101, &[7, 0, 0, 0, 0, 0, 0, 0], false).unwrap_err().1, 9);
+        assert_eq!(d(0x0402, &[5, 2, 1], false).unwrap(), "Times { tag: 5, stamp: 4294967298 }");
+        assert!(d(0x0402, &[5, 2], false).is_err());
         assert_eq!(d(0x0101, &[], false).unwrap_err().1, 9);
         assert_eq!(d(0x0101, &[], true).unwrap_err().1, 9);
         assert!(d(0x0102, &[], true).is_ok());
         assert_eq!(d(0x0104, &[1, 8, 2, 256, 512], false).unwrap(), "Group { index: 1, group: 8, offsets: [0, 1, 0, 0, 0, 2, 0, 0] }");
         assert!(d(0x0104, &[1, 8, 2, 256], false).is_err());
         assert_eq!(d(0x0108, &[6, 2, 1, u32::MAX, 3], false).unwrap(), "DrawIndexed { indices: 6, instances: 2, first: 1, base: -1, first_instance: 3 }");
-        assert_eq!(d(0x0202, &[4, 1, 1, 1, 1, 4, 5, 0x04030201, 5], false).unwrap(), "WriteTexture { texture: 4, at: [1, 1, 1, 1], bytes_per_row: 4, data: [1, 2, 3, 4, 5] }");
+        assert_eq!(d(0x0202, &[4, 1, 1, 1, 1, 4, 5, 2, 3, 0x04030201, 5], false).unwrap(), "WriteTexture { texture: 4, at: [1, 1, 1, 1], bytes_per_row: 4, level: 2, layer: 3, data: [1, 2, 3, 4, 5] }");
         assert_eq!(d(0x010b, &[7, 4, 1], false).unwrap(), "DrawIndirect { args: 7, offset: 4294967300, indexed: false }");
         assert_eq!(d(0x010c, &[7, 20, 0], false).unwrap(), "DrawIndirect { args: 7, offset: 20, indexed: true }");
         assert!(d(0x010b, &[7, 4], false).is_err());
@@ -1873,6 +2253,15 @@ mod tests {
         let [events, readbacks, mail] = raw_lists(&l);
         assert_eq!((events, readbacks), (&bytes(&[1])[..], &bytes(&[1])[..]));
         assert_eq!(mail, bytes(&[1, 8, 5, 9, 0, 0, 0, 200, 0]));
+    }
+
+    #[test]
+    fn times_are_the_sums_of_the_passes_of_each_section() {
+        let t = Times { passes: vec![0, 2, 0], sections: 3, period: 2.0 };
+        let pairs: Vec<u8> = [10u64, 15, 20, 21, 30, 40].iter().flat_map(|n| n.to_le_bytes()).collect();
+        let sums: Vec<u8> = [30u64, 0, 2].iter().flat_map(|n| n.to_le_bytes()).collect();
+        assert_eq!(t.sum(&pairs), sums);
+        assert_eq!(t.sum(&[]), vec![0; 24]);
     }
 
     #[test]
@@ -1949,7 +2338,7 @@ mod tests {
         let texture = made(131, (4 << 32) | 4, "Rgba8\t2\t1\tapp\tD2\t1\t1\t1\t0", &[]);
         let target = made(131, (4 << 32) | 4, "Rgba8\t4\t1\tapp\tD2\t1\t1\t1\t0", &[]);
         let dispatch = record(0x0203, &[pipeline, 4, 2, buffer, texture]);
-        let pass = [record(0x0101, &[target, 0, 0, 0, 0, 0, 0, 0]), record(0x0102, &[])];
+        let pass = [record(0x0101, &[target, 0, 0, 0, 0, 0, 0, 0, 0]), record(0x0102, &[])];
         let two = list(&[dispatch.clone(), dispatch.clone(), pass[0].clone(), pass[1].clone()]);
 
         assert_eq!(frame(&two), Vec::<u8>::new());

@@ -5,6 +5,7 @@ import core.Lift
 import core.Lens
 import core.Lazy
 import core.TestHost
+import core.Input
 
 ## The macOS frontend: the vocabulary of the `ui-*` AppKit views of
 ## `platforms/macos/host/Views.swift`, from upstream `platform/Ui.roc`. A
@@ -46,8 +47,9 @@ Mac :: [].{
 
 	## A side of an element's frame. `Auto` is its natural size; `Fill` takes
 	## the room its stack offers on that side (`FillAtLeast(n)` too, but never
-	## less than `n` points); the others bound it, in points.
-	Length : [Auto, Fill, FillAtLeast(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
+	## less than `n` points; `FillAtMost(n)` never more, and the stack's
+	## alignment places what is left over); the others bound it, in points.
+	Length : [Auto, Fill, FillAtLeast(U32), FillAtMost(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
 
 	## Which element gives way first when its row is too narrow: `Yield`
 	## truncates or shrinks before its neighbours, `Resist` after them.
@@ -84,7 +86,20 @@ Mac :: [].{
 
 	## Figures: `MonospacedDigits` keeps a changing number from jiggling;
 	## `Monospaced` sets every character in the fixed-pitch system face.
-	Design : [Proportional, MonospacedDigits, Monospaced]
+	Design : [Proportional, MonospacedDigits, Monospaced, Rounded, Serif]
+
+	## The font of an element's text: the system's, or the face of a font file in the app's
+	## `assets/fonts/` (TTF or OTF), by its PostScript name. A name that no font has shows the
+	## system font.
+	Face : [System, Packaged(Str)]
+
+	## The axes a `scroll` area scrolls along: `Vertical` (a vertical stack), `Horizontal`
+	## (a horizontal stack), or `Both` (the stack keeps its natural width and height).
+	ScrollAxis : [Vertical, Horizontal, Both]
+
+	## The columns of a `grid`: `Fixed(n)` columns, or as many columns of at least
+	## `AtLeast(points)` as the width holds. All columns have the same width.
+	Columns : [Fixed(U32), AtLeast(U32)]
 
 	## What text does when it does not fit its width.
 	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
@@ -92,10 +107,14 @@ Mac :: [].{
 	## How lines of text sit in their frame. `Natural` follows the language.
 	TextAlign : [Natural, Leading, Center, Trailing, Justified]
 
+	## How VoiceOver says a change of a live text.
+	Live : [Off, Polite, Assertive]
+
 	## A colour. The named ones are AppKit's semantic colours, which follow
 	## light and dark mode, increased contrast and the user's accent colour.
 	## `Adaptive` is the escape hatch: a `0xRRGGBB` for light windows and one
-	## for dark ones, so a chosen colour is never wrong in either.
+	## for dark ones, so a chosen colour is never wrong in either. `Rgba` is the
+	## same in both, 0 to 255 for each part, for a panel that shows what is under it.
 	Color : [
 		Label,
 		SecondaryLabel,
@@ -125,6 +144,7 @@ Mac :: [].{
 		Gray,
 		Clear,
 		Adaptive({ light : U32, dark : U32 }),
+		Rgba(U8, U8, U8, U8),
 	]
 
 	## A control's size (NSControl.ControlSize).
@@ -146,8 +166,23 @@ Mac :: [].{
 	## control to VoiceOver, so an icon-only button keeps one.
 	TitleDisplay : [Visible, Hidden]
 
-	## The line around a box: none, solid or dashed, in points.
-	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 })]
+	## The line around a box: none, solid or dashed, in points. `Sides` draws
+	## a straight line along each side that is named.
+	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 }), Sides(BorderSides)]
+
+	## The lines of `Sides`: one colour and width, on the sides that are on.
+	BorderSides := { color : Color, width : U32, top : Bool ?? Bool.False, leading : Bool ?? Bool.False, bottom : Bool ?? Bool.False, trailing : Bool ?? Bool.False }
+
+	## A soft shadow around a box, or none. It takes no room. `x` and `y` are
+	## the offset in points (`y` goes down), `opacity` is from 0 to 1.
+	Shadow : [NoShadow, Soft, Raised, Custom({ color : Color, radius : U32, x : I32, y : I32, opacity : F64 })]
+
+	## A system material behind a box's child (NSVisualEffectView.Material).
+	Material : [NoMaterial, Sidebar, Menu, Popover, HudWindow, HeaderView, ContentBackground, UnderWindowBackground]
+
+	## A gradient over a box's `fill`. `angle` is in degrees, as in CSS: 0
+	## goes up, 90 goes toward the trailing side.
+	Gradient : [NoGradient, Linear({ from : Color, to : Color, angle : U32 })]
 
 	## An SF Symbol's scale relative to its text style.
 	SymbolScale : [Small, Medium, Large]
@@ -160,6 +195,86 @@ Mac :: [].{
 
 	## How a text field is drawn (NSTextField.BezelStyle).
 	FieldBezel : [Square, Rounded]
+
+	## What a text field holds, so the system can offer to fill it
+	## (NSTextContentType).
+	Autofill : [Username, Password, NewPassword, OneTimeCode, Email, Name, Phone]
+
+	## How a meter draws its level (NSLevelIndicator.Style).
+	MeterKind : [Continuous, Discrete, Rating, Relevancy]
+
+	## How a date picker shows: a field with a stepper, or the calendar of a month.
+	DateLook : [Field, Calendar]
+
+	## A window's content size in points (`<window size min-size max-size>`).
+	Size : { width : U32, height : U32 }
+
+	## Where a window opens. `System`: the first window is centred, later
+	## ones cascade. `At`: its top-left, in points from the top-left of the
+	## main screen (y goes down).
+	WindowPosition : [System, Centered, At({ x : I32, y : I32 })]
+
+	## A window's title bar. `Transparent` draws it on the window's
+	## background; `OverContent` also lets the content run under it.
+	TitleBar : [Standard, Transparent, OverContent]
+
+	## The look of a `<dialog>` alert (NSAlert.Style).
+	AlertStyle : [Informational, Warning, Critical]
+
+	## A window's state: the one it opens in (`state`), and each change by
+	## the user (`onstate`).
+	WindowState : [Normal, Minimized, Zoomed, FullScreen]
+
+	## Why the user asks to close a window (`onclose`): the close button,
+	## Mod+W or File > Close Window (`Close`), or a quit (`Quit`).
+	CloseReason : [Close, Quit]
+
+	## The side of its element that a `<popover edge>` prefers. `Leading`
+	## and `Trailing` follow the direction of the text.
+	Edge : [Top, Bottom, Leading, Trailing]
+
+	## The standard menu that a `<menu slot>` adds its items to.
+	MenuSlot : [App, File, Edit, View, Window, Help]
+
+	## How a `<toolbar>` joins the title bar of its window.
+	ToolbarStyle : [Automatic, Unified, UnifiedCompact, Expanded]
+
+	## What the items of a `<toolbar>` show.
+	ToolbarDisplay : [Standard, IconOnly, IconAndLabel, LabelOnly]
+
+	## A `<toolbar-space>`: a gap, or the edge of a sidebar or inspector.
+	ToolbarSpace : [Fixed, Flexible, SidebarEdge, InspectorEdge]
+
+	## The progress bar of a `<dock-tile>`. A `total` of 0 counts as 1, and `completed` above
+	## `total` as `total`.
+	DockProgress : [Idle, Indeterminate, Determinate({ completed : U64, total : U64 })]
+
+	## A side pane of a window, for a `<toolbar-toggle>`.
+	Pane : [Sidebar, Inspector]
+
+	## How a `<split>` puts its two panes: beside each other or one above the other.
+	SplitAxis : [SideBySide, Stacked]
+
+	## The divider of a `<split>`.
+	Divider : [Thin, Thick, PaneSplitter]
+
+	## Whether a `<sidebar>` or an `<inspector>` shows when its window opens.
+	PaneOpening : [Shown, Collapsed]
+
+	## The sort arrow of a `<list>` table: none, or on a column (from 0, in template
+	## order) in a direction. `onsort` gives the `Input.SortEvent` of a header click.
+	SortState : [NoSort, Sorted(Input.SortEvent)]
+
+	## How many rows of a `<list>` the user may select: none, one (`Single`, a list's
+	## default) or several (`Multiple`: Shift and Command clicks, Command-A). The rows that
+	## show as selected are the rows whose `selected` is true; `onselectionchange` gives
+	## the user's change as `Input.Places`.
+	Selection : [NoSelection, Single, Multiple]
+
+	## A standard command of a `<menu-item standard>`: in a context menu or
+	## a menu button the item does it; in the menu bar with an `onclick`,
+	## the app answers the command when no focused text field takes it.
+	StandardItem : [About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll]
 
 	## A modifier key of a shortcut.
 	Modifier : [Control, Option, Shift, Command]
@@ -242,6 +357,9 @@ Mac :: [].{
 
 	## Where an overlay places its foreground across its height.
 	OverlayVertical : [Top, Center, Bottom, Fill]
+
+	## The place of one child in an overlay, at its natural size.
+	Anchor : [TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing]
 
 	# --- Drawing (step M19: the `surface` and `overlay` elements, upstream `Ui.roc` "Drawing") ---
 
@@ -339,21 +457,26 @@ Mac :: [].{
 	## A prop of an element of kind `w`: zero or more core attributes. `w` is a
 	## phantom type that the builder fixes; a prop that only some elements take
 	## requires a capability method of it. Erased when the view is built.
-	Prop(s, w) := List(Attr(s)).{
+	Prop(s, w) := { items : List(Attr(s)), of : [Any, One(w)] }.{
+		# `of` holds no value. It is here because a type parameter that its type does not use can
+		# crash `--opt=speed` (roc-lang/roc#14731).
+
+		wrap : List(Attr(s)) -> Mac.Prop(s, w)
+		wrap = |items| Mac.Prop.({ items, of: Any })
 
 		## The core attributes (what the builder puts in its node).
 		attrs : Mac.Prop(s, w) -> List(Attr(s))
-		attrs = |Mac.Prop.(l)| l
+		attrs = |Mac.Prop.(p)| p.items
 
 		one : Attr(s) -> Mac.Prop(s, w)
-		one = |a| Mac.Prop.([a])
+		one = |a| Mac.Prop.wrap([a])
 
 		static : Str, Str -> Mac.Prop(s, w)
-		static = |n, v| Mac.Prop.([Static(n, v)])
+		static = |n, v| Mac.Prop.wrap([Static(n, v)])
 
 		## Several props as one (a reusable group).
 		all : List(Mac.Prop(s, w)) -> Mac.Prop(s, w)
-		all = |ps| Mac.Prop.(ps.join_map(|p| p.attrs()))
+		all = |ps| Mac.Prop.wrap(ps.join_map(|p| p.attrs()))
 	}
 
 	# --- Element kinds (phantom markers; their methods are never called) ---
@@ -422,6 +545,8 @@ Mac :: [].{
 		accepts_spacing = |_| {}
 		accepts_opening : Scroll -> {}
 		accepts_opening = |_| {}
+		accepts_axis : Scroll -> {}
+		accepts_axis = |_| {}
 	}
 
 	## The marker of `list`: a view-based NSTableView.
@@ -446,6 +571,10 @@ Mac :: [].{
 
 	## The marker of `button` and `submit_button`.
 	Button := [].{
+		accepts_design : Button -> {}
+		accepts_design = |_| {}
+		accepts_tint : Button -> {}
+		accepts_tint = |_| {}
 		accepts_control : Button -> {}
 		accepts_control = |_| {}
 		accepts_size : Button -> {}
@@ -462,6 +591,8 @@ Mac :: [].{
 
 	## The marker of `text-field`.
 	TextField := [].{
+		accepts_design : TextField -> {}
+		accepts_design = |_| {}
 		accepts_control : TextField -> {}
 		accepts_control = |_| {}
 		accepts_size : TextField -> {}
@@ -486,6 +617,8 @@ Mac :: [].{
 
 	## The marker of `checkbox`.
 	Checkbox := [].{
+		accepts_tint : Checkbox -> {}
+		accepts_tint = |_| {}
 		accepts_control : Checkbox -> {}
 		accepts_control = |_| {}
 		accepts_size : Checkbox -> {}
@@ -500,6 +633,8 @@ Mac :: [].{
 
 	## The marker of `slider`.
 	Slider := [].{
+		accepts_tint : Slider -> {}
+		accepts_tint = |_| {}
 		accepts_control : Slider -> {}
 		accepts_control = |_| {}
 		accepts_size : Slider -> {}
@@ -512,6 +647,8 @@ Mac :: [].{
 
 	## The marker of `dropdown` and `segmented`.
 	Choice := [].{
+		accepts_tint : Choice -> {}
+		accepts_tint = |_| {}
 		accepts_control : Choice -> {}
 		accepts_control = |_| {}
 		accepts_size : Choice -> {}
@@ -568,7 +705,7 @@ Mac :: [].{
 	box : List(Mac.Prop(s, Mac.Surface)), View(s) -> View(s)
 	box = |props, child| View.node("box", flat(props), [child])
 
-	## An NSScrollView around a vertical stack.
+	## An NSScrollView around a stack along its `axis` (vertical by default).
 	scroll : List(Mac.Prop(s, Mac.Scroll)), List(View(s)) -> View(s)
 	scroll = |props, children| View.node("scroll", flat(props), children)
 
@@ -679,6 +816,10 @@ Mac :: [].{
 	squeeze : Mac.Squeeze -> Mac.Prop(s, w)
 	squeeze = |q| Mac.Prop.static("squeeze", Mac.squeeze_word(q))
 
+	## The hover tip of the element (`toolTip`); `""` is none.
+	tooltip : Str -> Mac.Prop(s, w)
+	tooltip = |t| Mac.Prop.static("tooltip", t)
+
 	# --- Props: stacks and surfaces ---
 
 	spacing : U32 -> Mac.Prop(s, w) where [w.accepts_spacing : w -> {}]
@@ -707,9 +848,26 @@ Mac :: [].{
 	radius : U32 -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
 	radius = |n| Mac.Prop.static("radius", n.to_str())
 
+	shadow : Mac.Shadow -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	shadow = |look| Mac.Prop.static("shadow", Mac.shadow_word(look))
+
+	material : Mac.Material -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	material = |look| Mac.Prop.static("material", Mac.material_word(look))
+
+	gradient : Mac.Gradient -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	gradient = |look| Mac.Prop.static("gradient", Mac.gradient_word(look))
+
 	## The height a scroll area or list asks for until the window has been sized.
 	opening_height : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
 	opening_height = |n| Mac.Prop.static("opening-height", n.to_str())
+
+	## The width a scroll area asks for until the window has been sized.
+	opening_width : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
+	opening_width = |n| Mac.Prop.static("opening-width", n.to_str())
+
+	## The axes a scroll area scrolls along (`Vertical` is the default).
+	axis : Mac.ScrollAxis -> Mac.Prop(s, w) where [w.accepts_axis : w -> {}]
+	axis = |a| Mac.Prop.static("axis", Mac.scroll_axis_word(a))
 
 	# --- Props: text ---
 
@@ -726,6 +884,14 @@ Mac :: [].{
 	design : Mac.Design -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
 	design = |d| Mac.Prop.static("design", Mac.design_word(d))
 
+	face : Mac.Face -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
+	face = |f| Mac.Prop.static("face", Mac.face_word(f))
+
+	## The colour of a control's bezel, mark, track or link text (on a `dropdown`, AppKit
+	## may not show it).
+	tint : Mac.Color -> Mac.Prop(s, w) where [w.accepts_tint : w -> {}]
+	tint = |c| Mac.Prop.static("tint", Mac.color_word(c))
+
 	color : Mac.Color -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
 	color = |c| Mac.Prop.static("color", Mac.color_word(c))
 
@@ -737,6 +903,11 @@ Mac :: [].{
 
 	text_align : Mac.TextAlign -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
 	text_align = |a| Mac.Prop.static("text-align", Mac.text_align_word(a))
+
+	## VoiceOver says the new text of this label when it changes: `Polite` after the speech
+	## in progress, `Assertive` at once.
+	aria_live : Mac.Live -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	aria_live = |live| Mac.Prop.static("aria-live", Mac.live_word(live))
 
 	# --- Props: controls ---
 
@@ -801,6 +972,15 @@ Mac :: [].{
 	scaling : Mac.ImageScaling -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
 	scaling = |x| Mac.Prop.static("scaling", Mac.image_scaling_word(x))
 
+	## The `file://` URL of a picked file (`Io.file_url!`), which an `asset_image` shows in
+	## place of its asset. Empty: the asset.
+	src : Str -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src = |url| Mac.Prop.static("src", url)
+
+	## A `src` that follows the model.
+	src_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	src_of = |f| Mac.Prop.one(Hole(11, "src", View.str_fn(f)))
+
 	# --- Props: events ---
 
 	on_click : (s -> s) -> Mac.Prop(s, w) where [w.accepts_press : w -> {}]
@@ -838,6 +1018,7 @@ Mac :: [].{
 			Auto => "auto"
 			Fill => "fill"
 			FillAtLeast(points) => "fill-at-least:${points.to_str()}"
+			FillAtMost(points) => "fill-at-most:${points.to_str()}"
 			Fixed(points) => "fixed:${points.to_str()}"
 			AtLeast(points) => "at-least:${points.to_str()}"
 			AtMost(points) => "at-most:${points.to_str()}"
@@ -918,6 +1099,21 @@ Mac :: [].{
 			Fixed(points) => points.to_str()
 		}
 
+	scroll_axis_word : Mac.ScrollAxis -> Str
+	scroll_axis_word = |a|
+		match a {
+			Vertical => "vertical"
+			Horizontal => "horizontal"
+			Both => "both"
+		}
+
+	columns_word : Mac.Columns -> Str
+	columns_word = |columns|
+		match columns {
+			Fixed(n) => "fixed:${U32.to_str(n)}"
+			AtLeast(n) => "at-least:${U32.to_str(n)}"
+		}
+
 	weight_word : Mac.Weight -> Str
 	weight_word = |look|
 		match look {
@@ -936,6 +1132,15 @@ Mac :: [].{
 			Proportional => "proportional"
 			MonospacedDigits => "monospaced-digits"
 			Monospaced => "monospaced"
+			Rounded => "rounded"
+			Serif => "serif"
+		}
+
+	face_word : Mac.Face -> Str
+	face_word = |font|
+		match font {
+			System => "system"
+			Packaged(name) => "packaged:${name}"
 		}
 
 	overflow_word : Mac.TextOverflow -> Str
@@ -947,6 +1152,14 @@ Mac :: [].{
 			TruncateTail => "truncate-tail"
 			Wrap => "wrap"
 			WrapUpTo(lines) => "wrap:${lines.to_str()}"
+		}
+
+	live_word : Mac.Live -> Str
+	live_word = |live|
+		match live {
+			Off => "off"
+			Polite => "polite"
+			Assertive => "assertive"
 		}
 
 	text_align_word : Mac.TextAlign -> Str
@@ -990,6 +1203,7 @@ Mac :: [].{
 			Gray => "gray"
 			Clear => "clear"
 			Adaptive({ light, dark }) => "adaptive:${Mac.hex6(light)}:${Mac.hex6(dark)}"
+			Rgba(r, g, b, a) => "rgba:${Mac.hex6(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())}:${a.to_str()}"
 		}
 
 	## Six lowercase hexadecimal digits; a value above 0xffffff keeps its low 24 bits.
@@ -1051,6 +1265,46 @@ Mac :: [].{
 			NoBorder => "none"
 			Line({ color: c, width: w }) => "line:${w.to_str()}:${Mac.color_word(c)}"
 			Dashed({ color: c, width: w }) => "dashed:${w.to_str()}:${Mac.color_word(c)}"
+			Sides({ color: c, width: w, top, leading, bottom, trailing }) => {
+				on = |side| if (side) w else 0
+				widths = Mac.insets_word(Each({ top: on(top), leading: on(leading), bottom: on(bottom), trailing: on(trailing) }))
+				"sides:${widths}:${Mac.color_word(c)}"
+			}
+		}
+
+	## `none`, or `drop:RADIUS X Y OPACITY:COLOUR`.
+	shadow_word : Mac.Shadow -> Str
+	shadow_word = |look| {
+		black = Adaptive({ light: 0x000000, dark: 0x000000 })
+		drop = |d|
+			"drop:${d.radius.to_str()} ${d.x.to_str()} ${d.y.to_str()} ${d.opacity.to_str()}:${Mac.color_word(d.color)}"
+		match look {
+			NoShadow => "none"
+			Soft => drop({ color: black, radius: 8.U32, x: 0.I32, y: 2.I32, opacity: 0.15.F64 })
+			Raised => drop({ color: black, radius: 16.U32, x: 0.I32, y: 6.I32, opacity: 0.25.F64 })
+			Custom(custom) => drop(custom)
+		}
+	}
+
+	material_word : Mac.Material -> Str
+	material_word = |look|
+		match look {
+			NoMaterial => "none"
+			Sidebar => "sidebar"
+			Menu => "menu"
+			Popover => "popover"
+			HudWindow => "hud-window"
+			HeaderView => "header-view"
+			ContentBackground => "content-background"
+			UnderWindowBackground => "under-window-background"
+		}
+
+	## `none`, or `linear:ANGLE:FROM,TO`.
+	gradient_word : Mac.Gradient -> Str
+	gradient_word = |look|
+		match look {
+			NoGradient => "none"
+			Linear({ from, to, angle }) => "linear:${angle.to_str()}:${Mac.color_word(from)},${Mac.color_word(to)}"
 		}
 
 	symbol_scale_word : Mac.SymbolScale -> Str
@@ -1077,6 +1331,273 @@ Mac :: [].{
 			Rounded => "rounded"
 		}
 
+	## A window's size: `WIDTH HEIGHT`, in points.
+	size_word : Mac.Size -> Str
+	size_word = |look| "${look.width.to_str()} ${look.height.to_str()}"
+
+	## Where a window opens: `system`, `centered` or `at X Y`.
+	window_position_word : Mac.WindowPosition -> Str
+	window_position_word = |look|
+		match look {
+			System => "system"
+			Centered => "centered"
+			At({ x, y }) => "at ${x.to_str()} ${y.to_str()}"
+		}
+
+	## The wire word of a title bar.
+	title_bar_word : Mac.TitleBar -> Str
+	title_bar_word = |look|
+		match look {
+			Standard => "standard"
+			Transparent => "transparent"
+			OverContent => "over-content"
+		}
+
+	## The wire word of an alert style.
+	alert_style_word : Mac.AlertStyle -> Str
+	alert_style_word = |look|
+		match look {
+			Informational => "informational"
+			Warning => "warning"
+			Critical => "critical"
+		}
+
+	## The wire word of a window state.
+	window_state_word : Mac.WindowState -> Str
+	window_state_word = |look|
+		match look {
+			Normal => "normal"
+			Minimized => "minimized"
+			Zoomed => "zoomed"
+			FullScreen => "full-screen"
+		}
+
+	## The `state` event's payload, read back; an unknown word is `Normal`.
+	window_state : Str -> Mac.WindowState
+	window_state = |word|
+		match word {
+			"minimized" => Minimized
+			"zoomed" => Zoomed
+			"full-screen" => FullScreen
+			_ => Normal
+		}
+
+	## The `close` event's payload, read back: `quit`, else `Close`.
+	close_reason : Str -> Mac.CloseReason
+	close_reason = |word| if (word == "quit") Quit else Close
+
+	## The wire word of a popover's edge.
+	edge_word : Mac.Edge -> Str
+	edge_word = |edge|
+		match edge {
+			Top => "top"
+			Bottom => "bottom"
+			Leading => "leading"
+			Trailing => "trailing"
+		}
+
+	## The wire word of a standard menu.
+	menu_slot_word : Mac.MenuSlot -> Str
+	menu_slot_word = |slot|
+		match slot {
+			App => "app"
+			File => "file"
+			Edit => "edit"
+			View => "view"
+			Window => "window"
+			Help => "help"
+		}
+
+	## The wire word of a toolbar's style.
+	toolbar_style_word : Mac.ToolbarStyle -> Str
+	toolbar_style_word = |style|
+		match style {
+			Automatic => "automatic"
+			Unified => "unified"
+			UnifiedCompact => "unified-compact"
+			Expanded => "expanded"
+		}
+
+	## The wire word of what a toolbar's items show.
+	toolbar_display_word : Mac.ToolbarDisplay -> Str
+	toolbar_display_word = |display|
+		match display {
+			Standard => "standard"
+			IconOnly => "icon-only"
+			IconAndLabel => "icon-and-label"
+			LabelOnly => "label-only"
+		}
+
+	## The wire word of a toolbar space.
+	toolbar_space_word : Mac.ToolbarSpace -> Str
+	toolbar_space_word = |space|
+		match space {
+			Fixed => "fixed"
+			Flexible => "flexible"
+			SidebarEdge => "sidebar-edge"
+			InspectorEdge => "inspector-edge"
+		}
+
+	## The wire word of the Dock tile's progress.
+	dock_progress_word : Mac.DockProgress -> Str
+	dock_progress_word = |dock|
+		match dock {
+			Idle => "idle"
+			Indeterminate => "indeterminate"
+			Determinate({ completed, total }) => {
+				most = if (total == 0) 1 else total
+				done = if (completed > most) most else completed
+				"determinate ${done.to_str()} ${most.to_str()}"
+			}
+		}
+
+	## The wire word of a side pane.
+	pane_word : Mac.Pane -> Str
+	pane_word = |pane|
+		match pane {
+			Sidebar => "sidebar"
+			Inspector => "inspector"
+		}
+
+	## The wire word of a split's axis.
+	split_axis_word : Mac.SplitAxis -> Str
+	split_axis_word = |split_axis|
+		match split_axis {
+			SideBySide => "side-by-side"
+			Stacked => "stacked"
+		}
+
+	## The wire word of a split's divider.
+	divider_word : Mac.Divider -> Str
+	divider_word = |divider_style|
+		match divider_style {
+			Thin => "thin"
+			Thick => "thick"
+			PaneSplitter => "pane-splitter"
+		}
+
+	## The wire word of a pane's opening state.
+	pane_opening_word : Mac.PaneOpening -> Str
+	pane_opening_word = |opening|
+		match opening {
+			Shown => "shown"
+			Collapsed => "collapsed"
+		}
+
+	## The wire word of a standard menu command.
+	standard_item_word : Mac.StandardItem -> Str
+	standard_item_word = |item|
+		match item {
+			About => "about"
+			Settings => "settings"
+			Quit => "quit"
+			Hide => "hide"
+			HideOthers => "hide-others"
+			ShowAll => "show-all"
+			Close => "close"
+			Minimize => "minimize"
+			Zoom => "zoom"
+			FullScreen => "full-screen"
+			BringAllToFront => "bring-all-to-front"
+			Undo => "undo"
+			Redo => "redo"
+			Cut => "cut"
+			Copy => "copy"
+			Paste => "paste"
+			Delete => "delete"
+			SelectAll => "select-all"
+		}
+
+	## The wire word of a table's sort arrow: `none`, `asc:COLUMN` or `desc:COLUMN`.
+	sort_state_word : Mac.SortState -> Str
+	sort_state_word = |state|
+		match state {
+			NoSort => "none"
+			Sorted({ column, direction: Asc }) => "asc:${column.to_str()}"
+			Sorted({ column, direction: Desc }) => "desc:${column.to_str()}"
+		}
+
+	## The `Input.SortEvent` of an `onsort` event, `asc:COLUMN` or `desc:COLUMN` (the
+	## words of `sort_state_word`).
+	sort_event : Str -> Input.SortEvent
+	sort_event = |word|
+		match word.split_on(":") {
+			["desc", k] => { column: U64.from_str(k) ?? 0, direction: Desc }
+			[_, k] => { column: U64.from_str(k) ?? 0, direction: Asc }
+			_ => { column: 0, direction: Asc }
+		}
+
+	## The wire word of a list's `selection`: `none`, `single` or `multiple`.
+	list_selection_word : Mac.Selection -> Str
+	list_selection_word = |selection|
+		match selection {
+			NoSelection => "none"
+			Single => "single"
+			Multiple => "multiple"
+		}
+
+	## The `Input.Places` of a list's `onselectionchange` event: the places of the selected
+	## rows from 0, in order, one space between two (`""`: none is selected).
+	places : Str -> Input.Places
+	places = |word| word.split_on(" ").keep_oks(|p| U64.from_str(p))
+
+	## The `Input.Reorder` of a list's `onreorder` event: the places dragged with a space
+	## between two, a tab, and the place before which they go. Anything else moves nothing.
+	reorder_event : Str -> Input.Reorder
+	reorder_event = |word|
+		match word.split_on("\t") {
+			[from, to] => { from: Mac.places(from), to: U64.from_str(to) ?? 0 }
+			_ => { from: [], to: 0 }
+		}
+
+	## The wire word of a selection: `selection={{ start, end }}` of a text field or text
+	## area, in Unicode scalars.
+	selection_word : Input.TextSelection -> Str
+	selection_word = |{ start, end }| "${start.to_str()},${end.to_str()}"
+
+	## The `Input.TextSelection` of an `onselectionchange` event.
+	text_selection : Str -> Input.TextSelection
+	text_selection = |word|
+		match word.split_on(",") {
+			[a, b] => { start: U64.from_str(a) ?? 0, end: U64.from_str(b) ?? 0 }
+			_ => { start: 0, end: 0 }
+		}
+
+	## The tokens of a `token-field`'s `value` or `change` event, one a line.
+	tokens : Str -> List(Str)
+	tokens = |value| if (value == "") [] else value.split_on("\n")
+
+	## The wire word of an autofill hint.
+	autofill_word : Mac.Autofill -> Str
+	autofill_word = |hint|
+		match hint {
+			Username => "username"
+			Password => "password"
+			NewPassword => "new-password"
+			OneTimeCode => "one-time-code"
+			Email => "email"
+			Name => "name"
+			Phone => "phone"
+		}
+
+	## The wire word of a meter kind.
+	meter_kind_word : Mac.MeterKind -> Str
+	meter_kind_word = |kind|
+		match kind {
+			Continuous => "continuous"
+			Discrete => "discrete"
+			Rating => "rating"
+			Relevancy => "relevancy"
+		}
+
+	## The wire word of a date picker's look.
+	date_look_word : Mac.DateLook -> Str
+	date_look_word = |look|
+		match look {
+			Field => "field"
+			Calendar => "calendar"
+		}
+
 	# --- Drawing encoders (upstream `Ui.roc`; docs/architecture.adoc of upstream, "Drawing surfaces") ---
 
 	## A surface's `space`: `points` or `fit WIDTH HEIGHT`.
@@ -1095,6 +1616,21 @@ Mac :: [].{
 			Center => "center"
 			Bottom => "bottom"
 			Fill => "fill"
+		}
+
+	## A child's `anchor`.
+	anchor_word : Mac.Anchor -> Str
+	anchor_word = |place|
+		match place {
+			TopLeading => "top-leading"
+			Top => "top"
+			TopTrailing => "top-trailing"
+			Leading => "leading"
+			Center => "center"
+			Trailing => "trailing"
+			BottomLeading => "bottom-leading"
+			Bottom => "bottom"
+			BottomTrailing => "bottom-trailing"
 		}
 
 	## A surface's `pacing`: `on-demand` or `display`.
@@ -1348,7 +1884,7 @@ expect {
 ## Colours: semantic words, and adaptive pairs as six hex digits each.
 expect {
 	cases : List(Mac.Color)
-	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c })]
+	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c }), Rgba(1, 2, 255, 184)]
 	actual = Str.join_with(cases.map(Mac.color_word), "\n")
 	expected =
 		\\label
@@ -1358,6 +1894,7 @@ expect {
 		\\clear
 		\\adaptive:24404b:f0f0f0
 		\\adaptive:000000:0a0b0c
+		\\rgba:0102ff:184
 	actual == expected
 }
 
@@ -1386,6 +1923,29 @@ expect {
 	cases = [Cmd(N), CmdShift(Z), Plain(Escape), With([Command, Control, Option], PageDown), With([], Digit1)]
 	Mac.keys_word(cases) == "cmd+n shift+cmd+z escape ctrl+option+cmd+page-down 1"
 }
+
+## The autofill words are those of the schema's `autofill` and of mobile's.
+expect {
+	[Mac.autofill_word(Username), Mac.autofill_word(Password), Mac.autofill_word(NewPassword), Mac.autofill_word(OneTimeCode), Mac.autofill_word(Email), Mac.autofill_word(Name), Mac.autofill_word(Phone)]
+		== ["username", "password", "new-password", "one-time-code", "email", "name", "phone"]
+}
+
+## A selection goes over the wire as `START,END`, and a token list as one token a line.
+expect {
+	Mac.selection_word({ start: 1, end: 3 }) == "1,3"
+		and Mac.text_selection("1,3") == { start: 1, end: 3 }
+		and Mac.tokens(Mac.choices_word(["a b", "c"])) == ["a b", "c"]
+		and Mac.tokens("") == []
+}
+
+## The meter kinds are those of the schema's `kind`.
+expect {
+	[Mac.meter_kind_word(Continuous), Mac.meter_kind_word(Discrete), Mac.meter_kind_word(Rating), Mac.meter_kind_word(Relevancy)]
+		== ["continuous", "discrete", "rating", "relevancy"]
+}
+
+## The date picker looks are those of the schema's `look`.
+expect Str.join_with([Mac.date_look_word(Field), Mac.date_look_word(Calendar)], " ") == "field calendar"
 
 ## A scene's marks in their grammar (upstream's expect of `scene_text`).
 expect {
@@ -1444,6 +2004,55 @@ expect {
 				Fallback,
 				Failed([{ stage: Warp, line: 3, column: 12, message: "use of undeclared identifier 'x'" }, { stage: Composite, line: 0, column: 0, message: "too long" }]),
 			]
+}
+
+## A window's attributes in their grammar, and its events read back.
+expect {
+	positions = [Mac.window_position_word(System), Mac.window_position_word(Centered), Mac.window_position_word(At({ x: 40, y: -8 }))]
+	bars = [Mac.title_bar_word(Standard), Mac.title_bar_word(Transparent), Mac.title_bar_word(OverContent)]
+	states = [Normal, Minimized, Zoomed, FullScreen].map(Mac.window_state_word)
+	Mac.size_word({ width: 520, height: 640 }) == "520 640"
+		and positions == ["system", "centered", "at 40 -8"]
+		and bars == ["standard", "transparent", "over-content"]
+		and states == ["normal", "minimized", "zoomed", "full-screen"]
+		and states.map(Mac.window_state) == [Normal, Minimized, Zoomed, FullScreen]
+		and Mac.window_state("other") == Normal
+		and [Mac.close_reason("close"), Mac.close_reason("quit")] == [Close, Quit]
+		and [Informational, Warning, Critical].map(Mac.alert_style_word) == ["informational", "warning", "critical"]
+}
+
+## A popover's edge in its grammar.
+expect [Automatic, Unified, UnifiedCompact, Expanded].map(Mac.toolbar_style_word) == ["automatic", "unified", "unified-compact", "expanded"]
+expect [Standard, IconOnly, IconAndLabel, LabelOnly].map(Mac.toolbar_display_word) == ["standard", "icon-only", "icon-and-label", "label-only"]
+expect [Idle, Indeterminate, Determinate({ completed: 3, total: 8 })].map(Mac.dock_progress_word) == ["idle", "indeterminate", "determinate 3 8"]
+
+# A bar never has a total of 0 or more done than its total.
+expect [Determinate({ completed: 50, total: 0 }), Determinate({ completed: 50, total: 40 })].map(Mac.dock_progress_word) == ["determinate 1 1", "determinate 40 40"]
+
+expect [Fixed, Flexible, SidebarEdge, InspectorEdge].map(Mac.toolbar_space_word) == ["fixed", "flexible", "sidebar-edge", "inspector-edge"]
+expect [Sidebar, Inspector].map(Mac.pane_word) == ["sidebar", "inspector"]
+expect [SideBySide, Stacked].map(Mac.split_axis_word) == ["side-by-side", "stacked"]
+expect [Thin, Thick, PaneSplitter].map(Mac.divider_word) == ["thin", "thick", "pane-splitter"]
+expect [Shown, Collapsed].map(Mac.pane_opening_word) == ["shown", "collapsed"]
+
+## A table's sort arrow in its grammar, and the sort event of each word.
+expect [NoSort, Sorted({ column: 0, direction: Asc }), Sorted({ column: 12, direction: Desc })].map(Mac.sort_state_word) == ["none", "asc:0", "desc:12"]
+expect Mac.sort_event("desc:2") == { column: 2, direction: Desc }
+expect Mac.sort_event("asc:0") == { column: 0, direction: Asc }
+expect [NoSelection, Single, Multiple].map(Mac.list_selection_word) == ["none", "single", "multiple"]
+expect Mac.places("0 5 250") == [0, 5, 250]
+expect Mac.places("") == []
+expect Mac.reorder_event("1 3\t0") == { from: [1, 3], to: 0 }
+expect Mac.reorder_event("") == { from: [], to: 0 }
+
+expect [Top, Bottom, Leading, Trailing].map(Mac.edge_word) == ["top", "bottom", "leading", "trailing"]
+
+## The standard menus and commands of the menu elements in their grammar.
+expect {
+	slots = [App, File, Edit, View, Window, Help].map(Mac.menu_slot_word)
+	items = [About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll].map(Mac.standard_item_word)
+	slots == ["app", "file", "edit", "view", "window", "help"]
+		and items == ["about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all"]
 }
 
 ## A text field's bezel and a dropdown's choices.
@@ -1506,12 +2115,33 @@ expect {
 		[
 			Mac.list([], [Mac.row([Mac.on_select(|m| m)], [Mac.image("star.fill", [Mac.scale(Large)])])]),
 			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.aria_label("Logo")]),
+			Mac.asset_image("", [Mac.src_of(|_| "file:///tmp/a b.png")]),
 			Mac.dropdown(["A", "B"], [Mac.selected_of(|_| "B")]),
 			Mac.busy(|_| Bool.True, []),
 			Mac.shortcut([Cmd(K)], |_, m| m),
 		],
 	)
-	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" aria-label=\"Logo\"></asset-image><asset-image asset=\"\" src=\"file:///tmp/a b.png\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+}
+
+# The scroll axes: the words, and a scroll area with an axis and a width.
+expect {
+	actual = [Mac.scroll_axis_word(Vertical), Mac.scroll_axis_word(Horizontal), Mac.scroll_axis_word(Both)]
+	actual == ["vertical", "horizontal", "both"]
+}
+
+expect {
+	actual = [Mac.columns_word(Fixed(3)), Mac.columns_word(AtLeast(160))]
+	actual == ["fixed:3", "at-least:160"]
+}
+
+expect {
+	view : View({})
+	view = Mac.scroll(
+		[Mac.axis(Both), Mac.opening_width(480), Mac.opening_height(240)],
+		[Mac.image("star.fill", [])],
+	)
+	View.render(view, {}) == "<scroll axis=\"both\" opening-width=\"480\" opening-height=\"240\"><image symbol=\"star.fill\"></image></scroll>"
 }
 
 # --- each_lazy: the table form (WN) ---
@@ -1549,4 +2179,52 @@ expect {
 		and h1.range("list") == Ok({ start: 20, end: 23, len: 100, pinned: Err(None) })
 		and h1.lawful()
 		and !(TestHost.html(h1).contains("list-gap"))
+}
+
+# The words of the box looks and of `FillAtMost`: the grammar that host/Looks.swift reads.
+expect {
+	Mac.length_word(FillAtMost(640)) == "fill-at-most:640"
+}
+
+expect {
+	actual = [
+		Mac.border_word(Sides({ color: Separator, width: 2, top: Bool.True, trailing: Bool.True })),
+		Mac.shadow_word(NoShadow),
+		Mac.shadow_word(Soft),
+		Mac.shadow_word(Custom({ color: Blue, radius: 4, x: -1, y: 3, opacity: 0.5 })),
+		Mac.material_word(HudWindow),
+		Mac.gradient_word(Linear({ from: Blue, to: Adaptive({ light: 0x24404b, dark: 0xf0f0f0 }), angle: 90 })),
+	]
+	expected = [
+		"sides:2 0 0 2:separator",
+		"none",
+		"drop:8 0 2 0.15:adaptive:000000:000000",
+		"drop:4 -1 3 0.5:blue",
+		"hud-window",
+		"linear:90:blue,adaptive:24404b:f0f0f0",
+	]
+	actual == expected
+}
+
+# The words of `design`, `face` and `tint`: the grammar that host/Looks.swift reads.
+expect {
+	actual = [
+		Mac.design_word(Rounded),
+		Mac.design_word(Serif),
+		Mac.face_word(System),
+		Mac.face_word(Packaged("Inter-Regular")),
+	]
+	actual == ["rounded", "serif", "system", "packaged:Inter-Regular"]
+}
+
+expect {
+	view : View({})
+	view = Mac.vstack(
+		[],
+		[
+			Mac.button([Mac.tint(Green), Mac.face(Packaged("Inter-Regular")), Mac.design(Rounded)], [View.text("Go")]),
+			Mac.checkbox("On", [Mac.tint(Red)]),
+		],
+	)
+	View.render(view, {}) == "<vstack><button tint=\"green\" face=\"packaged:Inter-Regular\" design=\"rounded\">Go</button><checkbox title=\"On\" tint=\"red\"></checkbox></vstack>"
 }

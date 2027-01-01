@@ -1,0 +1,42 @@
+test "Line chat: connect, send, close, refused, not granted, closed at the task's end"
+ok 1 host-answer "tcp-server" "8971"
+ok 2 click role button "Connect"
+ok 3 expect-visible text "connecting"
+ok 4 await-work
+ok 5 expect-host "tcp connect 127.0.0.1:8971"
+ok 6 expect-visible text "connected"
+ok 7 expect-visible text "welcome"
+ok 8 fill label "Message" "hello"
+ok 9 click role button "Send"
+ok 10 await-work
+ok 11 expect-visible text "echo: hello"
+ok 12 fill label "Message" "bye"
+ok 13 click role button "Send"
+ok 14 await-work
+ok 15 expect-visible text "goodbye"
+ok 16 expect-visible text "closed by the server"
+ok 17 click role button "Connect"
+ok 18 await-work
+ok 19 expect-host "tcp connect 127.0.0.1:8971"
+ok 20 expect-visible text "connected"
+ok 21 click role button "Disconnect"
+ok 22 expect-visible text "disconnected"
+ok 23 host "expect" "running" "0"
+ok 24 click role button "Check server"
+ok 25 await-work
+ok 26 expect-host "tcp connect 127.0.0.1:8971"
+ok 27 expect-visible text "server says welcome"
+ok 28 click role button "Use it again"
+ok 29 await-work
+ok 30 expect-visible text "closed"
+ok 31 fill label "Port" "8972"
+ok 32 click role button "Connect"
+ok 33 await-work
+ok 34 expect-host "tcp connect 127.0.0.1:8972"
+ok 35 expect-visible text "refused"
+ok 36 fill label "Port" "8973"
+ok 37 click role button "Connect"
+ok 38 expect-visible text "not granted"
+ok 39 expect-host
+ok 40 expect-law
+passed 40 of 40

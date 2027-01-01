@@ -1,0 +1,41 @@
+import Every
+
+## What Every.rocl gives. The number at the start is the line of the item.
+Checks :: [].{}
+
+expect Every.all.kids() == [
+	"22 sum=3",
+	"23 lines=111",
+	"30 =7",
+	"33 yes=1",
+	"41 outer#0=10",
+	"  -> outer#0",
+	"  43 inner#0=16",
+	"    -> outer#0",
+	"    -> inner#0.left",
+	"    44 =5",
+	"  43 inner#1=17",
+	"    -> outer#0",
+	"    -> inner#1.left",
+	"    44 =6",
+	"41 outer#1=20",
+	"  -> outer#1",
+	"  43 inner#2=26",
+	"    -> outer#1",
+	"    -> inner#2.left",
+	"    44 =5",
+	"  43 inner#3=27",
+	"    -> outer#1",
+	"    -> inner#3.left",
+	"    44 =6",
+	"48 text=4",
+	"  -> lines",
+	"  -> two.right.left",
+	"51 two=3",
+	"  13 left=1",
+	"  14 right=2",
+	"    15 =0",
+	"      -> left",
+	"52 =5",
+	"53 =3",
+]

@@ -24,6 +24,9 @@ android {
         versionCode = identity("VERSION_CODE")?.toInt() ?: 1
         versionName = identity("VERSION_NAME") ?: "0.1"
         manifestPlaceholders["appName"] = identity("APP_NAME") ?: "Boink"
+        // apk.sh with ORIENTATION and FULLSCREEN.
+        manifestPlaceholders["orientation"] = providers.gradleProperty("orientation").orNull ?: "unspecified"
+        manifestPlaceholders["fullScreen"] = providers.gradleProperty("fullScreen").orNull == "1"
         // A8: the ABIs of the APK (scripts/android-apk.sh passes -Pabis).
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a,x86_64").split(",") }
     }
@@ -52,11 +55,15 @@ android {
     buildFeatures { compose = true }
     // One source of the applier: the JVM-tested core is the app's own code.
     sourceSets["main"].kotlin.directories += "../core/src/main/kotlin"
+    // apk.sh passes -Psockets for an app that opens a pf.WebSocket.
+    sourceSets["main"].kotlin.directories += if (providers.gradleProperty("sockets").isPresent) "../sockets/on" else "../sockets/off"
     // A8: <dir>/<abi>/libboink_app.so, linked, checked and stripped by scripts/android-apk.sh.
     providers.gradleProperty("jniLibs").orNull?.let { sourceSets["main"].jniLibs.directories += it }
     // Licence notices (bionic crt BSD-2-Clause duty): apk.sh passes the directory that holds licenses/.
     // Compile-only builds (scripts/android-host.sh) pass none; tests/android/apk_check.py fails an APK without it.
     providers.gradleProperty("licenseAssets").orNull?.let { sourceSets["main"].assets.directories += it }
+    // Files of core Asset that are compressed already: stored, so that the engine reads any part of them at once.
+    androidResources.noCompress += listOf("pack", "tex", "ktx2", "png", "webp", "jpg", "jpeg", "ogg", "opus", "mp3", "zst", "woff2")
     packaging {
         jniLibs {
             // Stored and 16 KiB aligned in the APK; loaded in place, not extracted.

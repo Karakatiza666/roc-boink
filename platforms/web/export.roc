@@ -6,7 +6,7 @@ platform ""
 	packages {
 		# The same core as the app (one nominal `View` and `Ctx`).
 		core: "../../packages/core/main.roc",
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		# roc-websocket, for `WebSocket`'s types (main.roc's URL).
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
 	}

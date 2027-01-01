@@ -3,7 +3,8 @@
 // and 138 (a command list from a task, and the wait for a sent one), kind 137 (the limits) and the
 // frame loop of an app with a `game` (kind 0, from runtime.js), and gives it its handle table:
 // `game(k, num, text, body, ac, env)`, env `{ h, get, device, names, free, addon, task, lost,
-// root }`. An app with neither loads none of it. The
+// root }`. An app with neither loads none of it. A list of `Gpu.send!` and kind 138 go on to
+// send.js, which a page loads at the first one. The
 // render records of a list are checked and encoded by render.js, which only an app that draws has.
 //
 // A list runs whole or not at all (R12): every record is checked before the first is encoded.
@@ -21,17 +22,31 @@
 // for one (`on_arrival`). The `Post` records of a
 // frame go to the services of jobs.js at once, with no GPU; their answers are `Frame.Raw.mail`,
 // and arrive as readbacks do. A port that is not open answers 12. jobs.js reports a lost port and
-// one that falls behind. A pass with a depth texture of another size than its target is skipped
+// one that falls behind. A port from 0x80000000 up is a host service ("Host services" below). A pass with a depth texture of another size than its target is skipped
 // and reported (`PassInvalid`); a `BeginPass` in an arrival turn is `CommandInvalid` (T5).
 // `DispatchIndirect` and the indirect draws need a buffer of the `Indirect` usage. A task's list
-// sends no `Post`.
+// sends no `Post`. The answer of a `TimeSections` comes after those of the reads of its list.
 //
 // The turn (`frame` in host.zig): x.frame(0) gives the surface name, x.frame(1) whether an update
 // ran since the last turn (an `Idle` loop starts again then), x.frame(P) runs one turn with the
-// 8 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks. The
-// call takes the last three ([0, 0]: empty); `fixed` is one block for the life of the loop.
-// An `Idle` loop asks no animation frame until runtime.js tells it of an update. Its answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the
-// turn refreshed the view (`changed`)].
+// 10 words at P: [ptr, len] of `fixed`, `events`, `readbacks` and `mail`, js_alloc blocks, then
+// the ns of the last call (a check host reports them). The call takes the last three lists
+// ([0, 0]: empty). `fixed` stays the loop's. An `Idle` loop asks no animation frame until runtime.js tells it
+// of an update. The answer: [commands ptr, len, 1 Continue, on_arrival, 1 when the turn refreshed
+// the view (`changed`)].
+//
+// Host services (packages/core/Audio.roc and Controls.roc `port`). `ports` on the object
+// `root[Symbol.for('boink.services')]` is a Map from a port, 0x80000000 or above, to
+// `{ post, fill }`:
+//   post(bytes)  a `Post` of the frame list, of a vsync or an arrival turn. The bytes are the
+//                service's own. It gives no mail. A post to a port that is not in the map is ignored.
+//   fill(fixed, vsync, canvas, width, height)
+//                write the service's words of the 200 of `Frame.Raw.fixed` (a Uint32Array of zeros
+//                but for the words of the loop and of controls.js), before each turn. `canvas` is the
+//                surface element or null, `width` and `height` its size in device pixels.
+//                Edges and motion go to a vsync turn only.
+// audio.js puts its service there when the app opens the mixer. The loop makes the one of
+// devices.js. With an empty map, `fixed` has its first 37 words only.
 
 const RING = 8;
 const READ_BYTES = 4194304;
@@ -40,7 +55,13 @@ const pad4 = (n) => Math.ceil(n / 4) * 4;
 const pow2 = (n) => 2 ** Math.ceil(Math.log2(Math.max(n, 256)));
 const wide = (n) => [n % 2 ** 32, Math.floor(n / 2 ** 32)];
 const utf8 = new TextEncoder();
-const PIXEL = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, bgra8unorm: 4, 'bgra8unorm-srgb': 4, rg16float: 4, rgba16float: 8, r32float: 4, rgba32float: 16 };
+// The words of `Frame.Raw.fixed`, and those that a page without host services sends.
+const FIXED_WORDS = 200;
+const BASE_WORDS = 37;
+const DEVICES_PORT = 0x80000002;
+const PAGE_PORT = 0x80000003;
+// The passes of a list that get times: the most that one query set holds.
+const TIMED_PASSES = 2048;
 const text8 = new TextDecoder();
 // The state of one handle table (one gpu.js instance): the upload buffer, the slab ring, the
 // submits whose answers are not given yet (in ask order), the answers, reports and mail kept
@@ -48,8 +69,10 @@ const text8 = new TextDecoder();
 // The render records (BeginPass to SetScissor) of the add-on `render` (render.js); null on a page
 // without it: an app with no core Render, `sampler!` or `target!`.
 let renderer = null;
-// The facts of core Controls, of the add-on `controls` (controls.js); null as `renderer` is.
-let reader = null;
+// The add-on `controls` (controls.js), the facts of core Controls; null as `renderer` is.
+let controls = null;
+// Makes the host service of the devices, of the add-on `devices` (devices.js); null as `renderer` is.
+let devices = null;
 const states = new WeakMap();
 // The bytes at the frame boundary since the page started (perf-010 T7; a test reads them with
 // `(await import('/game.js')).copies`): the frame lists given to the replay, bytes of them
@@ -62,13 +85,14 @@ const stateOf = (env) => {
   let s = states.get(env.h);
   // `n`: the last ticket. `end`: when the last task list ended. `open`: the ends of the task lists
   // in flight, for a lost device.
-  if (!s) states.set(env.h, (s = { up: null, slabs: [], jobs: [], arrived: [], reports: [], mail: [], wake: null, lostSeen: false, n: 0, end: 0, open: new Set() }));
+  if (!s) states.set(env.h, (s = { up: null, slabs: [], times: null, jobs: [], arrived: [], reports: [], mail: [], wake: null, lostSeen: false, n: 0, end: 0, open: new Set() }));
   return s;
 };
 
 export async function game(k, num, text, body, ac, env) {
   renderer ??= await env.addon('render').then((m) => m.records, () => null);
-  reader ??= await env.addon('controls').then((m) => m.controls, () => null);
+  controls ??= await env.addon('controls').catch(() => null);
+  devices ??= await env.addon('devices').then((m) => m.service, () => null);
   const s = stateOf(env);
   if (!k) return loop(num, text, body, env, s);
   return task(k, num, body, ac, env, s);
@@ -124,6 +148,18 @@ function check(b, d, env, arrival, memo) {
   let readBytes = 0;
   let upload = 0;
   let dispatches = 0;
+  // The sections of `TimeSections`: how many, whether the last one is an open run of dispatches,
+  // the records in one, and whether the list asks for times.
+  let sections = 0;
+  let run = false;
+  let timedRecords = 0;
+  let timed = false;
+  const sectionOfDispatch = () => {
+    if (!run) sections++;
+    run = true;
+    timedRecords++;
+    return sections - 1;
+  };
   if (n < 4 || w(0) !== 1) return { at: 0, why: `contract ${n < 4 ? 'missing' : w(0)}: this host knows contract 1`, status: 9 };
   const max = d.limits;
   let i = 0;
@@ -147,6 +183,7 @@ function check(b, d, env, arrival, memo) {
       slot = dispatches++;
       const m = memo?.[slot];
       if (m && m.epoch === env.cache.epoch && m.w.length === (end - at) / 4 && m.w.every((x, j) => x === w(at + 4 * j))) {
+        m.r.section = sectionOfDispatch();
         plan.push(m.r);
         at = end;
         continue;
@@ -174,6 +211,11 @@ function check(b, d, env, arrival, memo) {
       const e = renderer.check(c);
       if (e) return e;
       pass = c.pass;
+      if (op === 0x0101) {
+        r.section = sections++;
+        run = false;
+        timedRecords++;
+      }
       if (!pass.skip) plan.push(r);
       if (op === 0x0102) pass = null;
       continue;
@@ -191,20 +233,28 @@ function check(b, d, env, arrival, memo) {
       upload += pad4(count);
     } else if (op === 0x0202) {
       const count = arg(6);
-      const e = want(7 + pad4(count) / 4);
+      const e = want(9 + pad4(count) / 4);
       if (e) return e;
       const tex = env.get(arg(0), 'texture');
       const t = tex?.obj;
       if (!t) return bad(`stale or wrong texture ${arg(0)}`);
-      const [x, y, w, h, bpr] = [arg(1), arg(2), arg(3), arg(4), arg(5)];
-      const row = w * PIXEL[t.format];
+      const [x, y, w, h, bpr, level, layer] = [arg(1), arg(2), arg(3), arg(4), arg(5), arg(7), arg(8)];
+      // gpu.js keeps the size of a texel, or of a block of 4x4 texels, on the handle.
+      const { side, px } = tex;
+      // The bytes of a row of texels, or of a row of blocks, and the rows.
+      const row = (w / side) * px;
+      const rows = h / side;
       if (!row || !(t.usage & GPUTextureUsage.COPY_DST) || t.dimension !== '2d' || t.sampleCount !== 1) return bad(`texture ${arg(0)}: a 2D color texture with CopyDst and one sample`);
-      if (!h || x + w > t.width || y + h > t.height) return bad(`write ${x},${y} ${w}x${h} of a ${t.width}x${t.height} texture`);
-      if (bpr < row || count < bpr * (h - 1) + row) return bad(`${count} bytes with ${bpr} bytes a row for ${w}x${h} texels`);
+      if (level >= t.mipLevelCount || layer >= t.depthOrArrayLayers) return bad(`level ${level} and layer ${layer} of a texture with ${t.mipLevelCount} levels and ${t.depthOrArrayLayers} layers`);
+      if ([x, y, w, h].some((v) => v % side)) return bad(`write ${x},${y} ${w}x${h}: not in blocks of ${side}x${side} texels`);
+      // The last block of a level can go past its edge.
+      const [tw, th] = [t.width, t.height].map((v) => Math.ceil(Math.max(1, v >> level) / side) * side);
+      if (!h || x + w > tw || y + h > th) return bad(`write ${x},${y} ${w}x${h} of a ${tw}x${th} texture`);
+      if (bpr < row || count < bpr * (rows - 1) + row) return bad(`${count} bytes with ${bpr} bytes a row for ${w}x${h} texels`);
       const pitch = Math.ceil(row / 256) * 256;
       const up = Math.ceil(upload / 256) * 256;
-      Object.assign(r, { tex, t, x, y, w, h, row, bpr, pitch, data: a + 28, up });
-      upload = up + pitch * h;
+      Object.assign(r, { tex, to: { texture: t, mipLevel: level, origin: [x, y, layer] }, w, h, row, rows, bpr, pitch, data: a + 36, up });
+      upload = up + pitch * rows;
     } else if (dispatch) {
       const fixed = op === 0x0203 ? 3 : 5;
       const ents = arg(fixed - 1);
@@ -257,7 +307,7 @@ function check(b, d, env, arrival, memo) {
         Object.assign(r, { t, off: big2(2) });
         uses.push(t);
       }
-      Object.assign(r, { p, groups, entries, uses, key });
+      Object.assign(r, { p, groups, entries, uses, key, section: sectionOfDispatch() });
       if (memo) memo[slot] = { epoch: env.cache.epoch, w: new Uint32Array(b.slice(start, end).buffer), r }, copies[1] += end - start;
     } else if (op === 0x0206) {
       const e = want(8);
@@ -291,6 +341,13 @@ function check(b, d, env, arrival, memo) {
       const e = want(1 + pad4(count) / 4);
       if (e) return e;
       r.label = text8.decode(b.subarray(a + 4, a + 4 + count));
+      run = false;
+    } else if (op === 0x0402) {
+      const e = want(3);
+      if (e) return e;
+      if (++reads > READ_RECORDS) return bad(`a list reads at most ${READ_RECORDS} times`);
+      Object.assign(r, { tag: arg(0), stamp: big2(1) });
+      timed = true;
     } else if (op === 0x0601) {
       const count = arg(3);
       const e = want(4 + pad4(count) / 4);
@@ -302,7 +359,7 @@ function check(b, d, env, arrival, memo) {
   // R13: the submit ends after the last read before the first render pass.
   const first = plan.findIndex((r) => r.op === 0x0101);
   const split = first < 0 ? -1 : plan.slice(0, first).findLastIndex((r) => r.op === 0x0208);
-  return { plan, upload, readBytes, reports, split };
+  return { plan, upload, readBytes: readBytes + (timed ? 16 * timedRecords : 0), reports, split, sections, timedRecords: timed ? timedRecords : 0 };
 }
 
 // Call `f(op, arg, words, at)` for each record of list `b` (`arg(j)` its j-th argument word, `at`
@@ -329,7 +386,11 @@ function records(b, f) {
 // The reads of a list that did not run: `status` each, in order.
 const unrun = (b, frame, status) => {
   const out = [];
-  records(b, (op, w, words) => void (op === 0x0208 && words === 7 && out.push(answer(w(4), w(5) + w(6) * 2 ** 32, frame, status))));
+  records(b, (op, w, words) => {
+    // The tag of `ReadBuffer` and of `TimeSections`; the stamp is after it.
+    const tag = op === 0x0208 && words === 7 ? 4 : op === 0x0402 && words === 3 ? 0 : -1;
+    if (tag >= 0) out.push(answer(w(tag), w(tag + 1) + w(tag + 2) * 2 ** 32, frame, status));
+  });
   return out;
 };
 
@@ -345,7 +406,7 @@ function route(b, arrival) {
       posts.push([w(0), w(1) + w(2) * 2 ** 32, b.slice(a + 16, a + 16 + w(3))]);
       copies[1] += w(3);
     } else if (op !== 0x0401) {
-      if (op < 0x0101 || op > 0x0209 || (op > 0x010c && op < 0x0201)) return false;
+      if (op !== 0x0402 && (op < 0x0101 || op > 0x0209 || (op > 0x010c && op < 0x0201))) return false;
       gpu = true;
       pass ||= arrival && op === 0x0101;
     }
@@ -365,6 +426,43 @@ function slabFor(s, d, need) {
   }
   x.busy = true;
   return x;
+}
+
+// The times of the passes of one list with `count` timed records at most. `writes(section)`: the
+// `timestampWrites` of the next pass. `resolve(e, to, at)` writes the pairs of all passes into
+// buffer `to` and gives their byte count; `sum(pairs)` is the answer: the ns of each of `sections`
+// sections. Null on a device without timestamps. The query set is kept for the next list.
+function passTimes(s, d, count, sections) {
+  if (!count || !d.features.has('timestamp-query')) return null;
+  const most = Math.min(count, TIMED_PASSES);
+  if (!(s.times?.passes >= most)) {
+    s.times?.set.destroy();
+    s.times?.buf.destroy();
+    const passes = Math.min(pow2(most), TIMED_PASSES);
+    s.times = { passes, set: d.createQuerySet({ type: 'timestamp', count: 2 * passes }), buf: d.createBuffer({ size: 16 * passes, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) };
+  }
+  const { set, buf } = s.times;
+  // The section of each pass so far.
+  const passes = [];
+  return {
+    writes(section) {
+      if (passes.length === most) return undefined;
+      const i = 2 * (passes.push(section) - 1);
+      return { querySet: set, beginningOfPassWriteIndex: i, endOfPassWriteIndex: i + 1 };
+    },
+    resolve(e, to, at) {
+      if (!passes.length) return 0;
+      e.resolveQuerySet(set, 0, 2 * passes.length, buf, 0);
+      e.copyBufferToBuffer(buf, 0, to, at, 16 * passes.length);
+      return 16 * passes.length;
+    },
+    sum(pairs) {
+      const at = new BigUint64Array(pairs.slice().buffer);
+      const ns = new BigUint64Array(sections);
+      passes.forEach((section, i) => at[2 * i + 1] > at[2 * i] && (ns[section] += at[2 * i + 1] - at[2 * i]));
+      return new Uint8Array(ns.buffer);
+    },
+  };
 }
 
 // Encode and submit a checked plan of list `b`, in one submission, or two split after the
@@ -394,7 +492,12 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
   const jobs = [];
   let e = null;
   let pass = null;
+  // The section of the open compute pass.
+  let section = -1;
   let draw = null;
+  const times = passTimes(s, d, c.timedRecords, c.sections);
+  // The `TimeSections` records: their answers come from the last submission.
+  const asked = [];
   let slab;
   let reads;
   let at;
@@ -426,7 +529,11 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
       const failed = err || env.errors.n !== told;
       const bytes = map && !failed ? new Uint8Array(x.buf.getMappedRange(0, used)) : null;
       // The bytes of the mapped slab go straight into the answer records.
-      const records = list.map((r) => answer(r.tag, r.stamp, frame, status || (failed ? 9 : r.status), r.status === 200 && bytes && !status ? bytes.subarray(r.at, r.at + r.count) : null));
+      const records = list.map((r) => {
+        const code = status || (failed ? 9 : r.status);
+        const read = code === 200 ? bytes?.subarray(r.at, r.at + r.count) : null;
+        return answer(r.tag, r.stamp, frame, code, code === 200 && r.times ? r.times.sum(read ?? new Uint8Array()) : read);
+      });
       if (map) x.buf.unmap();
       if (x) x.busy = false;
       return { err, records };
@@ -437,7 +544,9 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
   for (const [index, r] of c.plan.entries()) {
     r.uses?.forEach((u) => (u.sub = sub));
     if ((r.op >= 0x0203 && r.op <= 0x0205) || r.op === 0x0209) {
-      pass ??= e.beginComputePass();
+      if (times && r.section !== section) out();
+      section = r.section;
+      pass ??= e.beginComputePass({ timestampWrites: times?.writes(section) });
       pass.setPipeline(r.p.obj);
       let g = r.bound;
       if (!g || g.dead) g = r.bound = cache.get(r.key) ?? cache.add(r.key, d.createBindGroup({ layout: r.p.obj.getBindGroupLayout(0), entries: r.entries }));
@@ -448,8 +557,12 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
       else if (r.groups.every((g) => g > 0)) pass.dispatchWorkgroups(...r.groups);
     } else if (r.op === 0x0401) {
       (draw ?? pass ?? e).insertDebugMarker(r.label);
+    } else if (r.op === 0x0402) {
+      asked.push(r);
     } else if (r.op >> 8 === 1) {
       out();
+      // For render.js.
+      if (r.op === 0x0101) r.time = times?.writes(r.section);
       draw = renderer.encode(e, draw, r);
     } else if (r.op !== 0x0601) {
       out();
@@ -459,14 +572,14 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
         d.queue.writeBuffer(used ? upload() : r.t.obj, used ? r.up : r.off, b.buffer, b.byteOffset + r.data, pad4(r.count));
         if (used) e.copyBufferToBuffer(s.up, r.up, r.t.obj, r.off, pad4(r.count));
       } else if (r.op === 0x0202) {
-        if (r.tex.sub !== sub) d.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }, b, { offset: r.data, bytesPerRow: r.bpr, rowsPerImage: r.h }, [r.w, r.h]);
+        if (r.tex.sub !== sub) d.queue.writeTexture(r.to, b, { offset: r.data, bytesPerRow: r.bpr, rowsPerImage: r.rows }, [r.w, r.h]);
         else {
           // Rows of 256-byte steps in the upload buffer, as the copy to a texture needs.
-          const rows = new Uint8Array(r.pitch * r.h);
-          for (let y = 0; y < r.h; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
-          copies[1] += r.row * r.h;
+          const rows = new Uint8Array(r.pitch * r.rows);
+          for (let y = 0; y < r.rows; y++) rows.set(b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row), y * r.pitch);
+          copies[1] += r.row * r.rows;
           d.queue.writeBuffer(upload(), r.up, rows);
-          e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }, [r.w, r.h]);
+          e.copyBufferToTexture({ buffer: s.up, offset: r.up, bytesPerRow: r.pitch }, r.to, [r.w, r.h]);
         }
       } else if (r.op === 0x0206) {
         if (r.count) e.copyBufferToBuffer(r.src.obj, r.so, r.dst.obj, r.to, r.count);
@@ -485,78 +598,52 @@ function encode(s, d, env, b, c, frame, take, scoped, mark) {
       }
     }
   }
+  if (asked.length) {
+    out();
+    if (times) slab ??= take();
+    const count = times && slab ? times.resolve(e, slab.buf, at) : 0;
+    for (const r of asked) reads.push({ tag: r.tag, stamp: r.stamp, at, count, times, status: times && !slab ? 12 : 200 });
+    at += count;
+  }
   submit();
   cache.end(made, dispatches);
   return jobs;
 }
 
-// The GPU time of a sent list: `mark` puts a timestamp at its start and its end, `ns()` (after
-// the submit) gives the time between them, or 0 when the device wrote none.
-function timer(d) {
-  const q = d.createQuerySet({ type: 'timestamp', count: 2 });
-  // QUERY_RESOLVE | COPY_SRC, and MAP_READ | COPY_DST.
-  const [a, b] = [516, 9].map((usage) => d.createBuffer({ size: 16, usage }));
-  return {
-    mark(e, end) {
-      e.beginComputePass({ timestampWrites: { querySet: q, [end ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: end } }).end();
-      if (end) e.resolveQuerySet(q, 0, 2, a, 0), e.copyBufferToBuffer(a, 0, b, 0, 16);
-    },
-    ns: () => b.mapAsync(1).then(() => {
-      const [from, to] = new BigUint64Array(b.getMappedRange());
-      b.destroy();
-      return Number(to - from);
-    }, () => 0),
-  };
-}
-
-// Forget the ticket of a list that nobody waits for: its error is still told.
-function drop(m, id) {
-  m.get(id)?.p.then(([status, why]) => status === 200 || console.error(`boink: Gpu list not waited for: ${why}`));
-  m.delete(id);
-}
-
-// Kinds 136 to 138 from a task: the answer [status, text, body, num]. `env.task.sent`: the sent
-// lists of the task by ticket, { p: the answer of kind 138, ok: ended, reads, sc: its scope }.
+// Kinds 136 to 138 from a task: the answer [status, text, body, num].
 async function task(k, num, body, ac, env, s) {
   const d = await env.device();
   if (Array.isArray(d)) return d;
   if (env.lost()) return [11, env.lost()];
   if (k === 137) {
     const l = d.limits;
-    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', +d.features.has('timestamp-query')]];
+    const lines = [['storage_buffers', l.maxStorageBuffersPerShaderStage], ['storage_binding', l.maxStorageBufferBindingSize], ['buffer', l.maxBufferSize], ['storage_offset', 256], ['workgroups', l.maxComputeWorkgroupsPerDimension], ['invocations', l.maxComputeInvocationsPerWorkgroup], ['workgroup_bytes', l.maxComputeWorkgroupStorageSize], ['readback_bytes', READ_BYTES], ['readback_records', READ_RECORDS], ['indirect', 1], ['timestamps', +d.features.has('timestamp-query')], ['bc', +d.features.has('texture-compression-bc')], ['astc', +d.features.has('texture-compression-astc')], ['rg11b10', +d.features.has('rg11b10ufloat-renderable')], ['texture_2d', l.maxTextureDimension2D], ['layers', l.maxTextureArrayLayers]];
     return [200, lines.map((x) => x.join(' ')).join('\n')];
   }
-  const m = (env.task.sent ??= new Map());
-  if (k === 138) {
-    const x = m.get(num);
-    if (!x) return [9, `stale or wrong ticket ${num}`];
-    const a = await x.p;
-    m.delete(num);
-    return a;
-  }
-  // `send!` (`num`: ahead) waits for its place: for the oldest list of `num` unfinished ones.
-  let open;
-  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {
-    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener('abort', r, { once: true }))]);
-  }
-  // A canceled task sends nothing (nothing below waits before the submit).
-  if (ac.signal.aborted) return [2];
-  const c = check(body, d, env, false);
-  if (env.lost()) return [11, env.lost()];
-  if (!c.plan) return [c.status, `command ${c.at}: ${c.why}`];
-  if (c.reports.length) return [9, c.reports[0]];
+  // `num` is 0 for `submit!`.
+  if (k === 138 || num) return (await env.addon('send')).send(k, num, ac, env, s, d, (time) => submitted(d, env, s, body, time));
+  const [answer, sent] = submitted(d, env, s, body);
+  // The runtime ends the wait of a canceled task.
+  return answer ?? sent.p;
+}
+
+// Check and submit list `b` of a task: [the answer of a bad list], or [null, { p, reads }] with `p`
+// the promise of the answer "BUSY_NS\tEXACT" and the reads. `time`: the timer of send.js.
+function submitted(d, env, s, b, time) {
+  const c = check(b, d, env, false);
+  if (env.lost()) return [[11, env.lost()]];
+  if (!c.plan) return [[c.status, `command ${c.at}: ${c.why}`]];
+  if (c.reports.length) return [[9, c.reports[0]]];
   // A task's own slab, not one of the ring: the task waits for it.
-  const reads = c.plan.some((r) => r.op === 0x0208);
+  const reads = c.plan.some((r) => r.op === 0x0208 || r.op === 0x0402);
   const slab = reads ? { buf: env.staging.take(d, c.readBytes + 8 * READ_RECORDS), busy: true } : null;
   c.split = -1;
   const sent = performance.now();
-  const time = num && d.features.has('timestamp-query') ? timer(d) : null;
-  const [job] = encode(s, d, env, body, c, 0, () => slab, true, time?.mark);
+  const [job] = encode(s, d, env, b, c, 0, () => slab, true, time?.mark);
   const stamped = time?.ns();
   // No wait may stay open on a lost device.
   s.gone ||= d.lost.then(() => s.open.forEach((end) => end([11, env.lost()])));
-  const x = { reads };
-  x.p = new Promise((end) => {
+  const p = new Promise((end) => {
     s.open.add(end);
     Promise.all([job.done, d.queue.onSubmittedWorkDone(), stamped]).then(([{ err, records }, , gpuNs]) => {
       // With no timestamps, the clock: from the later of the submit and the end of the one before.
@@ -569,18 +656,7 @@ async function task(k, num, body, ac, env, s) {
       end(err ? [err instanceof GPUOutOfMemoryError ? 8 : 9, `command 4294967295: ${err.message}`] : [200, gpuNs > 0 ? `${gpuNs}\t1` : `${ns}\t0`, listOf(records)]);
     }, () => end([11, env.lost()]));
   });
-  // `submit!`: the answer itself. The runtime ends the wait of a canceled task.
-  if (!num) return x.p;
-  x.p.then(() => {
-    x.ok = 1;
-    // At most 64 ended lists are kept: the oldest one with no read goes.
-    const ended = [...m].filter(([, y]) => y.ok);
-    if (ended.length > 64) drop(m, ended.find(([, y]) => !y.reads)?.[0]);
-  });
-  const sc = (x.sc = env.task.scopes.at(-1));
-  m.set(++s.n, x);
-  sc.gpu ||= sc.conns.push(() => m.forEach((y, id) => y.sc === sc && drop(m, id)));
-  return [200, '', undefined, s.n];
+  return [null, { p, reads }];
 }
 
 // The frame loop of instance exports `x`; `guarded` calls into it (false once it ended), `apply`
@@ -591,10 +667,10 @@ function loop(x, guarded, apply, env, s) {
   if (!spec) return [200];
   const [np, nl] = new Uint32Array(mem(), spec, 2);
   const surface = text8.decode(new Uint8Array(mem(), np, nl));
-  const desc = x.js_alloc(32);
-  // `Frame.Raw.fixed`: one block for the life of the loop (the host does not free it).
-  const fixedAt = x.js_alloc(148);
-  const fixed = new Uint32Array(37);
+  const desc = x.js_alloc(40);
+  // The block of `Frame.Raw.fixed`.
+  const fixedAt = x.js_alloc(4 * FIXED_WORDS);
+  const fixed = new Uint32Array(FIXED_WORDS);
   // A check build (the export `debug_on`) keeps the error scopes on its frame lists.
   const scoped = !!x.debug_on;
   const memo = [];
@@ -604,19 +680,34 @@ function loop(x, guarded, apply, env, s) {
     if (surface && !(node?.isConnected && node.dataset.gpu === surface)) node = env.root.querySelector(`canvas[data-gpu="${CSS.escape(surface)}"]`);
     return node;
   };
-  const facts = reader?.(canvas);
+  const facts = controls?.controls(canvas);
   // frame: the vsync turns so far. t, tp: the last vsync's time stamp and its performance.now().
   // stopped: an idle loop asks no animation frame; `wake` asks again after an update.
-  const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, idle: false, stopped: false, want: false, soon: false, d: null, chain: null };
+  const L = { frame: 0, arrivals: 0, t: 0, tp: 0, last: 0, gap: 0, cpu: 0, idle: false, stopped: false, want: false, soon: false, d: null, chain: null };
   const nsOf = (ms) => Math.max(1, Math.round(ms * 1e6));
   // jobs.js posts and tells of the ports through this object on the root.
   const hub = (env.root[Symbol.for('boink.services')] ??= {});
   hub.lost = (port, why) => report(s, 0x8006, [port], why);
   hub.behind = (port, depth) => s.reports.push(new Uint32Array([0x38007, port, depth]));
+  // `Frame.tell!` of core: a text of the page, which the next turn gets as mail.
+  hub.tell = (text) => {
+    s.mail.push(answer(PAGE_PORT, 0, L.frame, 200, utf8.encode(text)));
+    L.idle = false;
+    resume();
+    arrive();
+  };
   // gpu.js: a surface has a new size. An idle loop drew its last frame in the old one.
-  hub.sized = (name) => name === surface && ((L.idle = false), resume());
-  // One Post to its service: the answer is mail. With no open port, it is refused.
+  hub.sized = (name) => {
+    if (name !== surface) return;
+    L.idle = false;
+    resume();
+  };
+  const ports = (hub.ports ??= new Map());
+  if (devices && controls) ports.set(DEVICES_PORT, devices(canvas, env.root, controls));
+  // One Post to its service: the answer is mail. With no open port, it is refused. A host service
+  // gives no mail.
   const send = (port, stamp, frame, bytes) => {
+    if (port >= 0x80000000) return ports.get(port)?.post(bytes);
     const give = ([status, why, data]) => {
       s.mail.push(answer(port, stamp, frame, status, status === 200 ? data : utf8.encode(why)));
       arrive();
@@ -657,17 +748,22 @@ function loop(x, guarded, apply, env, s) {
     const c = canvas();
     // The size of the Target surface (that of its textures) once there is one.
     const target = env.h.get(env.names.get(surface));
-    const [width, height] = target?.t ? [target.w, target.h] : c ? [c.clientWidth, c.clientHeight].map((v) => Math.round(v * devicePixelRatio)) : [0, 0];
+    const width = target?.t ? target.w : c ? Math.round(c.clientWidth * devicePixelRatio) : 0;
+    const height = target?.t ? target.h : c ? Math.round(c.clientHeight * devicePixelRatio) : 0;
+    const words = ports.size ? FIXED_WORDS : BASE_WORDS;
     fixed.fill(0);
-    fixed.set([1, 37, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
+    fixed.set([1, words, ...wide(L.frame), ...wide(ns), ...wide(ns + (L.gap || 16666667)), ...wide(gap), width, height, 0, n]);
     new Float32Array(fixed.buffer, 48, 1)[0] = devicePixelRatio;
     facts?.(fixed, !n, c || null, width, height);
-    new Uint32Array(mem(), fixedAt, 37).set(fixed);
-    const lists = [[fixedAt, 148], put(s.reports.splice(0)), put(s.arrived.splice(0)), put(s.mail.splice(0))];
+    for (const service of ports.values()) service.fill(fixed, !n, c || null, width, height);
+    new Uint32Array(mem(), fixedAt, words).set(fixed.subarray(0, words));
+    const lists = [[fixedAt, 4 * words], put(s.reports.splice(0)), put(s.arrived.splice(0)), put(s.mail.splice(0))];
     // The view is made after the last js_alloc, which may grow the memory.
-    new Uint32Array(mem(), desc, 8).set(lists.flat());
+    new Uint32Array(mem(), desc, 10).set([...lists.flat(), ...wide(L.cpu)]);
+    const called = performance.now();
     const r = guarded(() => x.frame(desc));
     if (r === false) return false;
+    L.cpu = Math.round((performance.now() - called) * 1e6);
     const [cp, cl, run, onArrival, drew] = new Uint32Array(mem(), r, 5);
     L.idle = !run;
     L.want = !!onArrival;

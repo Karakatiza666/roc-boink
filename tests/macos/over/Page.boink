@@ -1,0 +1,45 @@
+<script lang="roc">
+import core.Ctx
+import core.GpuDevice
+import core.Io
+
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { surface: [], presses: 0, jumps: 0 }, shown: "" }
+</script>
+
+<script public lang="roc">
+World : { surface : List(GpuDevice.Surface), presses : U64, jumps : U64 }
+
+open! : Io(Model) => Try({}, GpuDevice.Error)
+open! = |io| {
+	device = GpuDevice.open!(io)?
+	s = device.target!("screen")?
+	io.write!(|m| { ..m, shown: "open", game: { ..m.game, surface: [s] } })
+	Ok({})
+}
+
+setup! : Io(Model) => Try({}, [Canceled])
+setup! = |io| {
+	match open!(io) {
+		Ok({}) => {}
+		Err(e) => io.write!(|m| { ..m, shown: GpuDevice.message(e) })
+	}
+	Ok({})
+}
+</script>
+
+<overlay width={Fixed(320)} height={Fixed(200)} padding={All(8)}>
+	<gpu-surface id="screen" name="screen" width={Fill} height={Fill} />
+	<box id="panel" anchor={TopLeading} fill={Rgba(0, 0, 255, 128)}>
+		<text id="score">score</text>
+	</box>
+	<text id="free" anchor={Center}>free</text>
+	<vstack id="open" anchor={Leading} spacing={40}>
+		<button onclick={|_, ctx| ctx.run!(setup!)}>setup</button>
+		<button onclick={|_| shown = "presses ${game.presses.to_str()}, jumps ${game.jumps.to_str()}"}>show</button>
+	</vstack>
+	<button id="jump" anchor={BottomTrailing} data-control={3}>jump</button>
+	<text id="shown" anchor={Bottom}>{shown}</text>
+</overlay>

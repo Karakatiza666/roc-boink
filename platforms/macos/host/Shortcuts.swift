@@ -7,7 +7,8 @@
 // `shortcut` lists is taken (the monitor returns nil, so AppKit does not get it) and each such
 // element's `key` handler gets the word. Other keys go on to AppKit as usual. A word with no
 // Command and no Control key does not match while a text field or text area edits text, so
-// the field keeps its keys.
+// the field keeps its keys. While an input method composes in a field, no word matches: the
+// keys are the input method's (design 0010 mac-controls 3.9, TextEditing.swift).
 
 import AppKit
 import BoinkEngine
@@ -56,6 +57,8 @@ extension Host {
     func listenForShortcuts() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // A game reads each key, also one that a shortcut takes (Devices.swift).
+            self.devices.key(event)
             return self.hear(event) ? nil : event
         }
     }
@@ -64,25 +67,38 @@ extension Host {
     func hear(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         keysHeard += 1
+        keyTaken = false
+        // The keys of a recovery sheet are its own (Command-D is Discard).
+        if lostTexts.contains(where: { $0.window === event.window }) { return false }
         guard let word = Host.keyWord(of: event) else { return false }
-        return hearKey(word)
+        keyTaken = hearKey(word, isRepeat: event.isARepeat)
+        return keyTaken
     }
 
     /// The word of a key: each `shortcut` element that lists it gets `key` with the word, in
-    /// the tree's order, and takes it (true), with or without a handler.
-    func hearKey(_ word: String) -> Bool {
-        if halted { return false }
+    /// the tree's order, and takes it (true), with or without a handler. An element with
+    /// `no-repeat` (`<boink:key>` with no `repeat`) takes a key repeat and sends nothing.
+    func hearKey(_ word: String, isRepeat: Bool) -> Bool {
+        if halted || composingKeys() { return false }
         // Escape ends the pointer lock (Pointer.swift).
         if lockKey(word) { return true }
+        // Escape asks an open popover that nothing covers to close (Popovers.swift); else the
+        // keys of a dialog or sheet are its own (Dialogs.swift). One Escape does one of the two.
+        if word == "escape" && closePopoverAsked() { return true }
+        if let front = frontModal(), modalKey(front, word) { return true }
         let chorded = word.contains("cmd+") || word.contains("ctrl+")
-        if !chorded, let editor = window.firstResponder as? NSText, editor.isEditable { return false }
-        let name = Host.elementName("shortcut")
+        // The key window is a popover or a panel; a window behind a sheet is not it.
+        let typing = NSApp.keyWindow.flatMap { $0 === keyPage.window ? nil : $0 } ?? frontWindow
+        if !chorded, let editor = typing.firstResponder as? NSText, editor.isEditable { return false }
+        let name = Host.shortcutName
         var taken = false
         var events: [(UInt64, UInt32, [UInt8])] = []
         root.walk { n in
-            guard n.name == name, let keys = n.attrs["keys"] else { return }
+            // A `shortcut` in a window applies while that window is the key window (MS-W2).
+            guard n.name == name, let keys = n.attrs["keys"], !isBlocked(n), inKeyWindow(n) else { return }
             guard keys.split(separator: " ").contains(where: { String($0) == word }) else { return }
             taken = true
+            if isRepeat && n.attrs["no-repeat"] != nil { return }
             if let listener = n.listeners["key"], let block = route(n) {
                 events.append((block, listener.handler, Array(word.utf8)))
             }

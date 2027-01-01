@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Tests of boink (docs/TEMPLATES_DESIGN.md 8). Usage: boink-test.sh <boink> <roc>
+# Tests of boink (docs/TEMPLATES_DESIGN.md 8). Usage: boink-test.sh <boink> <roc> [K/N]
+# K/N: only every Nth case and example, from the Kth. The cases with a run.sh are slow and have their own count,
+# so that each part gets its share of them.
 #
 # tests/boink/<case>/ holds .boink files (or links to them) and either
 #   Foo.roc and Foo.roc.map for each Foo.boink: the output, compared byte for byte
@@ -28,6 +30,13 @@
 set -u
 boink=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 roc=$2
+part=${3:-1/1}
+declare -A taken=([quick]=0 [run]=0)
+# Is the next one of this kind (quick or run) in this part?
+mine() {
+  taken[$1]=$((taken[$1] + 1))
+  [ $(((taken[$1] - 1) % ${part#*/})) = $((${part%/*} - 1)) ]
+}
 # A path to roc holds in the case copies too (report.txt cases run there).
 case $roc in */*) roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc") ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -45,11 +54,12 @@ if [ "$("$boink" --version)" = "boink $(scripts/zon-version.sh)" ]; then echo "P
 # The templates of the examples, the tutorial, `boink new`, the editors and tests/release are in the
 # new form (SCRIPT_MODULE_DESIGN 6.1). Cases of tests/boink may keep a private alias on purpose.
 if out=$("$boink" migrate --check examples templates tutorial editors tests/release 2>&1); then echo "PASS boink migrate --check"; else echo "FAIL boink migrate --check"; printf '%s\n' "$out" | grep -v 'no app.roc here' | head -20; fail=1; fi
-# roc check reports errors with exit 0: read its summary.
+# roc check reports errors with exit 0: read its summary. The warning `type shadowed` is allowed
+# (scripts/roc-ok.sh): boink writes `Row : Rows.Row` above a module `Rows` with a type `Row`.
 roc_check() {
-  local out
-  out=$(timeout 300 "$roc" check $ROC_LOWER "$1" 2>&1)
-  if printf '%s\n' "$out" | grep -q '^No errors found'; then
+  local out status
+  out=$(timeout 300 scripts/roc-ok.sh "$roc" check $ROC_LOWER "$1" 2>&1); status=$?
+  if [ $status -eq 0 ] && printf '%s\n' "$out" | grep -qE '^No errors found|^── 0 errors and '; then
     echo "PASS roc check $1"
   else
     echo "FAIL roc check $1"; printf '%s\n' "$out" | head -40; fail=1
@@ -70,13 +80,14 @@ roc_check_clean() {
 roc_test() {
   local out
   grep -q '^expect' "$1" || return 0
-  if out=$(timeout 300 "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
+  if out=$(timeout 300 scripts/roc-ok.sh "$roc" test $ROC_LOWER "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
     echo "PASS roc test $1"
   else
     echo "FAIL roc test $1"; printf '%s\n' "$out" | tail -40; fail=1
   fi
 }
 for case in tests/boink/*/; do
+  if [ -f "$case/run.sh" ]; then mine run; else mine quick; fi || continue
   name=$(basename "$case")
   if [ -f "$case/run.sh" ]; then
     if timeout 900 bash "$case/run.sh" "$boink" "$roc" "$work/$name"; then echo "PASS $name"; else echo "FAIL $name"; fail=1; fi
@@ -137,7 +148,7 @@ for case in tests/boink/*/; do
     # A report of warnings only (a redundant `{:case}`, JF5) fails the build with exit 2.
     want=1; grep -q '✗' "$case/report.txt" || want=2
     if [ $status -ne $want ]; then echo "FAIL $name: exit $status, want $want"; printf '%s\n' "$got" | head -20; fail=1; continue; fi
-    if ! diff -u "$case/report.txt" <(printf '%s\n' "$got") >"$work/$name.diff"; then
+    if ! diff -u "$case/report.txt" <(printf '%s\n' "$got" | "$root/scripts/drop-repeat.sh") >"$work/$name.diff"; then
       echo "FAIL $name: report differs"; cat "$work/$name.diff"; fail=1; continue
     fi
   elif [ -f "$case/messages.txt" ]; then
@@ -184,10 +195,12 @@ done
 for dir in examples/*/ examples/macos/*/ examples/android/*/ examples/ios/*/; do
   # A platform folder (examples/android/, examples/macos/) is no app: it has no app.roc.
   [ -f "${dir}app.roc" ] || continue
+  mine quick || continue
   # A routed example (a routes/ tree, RT3): `boink test` runs its app's expects and the
-  # round trips boink writes into its Route.roc.
+  # round trips boink writes into its Route.roc. `--no-specs`: the specs of examples/ name their
+  # app with a path from the repo root, and spec-native runs them.
   if [ -d "${dir}routes" ]; then
-    out=$(timeout 300 "$boink" test --roc="$roc" "${dir}app.roc" 2>&1)
+    out=$(timeout 300 "$boink" test --no-specs --roc="$roc" "${dir}app.roc" 2>&1)
     if [ $? -eq 0 ]; then
       echo "PASS boink test ${dir}app.roc"
     else

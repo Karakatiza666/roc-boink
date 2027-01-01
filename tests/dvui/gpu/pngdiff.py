@@ -15,7 +15,9 @@ def read(path):
         body = data[at + 8 : at + 8 + n]
         if kind == b"IHDR":
             w, h, depth, color = struct.unpack(">IIBB", body[:10])
-            assert depth == 8 and color == 6, path + ": not 8-bit RGBA"
+            if (depth, color) != (8, 6):
+                kind_of = {0: "grey", 2: "RGB", 3: "a palette", 4: "grey with alpha", 6: "RGBA"}.get(color, f"colour type {color}")
+                sys.exit(f"[gpu] {path}: this PNG is {kind_of} of {depth} bits, and only RGBA of 8 bits is compared")
         elif kind == b"IDAT":
             idat += body
         at += 12 + n

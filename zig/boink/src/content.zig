@@ -13,6 +13,9 @@
 //! unknown parent, so no rule about the parent applies to them; its inner elements are
 //! checked in its own file. boink runs it with `checkUses` (main.zig), the language server
 //! as you type (lsp_analyze.zig).
+//!
+//! `checkNesting` is apart from these warnings: the `nest` rules of a platform's schema
+//! (docs/BOINK_SCHEMA.md 30), which gen reports as the error NESTING.
 
 const std = @import("std");
 const parse = @import("parse.zig");
@@ -28,6 +31,9 @@ pub const Warning = struct {
     title: []const u8,
     message: []const u8,
 };
+
+/// The title of the warning of a nesting rule's `count`; its other problems are errors.
+pub const child_count_title = "CHILD COUNT";
 
 const full_mount = "so the hydration of a server-rendered page falls back to a full mount";
 
@@ -379,6 +385,238 @@ fn hasUpper(s: []const u8) bool {
 fn lower(a: Allocator, s: []const u8) ![]const u8 {
     const o = try a.alloc(u8, s.len);
     return std.ascii.lowerString(o, s);
+}
+
+/// The walk of `checkNesting`, with the same transparency as `Walk`.
+const NestWalk = struct {
+    a: Allocator,
+    sc: *const schemam.Schema,
+    /// The components for the tags of `text`.
+    comps: ?scopem.Components,
+    /// The template's source: the places of the problems.
+    src: []const u8,
+    /// The file walked: the template's, or at a use a component's own.
+    text: []const u8,
+    file_nodes: []const parse.Node,
+    /// The element ancestors, outermost first; null: a place whose parent is not known
+    /// (the root of a component, a snippet's body, the content of a use).
+    up: std.ArrayList(?[]const u8) = .empty,
+    /// The outermost component use being checked: its root nodes' problems go there.
+    via: ?*const parse.Element = null,
+    /// The names of the snippets and the keys of the components being expanded (a recursion stops).
+    expanding: std.ArrayList([]const u8) = .empty,
+    out: *std.ArrayList(Warning),
+
+    fn rule(w: *NestWalk, tag: []const u8) ?*const schemam.Nest {
+        for (w.sc.nest) |*r| if (std.mem.eql(u8, r.tag, tag)) return r;
+        return null;
+    }
+
+    fn parent(w: *NestWalk) ?[]const u8 {
+        return if (w.up.items.len > 0) w.up.items[w.up.items.len - 1] else null;
+    }
+
+    fn report(w: *NestWalk, start: u32, end: u32, comptime fmt: []const u8, args: anytype) !void {
+        var msg = try std.fmt.allocPrint(w.a, fmt, args);
+        var s = start;
+        var e = end;
+        if (w.via) |u| {
+            msg = try std.fmt.allocPrint(w.a, "`<{s}>` has a root node that does not go here. {s}", .{ u.tag.text(w.src), msg });
+            s = u.tag.start;
+            e = u.tag.end;
+        }
+        for (w.out.items) |x| if (x.start == s and std.mem.eql(u8, x.message, msg)) return;
+        try w.out.append(w.a, .{ .start = s, .end = e, .title = "NESTING", .message = msg });
+    }
+
+    fn nodes(w: *NestWalk, ns: []const parse.Node) Allocator.Error!void {
+        for (ns) |*n| try w.node(n);
+    }
+
+    fn node(w: *NestWalk, n: *const parse.Node) Allocator.Error!void {
+        switch (n.*) {
+            .element => |*el| try w.element(el),
+            .text => |t| {
+                const raw = t.text(w.text);
+                const lead = raw.len - std.mem.trimStart(u8, raw, " \t\r\n").len;
+                if (lead < raw.len) try w.textChild(t.start + @as(u32, @intCast(lead)), t.end);
+            },
+            .expr => |e| try w.textChild(e.span.start - 1, e.span.end + 1),
+            .if_ => |x| {
+                for (x.arms) |arm| try w.nodes(arm.body);
+                if (x.else_) |e| try w.nodes(e);
+            },
+            .each => |x| {
+                try w.nodes(x.body);
+                if (x.else_) |e| try w.nodes(e);
+            },
+            .key => |x| try w.nodes(x.body),
+            .await_ => |x| {
+                try w.nodes(x.pending);
+                if (x.then_) |pt| try w.nodes(pt.body);
+                if (x.catch_) |pt| try w.nodes(pt.body);
+            },
+            .match_ => |x| for (x.cases) |cs| try w.nodes(cs.body),
+            .render => |x| {
+                const toks = x.e.toks;
+                if (toks.len == 0 or toks[0].kind != .lower) return;
+                const name = w.text[toks[0].start..toks[0].end];
+                const body = snippetBody(w.text, w.file_nodes, name) orelse return;
+                if (has(w.expanding.items, name)) return;
+                try w.expanding.append(w.a, name);
+                defer _ = w.expanding.pop();
+                try w.nodes(body);
+            },
+            // Where it is rendered it is checked in place; here, what is inside it.
+            .snippet => |x| {
+                const saved = w.up;
+                w.up = .empty;
+                defer w.up = saved;
+                try w.up.append(w.a, null);
+                try w.nodes(x.body);
+            },
+            .const_ => {},
+        }
+    }
+
+    /// Text or a text hole, which an element with `kids` does not take.
+    fn textChild(w: *NestWalk, start: u32, end: u32) !void {
+        const p = w.parent() orelse return;
+        const r = w.rule(p) orelse return;
+        const kids = r.kids orelse return;
+        try w.report(start, end, "Text in `<{s}>`: {s} In `<{s}>` go only {s}.", .{ p, r.doc, p, try orList(w.a, kids) });
+    }
+
+    fn element(w: *NestWalk, el: *const parse.Element) Allocator.Error!void {
+        const tag = el.tag.text(w.text);
+        if (std.mem.startsWith(u8, tag, "boink:")) return;
+        if (scopem.isComponentTag(tag)) return w.component(el);
+        try w.place(el, tag);
+        if (w.via != null) return; // a component's inner elements: in its own file
+        try w.childCount(el, tag);
+        try w.childOrder(el, tag);
+        try w.up.append(w.a, tag);
+        defer _ = w.up.pop();
+        try w.nodes(el.kids);
+    }
+
+    /// The rules of `tag` and of its parent, for `el` here; the first broken one.
+    fn place(w: *NestWalk, el: *const parse.Element, tag: []const u8) !void {
+        const s = el.tag.start;
+        const e = el.tag.end;
+        const at_root = w.up.items.len == 0;
+        const p = w.parent();
+        if (w.rule(tag)) |r| {
+            if (r.parents) |parents| {
+                if (parents.len == 0) {
+                    if (p) |x| return w.report(s, e, "`<{s}>` in `<{s}>`: {s} It goes at the root of the template, in no element.", .{ tag, x, r.doc });
+                } else if (at_root) {
+                    return w.report(s, e, "`<{s}>` at the root of the template: {s} It goes in {s}.", .{ tag, r.doc, try orList(w.a, parents) });
+                } else if (p) |x| if (!has(parents, x))
+                    return w.report(s, e, "`<{s}>` in `<{s}>`: {s} It goes in {s}.", .{ tag, x, r.doc, try orList(w.a, parents) });
+            }
+            for (w.up.items) |up| if (up) |x| if (has(r.not_within, x))
+                return w.report(s, e, "`<{s}>` inside `<{s}>`: {s} It cannot be inside {s}.", .{ tag, x, r.doc, try orList(w.a, r.not_within) });
+        }
+        const x = p orelse return;
+        const r = w.rule(x) orelse return;
+        const kids = r.kids orelse return;
+        if (!has(kids, tag)) try w.report(s, e, "`<{s}>` in `<{s}>`: {s} In `<{s}>` go only {s}.", .{ tag, x, r.doc, x, try orList(w.a, kids) });
+    }
+
+    /// The warning of a `count` rule: more `count.tag` children than `max` are written, or,
+    /// with no block or component that can add one, fewer than `min`.
+    fn childCount(w: *NestWalk, el: *const parse.Element, tag: []const u8) !void {
+        const r = w.rule(tag) orelse return;
+        const c = r.count orelse return;
+        var written: u32 = 0;
+        var more = false;
+        for (el.kids) |kid| switch (kid) {
+            .element => |k| {
+                const name = k.tag.text(w.text);
+                if (scopem.isComponentTag(name)) more = true else if (std.mem.eql(u8, name, c.tag)) written += 1;
+            },
+            .text, .const_ => {},
+            else => more = true,
+        };
+        if (written <= c.max and (more or written >= c.min)) return;
+        const msg = try std.fmt.allocPrint(w.a, "`<{s}>` with {d} `<{s}>` children: {s} It takes {d} to {d}, and the app stops when it shows another number.", .{ tag, written, c.tag, r.doc, c.min, c.max });
+        try w.out.append(w.a, .{ .start = el.tag.start, .end = el.tag.end, .title = child_count_title, .message = msg });
+    }
+
+    /// The `first` rules of the children of `el`: a child whose rule has `first` after
+    /// another child (white space, `{@const}` and snippets aside) is NESTING.
+    fn childOrder(w: *NestWalk, el: *const parse.Element, tag: []const u8) !void {
+        var other = false;
+        for (el.kids) |kid| switch (kid) {
+            .element => |k| {
+                const name = k.tag.text(w.text);
+                const r = w.rule(name) orelse {
+                    other = true;
+                    continue;
+                };
+                if (!r.first) {
+                    other = true;
+                } else if (other) {
+                    try w.report(k.tag.start, k.tag.end, "`<{s}>` after another child of `<{s}>`: {s} It goes before the other children.", .{ name, tag, r.doc });
+                }
+            },
+            .text => |t| if (std.mem.trim(u8, t.text(w.text), " \t\r\n").len > 0) {
+                other = true;
+            },
+            .const_, .snippet => {},
+            else => other = true,
+        };
+    }
+
+    /// A component use: its root nodes in the place of the use, and the content of the
+    /// use in a place whose parent is not known.
+    fn component(w: *NestWalk, el: *const parse.Element) Allocator.Error!void {
+        const name = el.tag.text(w.text);
+        if (w.via == null) {
+            try w.up.append(w.a, null);
+            defer _ = w.up.pop();
+            try w.nodes(el.kids);
+        }
+        const comps = w.comps orelse return;
+        const found = try comps.find(w.a, name) orelse return;
+        if (has(w.expanding.items, found.key)) return;
+        const ctext = found.src;
+        var d: diagm.Diag = .{ .gpa = w.a, .file = "", .src = ctext };
+        var ps: parse.Parser = .{ .src = ctext, .gpa = w.a, .diag = &d, .schema = w.sc };
+        const f = ps.parseFile() catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Reported => return, // the component's own compile says it
+        };
+        try w.expanding.append(w.a, found.key);
+        const saved_text = w.text;
+        const saved_nodes = w.file_nodes;
+        const saved_via = w.via;
+        if (w.via == null) w.via = el;
+        w.text = ctext;
+        w.file_nodes = f.nodes;
+        w.comps = found.inside;
+        defer {
+            _ = w.expanding.pop();
+            w.comps = comps;
+            w.text = saved_text;
+            w.file_nodes = saved_nodes;
+            w.via = saved_via;
+        }
+        for (f.nodes) |*n| if (n.* != .snippet) try w.node(n);
+    }
+};
+
+/// The places of a template (`file`, parsed from `src`) that break a `nest` rule of the
+/// schema, in the order of the template. `open_root`: the parent of the template's root is
+/// not known (a component or a route file). `comps`: null checks no component's roots.
+pub fn checkNesting(a: Allocator, sc: *const schemam.Schema, src: []const u8, file: parse.File, comps: ?scopem.Components, open_root: bool) Allocator.Error![]const Warning {
+    if (sc.nest.len == 0) return &.{};
+    var out: std.ArrayList(Warning) = .empty;
+    var w: NestWalk = .{ .a = a, .sc = sc, .comps = comps, .src = src, .text = src, .file_nodes = file.nodes, .out = &out };
+    if (open_root) try w.up.append(a, null);
+    try w.nodes(file.nodes);
+    return out.items;
 }
 
 /// The content-model warnings of a template (`file`, parsed from `src`), in source order.

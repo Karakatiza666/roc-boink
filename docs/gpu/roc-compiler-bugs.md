@@ -60,7 +60,7 @@ default).
 
 | # | Phase / symptom | Needs | Status in this repo |
 |---|---|---|---|
-| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Worked around in `Task.spawn!` (erase the child first; not needed on f25da45). [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
+| 1 | SIGSEGV in `lir_gen` | `--specialize=yes` | Fixed: the repro builds on nightly-2026-12-28, and `Task.spawn!` has no workaround. [roc#13247](https://github.com/roc-lang/roc/issues/13247) |
 | 2 | Wrong code: "hit a runtime error" | `--specialize=yes` | Not hit by the platform; app code must avoid it. Correct on f25da45 and `main` at 54c51c9 (not filed) |
 | 3 | SIGSEGV in `lambda_solve` | `--specialize=yes` | `examples/tasks_l3/app.roc` (web) at `--opt=speed`: builds on f25da45, 890d6c8 and 67e986d (the pin since RN1). [roc#13248](https://github.com/roc-lang/roc/issues/13248) |
 | 4 | SIGTRAP, no output | `--specialize=no` | Worked around in `send_effect!` (top-level `write_reply!`; not needed on f25da45). [roc#13249](https://github.com/roc-lang/roc/issues/13249) |

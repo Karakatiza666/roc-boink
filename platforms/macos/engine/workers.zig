@@ -2,7 +2,7 @@
 //! pure Roc jobs on a pool of background threads, so a long computation does not stop the
 //! main thread. `Worker.submit!` (platforms/macos/Worker.roc) gives the host a boxed thunk
 //! (`Host.work!`); a worker thread calls it on a fiber of its own and hands the answer back
-//! to the main thread, where the asking task waits in place (`Host.call!` kind 40, the task
+//! to the main thread, where the asking task waits in place (`Host.call!` kind 240, the task
 //! layer `tasks.zig`) and takes it (`Host.work_take!`).
 //!
 //! Why a thread is safe here: the Roc runtime counts references atomically for every value
@@ -132,6 +132,8 @@ const Job = struct {
     asker: u64,
     name: []u8,
     finish: bool,
+    /// `on_quit: Finish` (`quitWork`).
+    holds_quit: bool,
     /// Scheduler ns; 0: none.
     deadline: u64,
     thunk: Callable,
@@ -229,12 +231,14 @@ pub fn setLimit(n: u32) void {
 
 // ---------------------------------------------------------------- the API of the task layer
 
-/// `Host.work!` from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL`. Takes the thunk.
+/// `Host.work!` from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL\tON_QUIT`. Takes
+/// the thunk.
 pub fn submit(asker: u64, spec: []const u8, thunk: Callable) u64 {
     var it = std.mem.splitScalar(u8, spec, '\t');
     const name = it.next() orelse "";
     const timeout = std.fmt.parseInt(u64, it.next() orelse "0", 10) catch 0;
     const finish = std.mem.eql(u8, it.next() orelse "0", "1");
+    const holds_quit = std.mem.eql(u8, it.next() orelse "0", "1");
     job_serial += 1;
     const j = gpa.create(Job) catch oom();
     j.* = .{
@@ -242,6 +246,7 @@ pub fn submit(asker: u64, spec: []const u8, thunk: Callable) u64 {
         .asker = asker,
         .name = gpa.dupe(u8, name) catch oom(),
         .finish = finish,
+        .holds_quit = holds_quit,
         .deadline = if (timeout == 0) 0 else clock() +| timeout *| std.time.ns_per_ms,
         .thunk = thunk,
     };
@@ -559,6 +564,14 @@ fn busy() bool {
     if (queue.items.len > 0) return true;
     for (pool.items) |w| if (w.current != null) return true;
     return false;
+}
+
+/// The jobs with `on_quit: Finish` that a quit waits for: not answered yet, also a canceled
+/// one that finishes.
+pub fn quitWork() u32 {
+    var n: u32 = 0;
+    for (jobs.items) |j| n += @intFromBool(j.holds_quit and j.state != .done);
+    return n;
 }
 
 /// Test builds (`await-work`): 1 a reply is waiting (call `boink_engine_work_done`), 0

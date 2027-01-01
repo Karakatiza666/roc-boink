@@ -46,8 +46,10 @@ The value's type, which does not have a method named accepts_click, is:
 | `click` | `on_click*`, `on_click_remove` | `button`, containers |
 | `hover` | `on_hover` | containers |
 | `font` | `font`, `font_size`, `weight`, `italic` | `window`, containers, `label`, `button`, inputs, `checkbox`, `select` |
-| `text_flow` | `wrap`, `selectable` | `label` |
+| `wrap` | `wrap` | `label`, `text_area` |
+| `text_flow` | `selectable`, `text_align` | `label` |
 | `edit` | `value_of`, `placeholder`, `on_input*` | `text_input`, `text_area` |
+| `code` | `code_of`, `on_edit`, `selection_of`, `on_select`, `spans_of`, `marks_of`, `tab_key` | `code_editor` |
 | `submit` | `on_submit*`, `password` | `text_input` |
 | `check` | `checked_of`, `on_toggle` | `checkbox` |
 | `slide` | `number_of`, `step`, `on_slide` | `slider` |

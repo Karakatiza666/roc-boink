@@ -3310,8 +3310,10 @@ dependencies = [
  "blitz-traits",
  "boink-sched",
  "fontique",
+ "getrandom 0.4.3",
  "keyboard-types",
  "libc",
+ "libloading 0.8.9",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -3327,6 +3329,7 @@ dependencies = [
  "smol_str",
  "tungstenite",
  "ureq",
+ "vello_cpu",
  "webpki-root-certs",
  "wgpu",
  "wgpu_context",
@@ -4549,6 +4552,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown 0.17.1",
+ "png",
  "vello_common",
 ]
 

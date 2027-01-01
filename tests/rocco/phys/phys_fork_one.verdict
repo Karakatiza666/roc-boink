@@ -2,7 +2,7 @@ test "rocco phys: the forked physics service, pool 1"
 ok 1 worker-pool 1
 ok 2 click css "#phys"
 ok 3 await-work
-ok 4 expect-text css "#log" "phys: 40 same 0 differ, parts 3/3, hash 178854505"
+ok 4 expect-text css "#log" "phys: 40 same 0 differ, parts 3/3, hash 640355990"
 ok 5 host "expect" "fork-copies" "0"
 ok 6 expect-law
 passed 6 of 6

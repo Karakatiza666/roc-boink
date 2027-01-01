@@ -152,7 +152,7 @@ printf '<script lang="roc">\nModel : { n : U64 }\n\ninit! : Str, Ctx(Model) => M
 while IFS='|' read -r form want; do
   value=$want; [ "$want" = no ] && value=0
   printf 'import %s\n\nUser := [].{\n\tn : U64\n\tn = Foo.n\n}\n\nexpect Foo.n == %s\n' "$form" "$value" >"$forms_dir/lib/a/User.roc"
-  by_roc=no; (cd "$forms_dir" && timeout 300 "$roc" test Main.roc 2>&1) | grep -q "^All .* passed" && by_roc=$want
+  by_roc=no; (cd "$forms_dir" && timeout 300 "$roc" test Main.roc 2>&1) | grep -qE "^(All .*|1 test) passed" && by_roc=$want
   by_boink=no; boink_in forms test --roc="$roc" app.roc | grep -q "^All .* passed" && by_boink=$want
   [ "$by_roc $by_boink" = "$want $want" ] || bad "forms: import $form: roc $by_roc, boink $by_boink, not $want"
 done <<<"$forms"

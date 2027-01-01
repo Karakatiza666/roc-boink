@@ -48,7 +48,7 @@ if [ -n "$mutant" ]; then
 		s = open(p).read()
 		old, new = {
 		    "build": ('.{ x.build, x.seq });\n                    try writeFileAtomic', '.{ x.build + 1, x.seq });\n                    try writeFileAtomic'),
-		    "nodelete": ('cwd.deleteFile(io, d.desk.specs) catch', 'if (false) cwd.deleteFile(io, d.desk.specs) catch'),
+		    "nodelete": ('for ([_][]const u8{ d.desk.specs, try d.beside(', 'for ([_][]const u8{ try d.beside('),
 		}[which]
 		assert s.count(old) == 1, "the mutant does not apply (dev.zig changed)"
 		open(p, "w").write(s.replace(old, new))

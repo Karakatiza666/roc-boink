@@ -94,11 +94,12 @@ if [ $fail = 0 ]; then
 	mutant 'an update with equal props' 'run.shown !== this.#props' 'true'
 	mutant 'no update' 'run.glue.update?.(run.shown)' '0'
 	mutant 'an element that left while the file loaded starts' 'if (this.#run !== run) return;
-      this.#try' 'this.#try'
+this.#try' 'this.#try'
 	mutant 'a promise is taken' "typeof glue.then === 'function'" 'false'
 	mutant 'a send after the end is taken' 'if (this.#run !== run) return;
-      this.#wire' 'this.#wire'
+this.#wire' 'this.#wire'
 	mutant 'one value of a send only' ".join('\\n')" "[0]"
+	mutant 'no handler of a sent name' 'this.dispatchEvent(new Event(`js-' '(new Event(`js-' 
 	mutant 'a failed component starts again' 'this.#failed = true;' ''
 	mutant 'the content stays hidden after an error' "this.#slot.name = '';" ''
 	mutant 'no destroy' 'run.glue?.destroy?.();' ''

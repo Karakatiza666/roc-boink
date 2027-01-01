@@ -30,7 +30,7 @@ extension StepRun {
             }
         }
         var field: NSView?
-        host.root.walk { n in if field == nil, let f = n.view as? NSTextField, f.isEditable { field = f } }
+        host.root.walk { n in if field == nil, let f = n.control as? NSTextField, f.isEditable { field = f } }
         loopFacts(w[1])
         tabs("\(w[1]), from the window", nil)
         if let field { tabs("\(w[1]), from the first text field", field) }

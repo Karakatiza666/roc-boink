@@ -7,7 +7,8 @@
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
 // line's hook, test-resub.js (6.7). With `template`, the hook of the web host line `template`,
-// test-template.js (TR1). With `ports`, the port hooks, test-ports.js (6.15). With
+// test-template.js (TR1). With `tape`, the tape hook, test-tape.js. With `ports`, the port hooks, test-ports.js (6.15). With `js`, the
+// JS effect hook, test-js.js (6.27). With
 // `hold`, the boot hold, test-hold.js (6.18). With `nojspi`, a browser without JSPI,
 // test-nojspi.js (RD1a). With `blocked-storage`, blocked site data, test-blocked-storage.js (6.23). With `http`, the HTTP stubs of the spec runner, test-http.js (6.22). Every page gets check-repairs.js, the check
 // flavor's lines of hydration's repairs (JF3 M7). With
@@ -47,20 +48,57 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/game.js'], type: 'text/javascript' };
     case '/render.js':
       return { files: ['platforms/web/www/render.js'], type: 'text/javascript' };
+    case '/send.js':
+      return { files: ['platforms/web/www/send.js'], type: 'text/javascript' };
     case '/controls.js':
       return { files: ['platforms/web/www/controls.js'], type: 'text/javascript' };
+    case '/devices.js':
+      return { files: ['platforms/web/www/devices.js'], type: 'text/javascript' };
+    case '/assets.js':
+      return { files: ['platforms/web/www/assets.js'], type: 'text/javascript' };
+    case '/pictures.js':
+      return { files: ['platforms/web/www/pictures.js'], type: 'text/javascript' };
+    case '/blocks.js':
+      return { files: ['platforms/web/www/blocks.js'], type: 'text/javascript' };
+    case '/packs.js':
+      return { files: ['platforms/web/www/packs.js'], type: 'text/javascript' };
+    case '/text.js':
+      return { files: ['platforms/web/www/text.js'], type: 'text/javascript' };
+    case '/audio.js':
+      return { files: ['platforms/web/www/audio.js'], type: 'text/javascript' };
+    case '/saves.js':
+      return { files: ['platforms/web/www/saves.js'], type: 'text/javascript' };
+    case '/audio.mixer.wasm':
+    case '/audio.decode.wasm':
+    case '/packs.decode.wasm':
+    case '/packs.heights.wasm':
+      return { files: [`platforms/web/www${rest}`], type: 'application/wasm' };
+    case '/region.js':
+      return { files: ['platforms/web/www/region.js'], type: 'text/javascript' };
     case '/jobs.js':
       return { files: ['platforms/web/www/jobs.js'], type: 'text/javascript' };
+    case '/paste.js':
+      return { files: ['platforms/web/www/paste.js'], type: 'text/javascript' };
+    case '/observe.js':
+      return { files: ['platforms/web/www/observe.js'], type: 'text/javascript' };
+    case '/media.js':
+      return { files: ['platforms/web/www/media.js'], type: 'text/javascript' };
     case '/pointer.js':
       return { files: ['platforms/web/www/pointer.js'], type: 'text/javascript' };
     case '/test-clock.js':
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
+    case '/tape.js':
+      return { files: ['platforms/web/www/tape.js'], type: 'text/javascript' };
+    case '/test-tape.js':
+      return { files: ['platforms/web/www/test-tape.js'], type: 'text/javascript' };
     case '/test-http.js':
       return { files: ['platforms/web/www/test-http.js'], type: 'text/javascript' };
     case '/test-ports.js':
       return { files: ['platforms/web/www/test-ports.js'], type: 'text/javascript' };
+    case '/test-js.js':
+      return { files: ['platforms/web/www/test-js.js'], type: 'text/javascript' };
     case '/check-repairs.js':
       return { files: ['platforms/web/www/check-repairs.js'], type: 'text/javascript' };
     case '/test-hold.js':
@@ -76,6 +114,8 @@ function routeFor(app, rest) {
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
+      // An asset of an app, and one that its plugins made.
+      if (/^\/assets\/(?!.*\.\.)[^\\]+$/.test(rest)) return { files: [ex, l3, spec].flatMap((dir) => [`${dir}${rest}`, `${dir}/.boink/app${rest}`]), type: 'application/octet-stream' };
       // A data file of an app, for example examples/calculator_l3/www/answer.
       return /^\/[a-z0-9_]+$/.test(rest) ? { files: [`${ex}/www${rest}`], type: 'text/plain' } : null;
   }
@@ -528,9 +568,17 @@ http
         if (route.type === 'text/html' && url.searchParams.has('template')) {
           body = body.toString().replace('<script', '<script src="test-template.js"></script>\n  <script');
         }
+        // The tape hook (`(host tape ...)`), before runtime.js instantiates the wasm.
+        if (route.type === 'text/html' && url.searchParams.has('tape')) {
+          body = body.toString().replace('<script', '<script src="tape.js"></script>\n  <script src="test-tape.js"></script>\n  <script');
+        }
         // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
         if (route.type === 'text/html' && url.searchParams.has('ports')) {
           body = body.toString().replace('<script', '<script src="test-ports.js"></script>\n  <script');
+        }
+        // The JS effect hook (`answer-js`, `emit-js`, ...), before runtime.js mounts.
+        if (route.type === 'text/html' && url.searchParams.has('js')) {
+          body = body.toString().replace('<script', '<script src="test-js.js"></script>\n  <script');
         }
         // The HTTP stubs (`stub-http`, `expect-request`, ...; test-http.js reads the test clock when a request is made).
         if (route.type === 'text/html' && url.searchParams.has('http')) {

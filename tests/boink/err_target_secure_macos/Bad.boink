@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { text : Str }
+</script>
+
+<!-- `secure` is an attribute of `<text-field>` alone. -->
+<vstack>
+	<text-area secure bind:value={text} />
+</vstack>

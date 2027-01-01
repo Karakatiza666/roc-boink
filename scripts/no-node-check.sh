@@ -9,8 +9,16 @@ src=${1:-$(dirname "$0")/../zig/boink/src}
 exec python3 -I - "$src" <<'PY'
 import os, re, sys
 
-# (file, line) that name "node" as something other than a program.
-ALLOW = {("gen.zig", 'return if (g.fields.len > 0) g.fields[0].name else "node";')}
+# (file, line) that name "node" as something other than a program that boink starts for a build:
+# a field name, the Node of the Playwright driver of the web specs (`boink test --host=web`), and
+# the URLs that a unit test expects to be refused.
+ALLOW = {
+    ("gen.zig", 'return if (g.fields.len > 0) g.fields[0].name else "node";'),
+    ("specrelease.zig", 'const node = try std.fs.path.join(a, &.{ driver, pins.node_dir, "bin", "node" });'),
+    ("spectest.zig", 'node = try std.fs.path.resolveAlloc(a, &.{ d, "..", "..", "..", "node", "bin" });'),
+    ("devserve.zig", 'try f.write("dir/serve.mjs", "server");'),
+    ("devserve.zig", 'for ([_][]const u8{ "/__boink/test/serve.mjs", "/__boink/test/dev-client.js", "/__boink/test/", "/__boink/test/../runtime.js" }) |p| try testing.expectEqual(404, (try f.get(p)).status);'),
+}
 TOKEN = re.compile(r'//.*|\'(?:\\.|[^\'\\])+\'|"((?:\\.|[^"\\])*)"')
 BAD = re.compile(r'^(?:NODE|(?:\S*/)?(?:node|nodejs|npm|npx)(?:\.exe|\.cmd)?(?: .*)?)$|\.mjs\b')
 # The package managers of `npm` in Build.roc (docs/TEMPLATES_DESIGN.md "Files of npm packages"), and no other file.

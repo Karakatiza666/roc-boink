@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """xcrun, codesign and plutil of the release-ios.sh self-test (run through a link of each name). Each call is one JSON line in
 $FAKE_LOG. swiftc --version prints $FAKE_SWIFT; a link writes its -o file and keeps the app archive as $FAKE_LOG.SDK.a; actool
-writes Assets.car and the partial Info.plist."""
+writes Assets.car and the partial Info.plist; clang -c writes its -o file."""
 import json, os, plistlib, shutil, sys
 
 tool, args = os.path.basename(sys.argv[0]), sys.argv[1:]
@@ -19,6 +19,9 @@ elif args[0] == "swiftc":
     shutil.copyfile(next(a for a in args if a.endswith("/app.a")), f"{log}.{sdk}.a")
     with open(args[args.index("-o") + 1], "wb") as f:
         f.write(b"linked")
+elif args[0] == "clang":
+    with open(args[args.index("-o") + 1], "wb") as f:
+        f.write(b"object")
 elif args[0] == "actool":
     if not os.path.isfile(os.path.join(args[1], "AppIcon.appiconset", "Contents.json")):
         sys.exit(f"fake actool: no app icon in {args[1]}")

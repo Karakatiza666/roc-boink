@@ -84,6 +84,18 @@ Step := [
 	EmitPort({ port : Str, json : Str }),
 	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	ExpectPortSent({ port : Str, index : U64, json : Str }),
+
+	## JS effects (core `Js`, docs/BOINK_SPECS.md 6.27). `name` is "Module.export" (a
+	## package's is "key/Module.export"). `answer-js` stages the answer of the next call or
+	## stream start of the name, `emit-js` sends an event to each running stream of it.
+	AnswerJs({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] }),
+	EmitJs({ name : Str, event : [Value(Str), End, Fail(Str)] }),
+	ExpectJsCall({ name : Str, index : U64, json : Str }),
+	ExpectJsListening({ name : Str, count : U64 }),
+
+	## The `send` of a JS component (`name` with the value `json`), for a runner with no
+	## browser: each `<Component>` on the page gets it.
+	EmitComponent({ component : Str, name : Str, json : Str }),
 	ExpectLaw,
 
 	## A checkpoint of the reactivity counts (docs/BOINK_SPECS.md 17, RT1): the render law and
@@ -144,6 +156,32 @@ Step := [
 	StepSource({ source : Str, count : U64 }),
 	ExpectSurfaces({ shown : U64, ticking : U64, time : U64 }),
 	ExpectScene(Loc, Str),
+
+	## A menu choice (macOS, MS-M2): the menu item at the end of a path of titles, in the
+	## menu bar (`menu`: menu titles, then the item), in the context menu at the element
+	## (`context-menu`), or in the menu of a menu button (`menu-button`).
+	Menu(List(Str)),
+	ContextMenu(Loc, List(Str)),
+	MenuButton(Loc, List(Str)),
+
+	## A choice in the menu of a `<status-item>` (MS-SI1): the item's key, then the path of
+	## titles; with the key alone, a click on an item that has no menu.
+	StatusItem(List(Str)),
+
+	## The state of a menu-bar item: `enabled`, `disabled`, `checked` or `unchecked`.
+	ExpectMenuItem({ state : Str, path : List(Str) }),
+
+	## The close guard and the quit (macOS, MS-L1): Mod+Q; a button of the host's sheet
+	## "Discard unsaved changes?" (`Discard` or `Cancel`); the state of the quit: `none` (no
+	## quit asked), `waiting` (it waits for the user), `canceled` or `done` (the app ended, also
+	## by the close of the main window).
+	Quit,
+	AnswerQuestion(Str),
+	ExpectQuit(Str),
+
+	## MS-H1: a click on the Dock icon, and the app that stays with no window in sight.
+	Reopen,
+	ExpectRunning,
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
@@ -165,6 +203,18 @@ Step := [
 	## The app's handler for `event` on the element runs with `data`, with no input
 	## simulated (the task scripts' `type` and `fire`; docs/BOINK_SPECS.md 6.10).
 	Dispatch({ target : Loc, event : Str, data : Str }),
+
+	## The test host's next request of the service `name` gets this answer: a status
+	## (200: done) and a text. `hold`: it waits until its task is canceled. The name
+	## `io KIND` answers any system kind (docs/BOINK_SPECS.md 6.13).
+	HostAnswer({ name : Str, status : U64, text : Str, hold : Bool }),
+
+	## The host sends the outside event `name` with `data`, such as `paste-text`.
+	HostEvent({ name : Str, data : Str }),
+
+	## The test host made the request `Line`, which this step takes off its log.
+	## `Nothing`: no request is left in the log.
+	ExpectHost([Line(Str), Nothing]),
 	ExpectStatus({ url : Str, status : U64 }),
 	ExpectHeader({ url : Str, name : Str, value : Str }),
 	ExpectBodyHas({ url : Str, text : Str }),
@@ -203,7 +253,13 @@ Step := [
 	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
 	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
 	## backend: real widgets, synthetic input; docs/BOINK_SPECS.md 6.4).
-	Host : [Native, Web, Blitz, Dvui, DvuiWalk, Macos]
+	## `Android` is the Linux test host of the Android platform: the macOS
+	## test host's spec mode with the Android engine root.
+	Host : [Native, Web, Blitz, Dvui, DvuiWalk, Macos, Android]
+
+	## The host names, for the messages that list them.
+	host_list : Str
+	host_list = "native, web, blitz, dvui, dvui-walk, macos or android"
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
 	## `Page` is the path of the page the web runner opens on the run's base URL
@@ -215,7 +271,7 @@ Step := [
 	## and ignore it.
 	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
 	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
-	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare]
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos, Android] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host)), Bare, Folder({ name : Str, files : List({ path : Str, text : Str }) })]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -294,6 +350,7 @@ Step := [
 	finish = |parts| {
 		var $seen = []
 		var $files = []
+		var $folders = []
 		for s in parts.setup {
 			match s.item {
 				File(f) => {
@@ -301,6 +358,21 @@ Step := [
 						return Err({ pos: s.pos, message: "file \"${f.name}\" is given more than once" })
 					}
 					$files = $files.append(f.name)
+				}
+				Folder(f) => {
+					n = "folder \"${f.name}\""
+					if $seen.contains(n) {
+						return Err({ pos: s.pos, message: "${n} is given more than once" })
+					}
+					$seen = $seen.append(n)
+					$folders = $folders.append(f.name)
+					var $paths = []
+					for file in f.files {
+						if $paths.contains(file.path) {
+							return Err({ pos: s.pos, message: "${n} has \"${file.path}\" twice" })
+						}
+						$paths = $paths.append(file.path)
+					}
 				}
 				Storage({ area, key, .. }) => {
 					n = "${if (area == Local) "local-storage" else "session-storage"} \"${key}\""
@@ -315,6 +387,7 @@ Step := [
 					n = match other {
 						App({ view: Dvui, .. }) => "app (dvui)"
 						App({ view: Macos, .. }) => "app (macos)"
+						App({ view: Android, .. }) => "app (android)"
 						_ => Step.setup_name(other)
 					}
 					if $seen.contains(n) {
@@ -344,7 +417,14 @@ Step := [
 				return Err({ pos: p.pos, message: "${Step.name(p.step)} is a host step; put it in (only HOST ...)" })
 			}
 			match p.step {
-				Files({ names, .. }) | Drop({ names, .. }) =>
+				# `files` also names a setup folder, on a folder `file-button` (macOS).
+				Files({ names, .. }) =>
+					for n in names {
+						if !$files.contains(n) and !$folders.contains(n) {
+							return Err({ pos: p.pos, message: "no file \"${n}\" in the setup; add (file \"${n}\" TYPE TEXT)" })
+						}
+					}
+				Drop({ names, .. }) =>
 					for n in names {
 						if !$files.contains(n) {
 							return Err({ pos: p.pos, message: "no file \"${n}\" in the setup; add (file \"${n}\" TYPE TEXT)" })
@@ -366,7 +446,7 @@ Step := [
 				while $i < rest.len() {
 					match Scm.arg(rest, $i) {
 						Sym(h, hpos) => {
-							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, blitz, dvui, dvui-walk or macos" }
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is ${Step.host_list}" }
 							if $hosts.contains(host) {
 								return Err({ pos: hpos, message: "host ${h} is named twice" })
 							}
@@ -377,7 +457,7 @@ Step := [
 					}
 				}
 				if $hosts.is_empty() {
-					return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
+					return Err({ pos, message: "only names at least one host: ${Step.host_list}" })
 				}
 				sub = rest.drop_first($i)
 				if sub.is_empty() {
@@ -406,6 +486,7 @@ Step := [
 			"blitz" => Ok(Blitz)
 			"dvui" => Ok(Dvui)
 			"macos" => Ok(Macos)
+			"android" => Ok(Android)
 			"dvui-walk" => Ok(DvuiWalk)
 			_ => Err(NotAHost)
 		}
@@ -418,6 +499,7 @@ Step := [
 			Blitz => "blitz"
 			Dvui => "dvui"
 			Macos => "macos"
+			Android => "android"
 			DvuiWalk => "dvui-walk"
 		}
 
@@ -465,13 +547,14 @@ Step := [
 		)
 
 	## The view vocabulary of a runner's app: DVUI (on the engine and on the
-	## walk) runs `window`, `row`, `button`...; macOS its own vocabulary; the other
-	## runners run HTML.
-	view_of : Host -> [Html, Dvui, Macos]
+	## walk) runs `window`, `row`, `button`...; macOS and Android their own
+	## vocabularies; the other runners run HTML.
+	view_of : Host -> [Html, Dvui, Macos, Android]
 	view_of = |host|
 		match host {
 			Dvui | DvuiWalk => Dvui
 			Macos => Macos
+			Android => Android
 			_ => Html
 		}
 
@@ -495,6 +578,8 @@ Step := [
 						"the ${Step.host_name(host)} runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
 					} else if want == Macos {
 						"the macos runner needs an app of the macos vocabulary: (setup (app \"PATH.roc\" macos))"
+					} else if want == Android {
+						"the android runner needs an app of the android vocabulary: (setup (app \"PATH.roc\" android))"
 					} else {
 						"the ${Step.host_name(host)} runner needs an html app: (setup (app \"PATH.roc\"))"
 					},
@@ -558,6 +643,46 @@ Step := [
 			_ => Bool.False
 		}
 
+	## The steps of JS effects and components: they run on the native and web runners.
+	js_step : Step -> Bool
+	js_step = |step|
+		match step {
+			AnswerJs(_) | EmitJs(_) | ExpectJsCall(_) | ExpectJsListening(_) | EmitComponent(_) => Bool.True
+			Until({ check, .. }) => Step.js_step(check)
+			_ => Bool.False
+		}
+
+	## The `answer-js` steps before every other step: a runner stages them before the app
+	## starts, so that the calls of `init!` can take them.
+	leading_js_answers : List(Step.Placed) -> List({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] })
+	leading_js_answers = |placed| {
+		var $out = []
+		for p in placed {
+			match p.step {
+				AnswerJs(a) => {
+					$out = $out.append(a)
+				}
+				_ => return $out
+			}
+		}
+		$out
+	}
+
+	## Whether two JSON texts are one value: the order of the keys and the space do not count.
+	## A number or a string is as written. A text that is no JSON is equal to itself only.
+	same_json : Str, Str -> Bool
+	same_json = |a, b| Step.canonical_json(a) == Step.canonical_json(b)
+
+	## A JSON text with no space and with the keys of each object in order.
+	canonical_json : Str -> Str
+	canonical_json = |json| {
+		bytes = json.to_utf8()
+		match json_value(bytes, json_space(bytes, 0)) {
+			Ok((out, end)) if json_space(bytes, end) == bytes.len() => out
+			_ => json
+		}
+	}
+
 	## The steps of the web runner's HTTP stubs (platforms/web/www/test-http.js).
 	stubbed : Step -> Bool
 	stubbed = |step|
@@ -582,6 +707,9 @@ Step := [
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
+			(Blitz, s) | (Dvui, s) | (DvuiWalk, s) | (Macos, s) | (Android, s) if Step.js_step(s) => Ok("no JS on ${Step.host_name(host)}")
+			(Web, EmitComponent(_)) => Ok("the component's JS runs on the web: act on the component")
+			(Native, s) | (Web, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.test_host_step(s) => Ok("the recording test hosts of the macOS and Android runners read it")
 			# SP5, F10: the web runner answers a request from its stub in the page (test-http.js); a stub of
 			# chunks answers a transfer's reads (Io kinds 105 to 109, stream.js) chunk by chunk.
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
@@ -610,6 +738,7 @@ Step := [
 			(Native, Until(_)) => Ok("the native runner has virtual time only")
 			(Native, RunEffect(_)) => Ok(no_effects)
 			(Native, AnswerPort(_)) => Ok(no_effects)
+			(Native, AnswerJs(_)) | (Native, EmitJs(_)) | (Native, ExpectJsCall(_)) | (Native, ExpectJsListening(_)) => Ok(no_effects)
 			(Native, ExpectPortSent(_)) => Ok(no_effects)
 			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
@@ -627,10 +756,30 @@ Step := [
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the macOS runner presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
 			(Dvui, Press({ chord: k, code, composing, altgraph, .. })) | (DvuiWalk, Press({ chord: k, code, composing, altgraph, .. })) if k.primary or code != "" or composing or altgraph => Ok("the DVUI drivers read a key name only, with no Primary+ and no key option")
+			(Macos, Ime(Enable)) | (Macos, Ime(Disable)) => Ok("a Mac text field always takes the input method: the macOS runner has no ime enable or disable")
 			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
+			# The Android runner is the Linux test host of the macOS runner with the Android
+			# engine root (platforms/android/engine/linux_host.zig), so it reads the same steps,
+			# but the AppKit counts. Its pointer is a mouse or a pen, as on the Linux test host.
+			(Android, LongPress(_, _)) => Ok("the Android test host sends a mouse and a pen only, so it has no finger to hold; the native runner runs it")
+			(Android, s) if Step.touch_option(s) => Ok("the Android test host sends a mouse and a pen only (:kind mouse|pen); the native runner runs :kind touch")
+			(Android, Press({ code, composing, altgraph, .. })) if code != "" or composing or altgraph => Ok("the Android test host presses a chord at the shortcuts (a declared <shortcut>); :code, :composing and :altgraph are options of the key events of the web, Blitz and spec runners")
+			(Android, ExpectReact(_)) => Ok("the Android test host reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
+			(Android, ExpectAppKit(_)) => Ok("a count of AppKit views: the macOS runner reads it")
+			(Android, ExpectRect(_)) => Ok("the place of an AppKit view: the macOS runner reads it")
+			(Android, s) if !Step.macos_runs(s) => Ok("the Android test host does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
+		}
+
+	## A step of the recording test host, which only the macOS runner has.
+	test_host_step : Step -> Bool
+	test_host_step = |step|
+		match step {
+			HostAnswer(_) | HostEvent(_) | ExpectHost(_) => Bool.True
+			Until({ check, .. }) => Step.test_host_step(check)
+			_ => Bool.False
 		}
 
 	## A pointer step with `:kind touch` (`refusal` for the macOS runner).
@@ -713,25 +862,39 @@ Step := [
 		match step {
 			Click(_, _) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_, _) => Bool.True
 			PointerDown(_, _) | PointerUp(_, _) | PointerCancel(_, _) | ContextClick(_, _) | Wheel(_, _, _) => Bool.True
+			# A double click on a list row activates it (MC-S19).
+			DblClick(_) => Bool.True
 			Focus(_) | Blur(_) | ExpectFocused(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | ExpectTitle(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRange(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
 			Scheme(_) | Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			# An input method at the focused field (MC-S9): preedit, commit and clear-commit.
+			Ime(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
+			# The place of an element (MC-S15): the Mac runner alone, the Linux test host has no layout.
+			ExpectRect(_) => Bool.True
+			Menu(_) | ContextMenu(_, _) | MenuButton(_, _) | ExpectMenuItem(_) | StatusItem(_) => Bool.True
+			# The close guard and the quit (MS-L1): the close of the main window and its outcome.
+			CloseWindow | ExpectHeld(_) | Quit | AnswerQuestion(_) | ExpectQuit(_) | Reopen | ExpectRunning => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			# The router's history (RT6): the host keeps its stack (`engine/nav.zig`).
 			Navigate(_) | Back | Forward | ExpectLocation(_) => Bool.True
 			Host({ words, .. }) => Step.macos_host(words)
+			HostAnswer(_) | HostEvent(_) | ExpectHost(_) => Bool.True
 			_ => Bool.False
 		}
 
 	## The host lines the macOS runner reads (LD3M): `sim` (no record mode: nothing to do),
-	## `expect running N` (the running tasks), the task layer's lines of DVUI, and
-	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied).
+	## `expect running N` (the running tasks), the task layer's lines of DVUI,
+	## `expect fork-copies N` and `expect job-copies N` (the lists the job glue copied),
+	## `expect job-heaps N` and `expect job-heap-bytes N` (the heaps of jobs and services),
+	## `select "#ID" A B` and `expect selection "#ID" A B` (a field's selection, in scalars),
+	## `select-rows "#ID" PLACE...` (the rows of a list the user selects) and
+	## `drag-row "#ID" PLACE GAP` (a row the user drags before another).
 	macos_host : List(Str) -> Bool
 	macos_host = |words|
 		match words {
@@ -739,6 +902,14 @@ Step := [
 			["expect", "running", n] => U64.from_str(n).is_ok()
 			["expect", "fork-copies", n] => U64.from_str(n).is_ok()
 			["expect", "job-copies", n] => U64.from_str(n).is_ok()
+			["expect", "job-heaps", n] | ["expect", "job-heap-bytes", n] => U64.from_str(n).is_ok()
+			# MC-S11: the user's selection in a field, and a check of it.
+			["select", _, a, b] => U64.from_str(a).is_ok() and U64.from_str(b).is_ok()
+			["expect", "selection", _, a, b] => U64.from_str(a).is_ok() and U64.from_str(b).is_ok()
+			# MC-S19: the user selects rows of a list by place, mounted or not.
+			["select-rows", _, .. as places] => places.all(|p| U64.from_str(p).is_ok())
+			# MC-S20: the user drags a row of a list before another.
+			["drag-row", _, place, gap] => U64.from_str(place).is_ok() and U64.from_str(gap).is_ok()
 			_ => Bool.False
 		}
 
@@ -843,6 +1014,11 @@ Step := [
 			TickInterval(_) => "tick-interval"
 			EmitPort(_) => "emit-port"
 			AnswerPort(_) => "answer-port"
+			AnswerJs(_) => "answer-js"
+			EmitJs(_) => "emit-js"
+			ExpectJsCall(_) => "expect-js-call"
+			ExpectJsListening(_) => "expect-js-listening"
+			EmitComponent(_) => "emit-component"
 			ExpectPortSent(_) => "expect-port-sent"
 			ExpectLaw => "expect-law"
 			ExpectReact(_) => "expect-react"
@@ -888,6 +1064,16 @@ Step := [
 			StepSource(_) => "step-source"
 			ExpectSurfaces(_) => "expect-surfaces"
 			ExpectScene(_, _) => "expect-scene"
+			Menu(_) => "menu"
+			ContextMenu(_, _) => "context-menu"
+			MenuButton(_, _) => "menu-button"
+			StatusItem(_) => "status-item"
+			ExpectMenuItem(_) => "expect-menu-item"
+			Quit => "quit"
+			AnswerQuestion(_) => "answer-question"
+			ExpectQuit(_) => "expect-quit"
+			Reopen => "reopen"
+			ExpectRunning => "expect-running"
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
@@ -906,6 +1092,9 @@ Step := [
 			ExpectScroll(_) => "expect-scroll"
 			ExpectEntry(_, _) => "expect-entry"
 			Dispatch(_) => "dispatch"
+			HostAnswer(_) => "host-answer"
+			HostEvent(_) => "host-event"
+			ExpectHost(_) => "expect-host"
 			ExpectStatus(_) => "expect-status"
 			ExpectHeader(_) => "expect-header"
 			ExpectBodyHas(_) => "expect-body-has"
@@ -929,7 +1118,7 @@ Step := [
 	## `expect-react` (docs/BOINK_SPECS.md 17). Every step but a check (`is_check`, `until`'s
 	## included), a mark (`mark-node`, `mark`, `delta`), a report of the host (`labels`,
 	## `screenshot`, `dump`) and a staged answer (`stub-http`, `stub-http-reject`,
-	## `answer-port`). The Blitz and DVUI drivers apply the same rule to their step words
+	## `answer-port`, `answer-js`, `host-answer`). The Blitz and DVUI drivers apply the same rule to their step words
 	## (`specsteps.rs`, `specsteps.zig`: `acts`).
 	is_action : Step -> Bool
 	is_action = |step|
@@ -937,7 +1126,7 @@ Step := [
 			Bool.False
 		} else {
 			match step {
-				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) => Bool.False
+				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) | AnswerJs(_) | HostAnswer(_) => Bool.False
 				_ => Bool.True
 			}
 		}
@@ -1060,7 +1249,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "menu", "context-menu", "menu-button", "expect-menu-item", "status-item", "quit", "answer-question", "expect-quit", "reopen", "expect-running", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -1082,6 +1271,10 @@ Step := [
 	web_host = |words|
 		match words {
 			["resub"] => Bool.True
+			["tape", "record"] | ["tape", "save", _] | ["tape", "play", _] => Bool.True
+			["tape", "play", _, ms] => U64.from_str(ms).is_ok()
+			["tape", "advance", n, ms] => U64.from_str(n).is_ok() and U64.from_str(ms).is_ok()
+			["expect", "tape-turns", n] => U64.from_str(n).is_ok()
 			["template", _, _, _] => Bool.True
 			["static", _] | ["expect", "static", _] => Bool.True
 			["expect", "running", n] | ["expect", "restarts", n] => U64.from_str(n).is_ok()
@@ -1129,6 +1322,7 @@ Step := [
 			Page(_) => "page"
 			Hosts(_) => "hosts"
 			Bare => "bare"
+			Folder(_) => "folder"
 		}
 
 	# ------------------------------------------------------------ the cursor
@@ -1403,7 +1597,8 @@ Step := [
 		var $guard = 0.U64
 		while $guard < 8 {
 			$guard = $guard + 1
-			match ["Primary", "Control", "Alt", "Shift", "Meta"].find_first(|m| $rest.starts_with("${m}+") and $rest != "${m}+") {
+			rest = $rest
+			match ["Primary", "Control", "Alt", "Shift", "Meta"].find_first(|m| rest.starts_with("${m}+") and rest != "${m}+") {
 				Err(_) => break
 				Ok(modifier) => {
 					if $mods.contains(modifier) {
@@ -1717,7 +1912,7 @@ Step := [
 				F(sx) => Scm.symbol(sx, "a host")?
 				T(t) => t.text
 			}
-			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is native, web, blitz, dvui or dvui-walk")
+			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is ${Step.host_list}")
 			if $out.contains(host) {
 				return Err(Scm.bad(Step.sx_of(i), "host ${h} is named twice"))
 			}
@@ -2036,6 +2231,53 @@ Step := [
 			_ => (Timeout, c2)
 		}
 		Ok((AnswerPort({ occurrence, answer }), c3))
+	}
+
+	## `(answer-js "Pdf.text" ok "json")`, `fail "json"`, `throw "message"`, `hold`, `handle`.
+	answer_js : Cur -> Try((Step, Cur), Scm.Problem)
+	answer_js = |c| {
+		(effect, c1) = Step.name_text(c, "the effect name")?
+		(how, c2) = Step.choice(c1, "answer", [("ok", 0.U8), ("fail", 1), ("throw", 2), ("hold", 3), ("handle", 4)])?
+		(answer, c3) = match how {
+			0 => {
+				(j, ca) = Step.text(c2, "the answer JSON")?
+				(Reply(j), ca)
+			}
+			1 => {
+				(j, ca) = Step.text(c2, "the failure JSON")?
+				(Fail(j), ca)
+			}
+			2 => {
+				(m, ca) = Step.text(c2, "the thrown message")?
+				(Throw(m), ca)
+			}
+			3 => (Hold, c2)
+			_ => (Handle, c2)
+		}
+		Ok((AnswerJs({ name: effect, answer }), c3))
+	}
+
+	## `(emit-js "Maps.moves" "json")`, `(emit-js "Maps.moves" end)`, `(emit-js "Maps.moves" fail "json")`.
+	emit_js : Cur -> Try((Step, Cur), Scm.Problem)
+	emit_js = |c| {
+		(effect, c1) = Step.name_text(c, "the effect name")?
+		(i, c2) = Step.item(c1, "the value JSON, end or fail")?
+		(keyword, value) = match i {
+			F(Sym(w, _)) => (w, Err(NoText))
+			F(Str(j, _)) => ("", Ok(j))
+			F(sx) => return Err(Scm.bad(sx, "the value must be a string, end or fail, got ${Scm.show(sx)}"))
+			# A line has no quotes: a word of it that is not `end` or `fail` is the JSON.
+			T(t) => if (t.text == "end" or t.text == "fail") (t.text, Err(NoText)) else ("", Ok(t.text))
+		}
+		match value {
+			Ok(j) => Ok((EmitJs({ name: effect, event: Value(j) }), c2))
+			Err(NoText) if keyword == "end" => Ok((EmitJs({ name: effect, event: End }), c2))
+			Err(NoText) if keyword == "fail" => {
+				(j, c3) = Step.text(c2, "the failure JSON")?
+				Ok((EmitJs({ name: effect, event: Fail(j) }), c3))
+			}
+			Err(NoText) => Err(Scm.bad(Step.sx_of(i), "unknown event ${keyword}; expected a JSON string, end or fail"))
+		}
 	}
 
 	## `(press "CHORD")` at the focus or `(press LOC "CHORD")`; on a line
@@ -2407,6 +2649,37 @@ Step := [
 				Ok((ExpectPortSent({ port, index, json }), c3))
 			},
 		},
+		{ name: "answer-js", arity: Between(2, 3), parse: Step.answer_js },
+		{ name: "emit-js", arity: Between(2, 3), parse: Step.emit_js },
+		{
+			name: "expect-js-call",
+			arity: Exactly(3),
+			parse: |c| {
+				(effect, c1) = Step.name_text(c, "the effect name")?
+				(index, c2) = Step.ordinal(c1, "the call's place")?
+				(json, c3) = Step.text(c2, "the input JSON")?
+				Ok((ExpectJsCall({ name: effect, index, json }), c3))
+			},
+		},
+		{
+			name: "expect-js-listening",
+			arity: Exactly(2),
+			parse: |c| {
+				(effect, c1) = Step.name_text(c, "the effect name")?
+				(streams, c2) = Step.uint(c1, "the stream count")?
+				Ok((ExpectJsListening({ name: effect, count: streams }), c2))
+			},
+		},
+		{
+			name: "emit-component",
+			arity: Exactly(3),
+			parse: |c| {
+				(component, c1) = Step.name_text(c, "the component name")?
+				(value_name, c2) = Step.name_text(c1, "the value's name")?
+				(json, c3) = Step.text(c2, "the value JSON")?
+				Ok((EmitComponent({ component, name: value_name, json }), c3))
+			},
+		},
 		{ name: "expect-law", arity: Exactly(0), parse: Step.bare(ExpectLaw) },
 		{ name: "expect-react", arity: Any, parse: Step.react },
 		{ name: "expect-promise", arity: Exactly(1), parse: |c| Step.name_text(c, "the line").map_ok(|(t, c1)| (ExpectPromise(t), c1)) },
@@ -2647,6 +2920,47 @@ Step := [
 				Ok((ExpectScene(l, v), c2))
 			},
 		},
+		# Menus (macOS step MS-M2): a choice by a path of titles, and a menu-bar item's state.
+		{ name: "menu", arity: Between(2, 16), parse: |c| Step.menu_path(c, 2).map_ok(|(path, c1)| (Menu(path), c1)) },
+		{
+			name: "context-menu",
+			arity: Between(2, 16),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(path, c2) = Step.menu_path(c1, 1)?
+				Ok((ContextMenu(l, path), c2))
+			},
+		},
+		{
+			name: "menu-button",
+			arity: Between(2, 16),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(path, c2) = Step.menu_path(c1, 1)?
+				Ok((MenuButton(l, path), c2))
+			},
+		},
+		{
+			name: "expect-menu-item",
+			arity: Between(3, 16),
+			parse: |c| {
+				(state, c1) = Step.choice(c, "menu item state", ["enabled", "disabled", "checked", "unchecked"].map(|w| (w, w)))?
+				(path, c2) = Step.menu_path(c1, 2)?
+				Ok((ExpectMenuItem({ state, path }), c2))
+			},
+		},
+		{ name: "status-item", arity: Between(1, 16), parse: |c| Step.menu_path(c, 1).map_ok(|(path, c1)| (StatusItem(path), c1)) },
+		# The quit (macOS step MS-L1): Mod+Q, the answer of the Discard sheet, the quit's state.
+		{ name: "quit", arity: Exactly(0), parse: Step.bare(Quit) },
+		{ name: "answer-question", arity: Exactly(1), parse: Step.one_text(|t| AnswerQuestion(t), "the title of a button of the question, Discard or Cancel") },
+		{
+			name: "expect-quit",
+			arity: Exactly(1),
+			parse: |c| Step.choice(c, "quit state", ["none", "waiting", "canceled", "done"].map(|w| (w, w))).map_ok(|(w, c1)| (ExpectQuit(w), c1)),
+		},
+		# Keep running (macOS step MS-H1): a click on the Dock icon, the app still runs.
+		{ name: "reopen", arity: Exactly(0), parse: Step.bare(Reopen) },
+		{ name: "expect-running", arity: Exactly(0), parse: Step.bare(ExpectRunning) },
 		# Workers (macOS step M18, upstream's steps): the pool size, the wait for every job
 		# in flight, and the pool's counts.
 		{
@@ -2761,6 +3075,30 @@ Step := [
 				Ok((Dispatch({ target, event, data }), c3))
 			},
 		},
+		{ name: "host-answer", arity: Between(2, 5), parse: Step.host_answer },
+		{
+			name: "host-event",
+			arity: Exactly(2),
+			parse: |c| {
+				(n, c1) = Step.text(c, "the event's name")?
+				(data, c2) = Step.text(c1, "the event's data")?
+				if n == "" {
+					return Err({ pos: c.pos, message: "host-event needs an event name" })
+				}
+				Ok((HostEvent({ name: n, data }), c2))
+			},
+		},
+		{
+			name: "expect-host",
+			arity: Between(0, 1),
+			parse: |c|
+				if Step.has_more(c) {
+					(request, c1) = Step.text(c, "the request")?
+					Ok((ExpectHost(Line(request)), c1))
+				} else {
+					Ok((ExpectHost(Nothing), c))
+				},
+		},
 		{
 			name: "expect-status",
 			arity: Exactly(2),
@@ -2791,6 +3129,83 @@ Step := [
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
 
+	## `(host-answer "NAME" "TEXT" [:status N] [:hold])`: the status is 200 unless given;
+	## a held answer has the text "".
+	host_answer : Cur -> Try((Step, Cur), Scm.Problem)
+	host_answer = |c| {
+		(n, c1) = Step.text(c, "the service's name")?
+		(answer_text, c2) = Step.text(c1, "the answer's text")?
+		if n == "" {
+			return Err({ pos: c.pos, message: "host-answer needs a service name" })
+		}
+		var $c = c2
+		var $status = 200.U64
+		var $hold = Bool.False
+		var $seen = []
+		while Step.has_more($c) {
+			(o, co) = Step.item($c, "an option")?
+			at = Step.sx_of(o)
+			opt = match o {
+				F(sx) => Scm.symbol(sx, "an option")?
+				T(t) => t.text
+			}
+			if $seen.contains(opt) {
+				return Err(Scm.bad(at, "${opt} is given twice"))
+			}
+			$seen = $seen.append(opt)
+			$c = co
+			match opt {
+				":status" => {
+					(status, cs) = Step.uint($c, "the status")?
+					if status > 65535 {
+						return Err(Scm.bad(at, "a status is 0 to 65535"))
+					}
+					$status = status
+					$c = cs
+				}
+				":hold" => {
+					$hold = Bool.True
+				}
+				_ => return Err(Scm.bad(at, "host-answer takes :status N and :hold, got ${opt}"))
+			}
+		}
+		if $hold and (answer_text != "" or $status != 200) {
+			return Err({ pos: c.pos, message: "a held answer has no status and the text \"\"" })
+		}
+		Ok((HostAnswer({ name: n, status: $status, text: answer_text, hold: $hold }), $c))
+	}
+
+	## `(folder NAME (PATH TEXT)...)`; on a step line `folder "NAME" "PATH" "TEXT" ...`.
+	folder_form : Cur -> Try((Setup, Cur), Scm.Problem)
+	folder_form = |c| {
+		(n, c1) = Step.name_text(c, "the folder's name")?
+		if n == "" or n.contains("/") or n == "." or n == ".." {
+			return Err({ pos: c.pos, message: "a folder name must be a non-empty name without a directory" })
+		}
+		var $files = []
+		var $c = c1
+		while Step.has_more($c) {
+			(path, contents, cn) = match $c.src {
+				Forms(xs) =>
+					match Scm.arg(xs, $c.at) {
+						List([Str(p, _), Str(t, _)], _) => (p, t, { ..$c, at: $c.at + 1 })
+						other => return Err(Scm.bad(other, "a file of a folder is (\"PATH\" \"TEXT\"), got ${Scm.show(other)}"))
+					}
+				Toks(_) => {
+					(p, ca) = Step.text($c, "a path")?
+					(t, cb) = Step.text(ca, "the contents of ${p}")?
+					(p, t, cb)
+				}
+			}
+			if path.split_on("/").any(|part| part == "" or part == "." or part == "..") {
+				return Err({ pos: c.pos, message: "a path in a folder is relative, with no \".\" or \"..\" part: \"${path}\"" })
+			}
+			$files = $files.append({ path, text: contents })
+			$c = cn
+		}
+		Ok((Folder({ name: n, files: $files }), $c))
+	}
+
 	## `(files LOC NAME...)`, `(drop LOC NAME...)`: a locator and at least one file name.
 	picks : (Loc, List(Str) -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
 	picks = |make| |c| {
@@ -2806,6 +3221,23 @@ Step := [
 			return Err({ pos: c.pos, message: "${c.name} names at least one file of the setup" })
 		}
 		Ok((make(target, $names), $c))
+	}
+
+	## The titles of a menu path, each not empty: the menus, then the item; at least `min`.
+	menu_path : Cur, U64 -> Try((List(Str), Cur), Scm.Problem)
+	menu_path = |c, min| {
+		var $path = []
+		var $c = c
+		while Step.has_more($c) {
+			(t, ct) = Step.name_text($c, "a menu title")?
+			$path = $path.append(t)
+			$c = ct
+		}
+		if $path.len() < min {
+			wanted = if (min == 1) "the item" else "a menu and its item"
+			return Err({ pos: c.pos, message: "${c.name} names ${wanted}" })
+		}
+		Ok(($path, $c))
 	}
 
 	## The counts of `expect-workers` (upstream's names).
@@ -2926,7 +3358,7 @@ Step := [
 			arity: Between(1, 2),
 			parse: |c| {
 				(path, c1) = Step.name_text(c, "the app's path")?
-				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui), ("macos", Macos)])? else (Html, c1)
+				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui), ("macos", Macos), ("android", Android)])? else (Html, c1)
 				Ok((App({ path, view }), c2))
 			},
 		},
@@ -2971,6 +3403,7 @@ Step := [
 				Ok((File({ name: n, mime, text: t }), c3))
 			},
 		},
+		{ name: "folder", arity: Between(1, 129), parse: Step.folder_form },
 		{ name: "local-storage", arity: Exactly(2), parse: Step.storage_item(Local) },
 		{ name: "session-storage", arity: Exactly(2), parse: Step.storage_item(Session) },
 		{
@@ -3202,7 +3635,7 @@ expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unkno
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
-expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, blitz, dvui, dvui-walk or macos"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, blitz, dvui, dvui-walk, macos or android"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
 expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"
@@ -3296,6 +3729,16 @@ expect {
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
 
 ## The drawing surface steps (host steps).
+## Menus (MS-M2): a path of titles in the bar, a context menu and a menu button at an element,
+## and a menu-bar item's state; each is a host step of the macOS runner.
+expect steps_of("(test \"s\" (steps (only macos (menu \"File\" \"New Note\") (context-menu (text \"A\") \"Delete\") (menu-button (role button :name \"Add\") \"More\" \"Ring\") (expect-menu-item checked \"Note\" \"Sort By\" \"Title\"))))") == [Menu(["File", "New Note"]), ContextMenu({ by: Text("A"), nth: Unique }, ["Delete"]), MenuButton({ by: Role({ role: "button", name: "Add" }), nth: Unique }, ["More", "Ring"]), ExpectMenuItem({ state: "checked", path: ["Note", "Sort By", "Title"] })]
+
+expect steps_of("(test \"s\" (steps (only macos (status-item \"watch\" \"Start\") (status-item \"bare\"))))") == [StatusItem(["watch", "Start"]), StatusItem(["bare"])]
+
+## The quit (MS-L1): host steps of the macOS runner; `close-window` and `expect-held` are core.
+expect steps_of("(test \"s\" (steps (close-window) (expect-held \"close\") (only macos (quit) (answer-question \"Discard\") (expect-quit done))))") == [CloseWindow, ExpectHeld("close"), Quit, AnswerQuestion("Discard"), ExpectQuit("done")]
+expect steps_of("(test \"s\" (steps (only macos (reopen) (expect-running))))") == [Reopen, ExpectRunning]
+
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
 
 ## The worker steps (host steps, macOS M18).
@@ -3369,7 +3812,7 @@ expect problem_of("(test \"s\" (steps (expect-status \"items\" 200)))") == "1:33
 expect problem_of("(test \"s\" (steps (expect-status \"/\" 99)))") == "1:37: an HTTP status is 100 to 999"
 expect problem_of("(test \"s\" (steps (expect-body-has \"/\" \"\")))") == "1:39: the text must not be empty"
 expect problem_of("(test \"s\" (setup (hosts web web)) (steps (expect-law)))") == "1:29: host web is named twice"
-expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, blitz, dvui or dvui-walk"
+expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, blitz, dvui, dvui-walk, macos or android"
 
 ## `bare` (docs/BOINK_SPECS.md 6.11): no arguments, once, and not with a served page.
 expect {
@@ -3539,3 +3982,178 @@ expect {
 		and Step.for_host(opted, Dvui).is_err()
 		and Step.for_host(long, Dvui).is_err()
 }
+
+## The steps of the recording test host: the answer's default status, the held answer, a
+## log check and an empty log; `folder` is a setup form; only the macOS runner reads them.
+expect {
+	steps = steps_of("(test \"h\" (steps (host-answer \"clipboard\" \"hello\") (host-answer \"io 181\" \"no\" :status 5) (host-answer \"clipboard\" \"\" :hold) (host-event \"quit\" \"\") (expect-host \"print page\") (expect-host)))")
+	steps == [HostAnswer({ name: "clipboard", status: 200, text: "hello", hold: Bool.False }), HostAnswer({ name: "io 181", status: 5, text: "no", hold: Bool.False }), HostAnswer({ name: "clipboard", status: 200, text: "", hold: Bool.True }), HostEvent({ name: "quit", data: "" }), ExpectHost(Line("print page")), ExpectHost(Nothing)]
+}
+
+expect problem_of("(test \"t\" (steps (host-answer \"c\" \"x\" :hold)))") == "1:18: a held answer has no status and the text \"\""
+expect problem_of("(test \"t\" (steps (host-answer \"c\" \"x\" :later)))") == "1:39: host-answer takes :status N and :hold, got :later"
+
+expect {
+	spec = Step.parse("(test \"f\" (setup (folder \"photos\" (\"a.png\" \"x\")) (folder \"none\")) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
+	spec.setup == [Folder({ name: "photos", files: [{ path: "a.png", text: "x" }] }), Folder({ name: "none", files: [] })]
+}
+
+expect problem_of("(test \"t\" (setup (folder \"p\" (\"../a\" \"x\"))) (steps (expect-law)))") == "1:18: a path in a folder is relative, with no \".\" or \"..\" part: \"../a\""
+
+expect {
+	spec = Step.parse("(test \"t\" (steps (host-event \"quit\" \"\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: host-event does not run on native: the recording test hosts of the macOS and Android runners read it; put it in (only ...) for the other hosts")
+}
+
+## The Android runner (WT-T5) is the Linux test host of the macOS runner with the Android engine
+## root: it reads the macOS runner's steps and its own `only android` blocks.
+expect Step.host_of("android") == Ok(Android) and Step.host_name(Android) == "android"
+
+expect android_steps("(expect-visible (text \"0\")) (click (role button :name \"+\")) (expect-text (css \"text\") \"1\") (expect-law)") == Ok(4)
+
+expect android_steps("(only android (host-answer \"share\" \"ok\")) (only macos (expect-appkit makeView 1 40))") == Ok(1)
+
+## It refuses a finger, the AppKit counts, real time, the reactivity counters and key options.
+expect android_steps("(click (css \"#a\") :kind touch)") == Err("1:18: click does not run on android: the Android test host sends a mouse and a pen only (:kind mouse|pen); the native runner runs :kind touch; put it in (only ...) for the other hosts")
+
+expect android_steps("(long-press (css \"#a\"))") == Err("1:18: long-press does not run on android: the Android test host sends a mouse and a pen only, so it has no finger to hold; the native runner runs it; put it in (only ...) for the other hosts")
+
+expect android_steps("(only android (expect-appkit makeView 1 40))") == Err("1:32: expect-appkit does not run on android: a count of AppKit views: the macOS runner reads it")
+
+expect android_steps("(wait 10)") == Err("1:18: wait does not run on android: the Android test host does not read it; put it in (only ...) for the other hosts")
+
+expect android_steps("(expect-react \"x\")") == Err("1:18: expect-react does not run on android: the Android test host reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk); put it in (only ...) for the other hosts")
+
+expect android_steps("(press \"S\" :code \"KeyS\")").map_err(|e| e.starts_with("1:18: press does not run on android: the Android test host presses a chord")) == Err(Bool.True)
+
+## An Android app is named with the view `android`; the other runners do not take it.
+expect {
+	parsed = Step.parse("(test \"a\" (setup (app \"m.roc\" android)) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
+	Step.app_for(parsed, Android) == Ok("m.roc") and Step.app_for(parsed, Macos).is_err() and Step.app_for(parsed, Native).is_err()
+}
+
+expect problem_of("(test \"a\" (setup (app \"m.roc\" android) (app \"n.roc\" android)) (steps (expect-law)))") == "1:40: app (android) is given more than once"
+
+## The number of steps the Android runner reads in a spec of the steps `body`, or its refusal.
+android_steps : Str -> Try(U64, Str)
+android_steps = |body| {
+	spec = Step.parse("(test \"a\" (steps ${body}))").map_err(|p| "does not parse: ${Scm.describe(p)}")?
+	Step.for_host(spec, Android).map_ok(|ps| ps.len()).map_err(Scm.describe)
+}
+
+# MC-S19: the macOS runner reads a double click and the places a user selects in a list.
+expect Step.macos_host(["select-rows", "#files", "0", "250"]) and Step.macos_host(["select-rows", "#files"])
+expect !Step.macos_host(["select-rows", "#files", "x"])
+expect Step.macos_host(["drag-row", "#files", "0", "3"]) and !Step.macos_host(["drag-row", "#files", "0"])
+expect Step.macos_runs(DblClick({ by: Css("row"), nth: Unique }))
+
+# ---------------------------------------------------------------- JSON values
+
+json_space : List(U8), U64 -> U64
+json_space = |bytes, at| {
+	var $i = at
+	while [' ', '\t', '\r', '\n'].contains(bytes.get($i) ?? 0) {
+		$i = $i + 1
+	}
+	$i
+}
+
+# The end of the string that starts with the quote at `at`, after its last quote.
+json_string_end : List(U8), U64 -> Try(U64, [NoJson])
+json_string_end = |bytes, at| {
+	var $i = at + 1
+	while $i < bytes.len() {
+		match bytes.get($i) {
+			Ok('"') => return Ok($i + 1)
+			Ok('\\') => {
+				$i = $i + 2
+			}
+			_ => {
+				$i = $i + 1
+			}
+		}
+	}
+	Err(NoJson)
+}
+
+# The canonical text of the value at `at`, and its end.
+json_value : List(U8), U64 -> Try((Str, U64), [NoJson])
+json_value = |bytes, at| {
+	slice = |from, to| Str.from_utf8_lossy(bytes.drop_first(from).take_first(to - from))
+	match bytes.get(at) {
+		Ok('"') => {
+			end = json_string_end(bytes, at)?
+			Ok((slice(at, end), end))
+		}
+		Ok('{') => json_members(bytes, at, '}')
+		Ok('[') => json_members(bytes, at, ']')
+		Ok(_) => {
+			var $end = at
+			while $end < bytes.len() and ![',', ']', '}', ' ', '\t', '\r', '\n'].contains(bytes.get($end) ?? 0) {
+				$end = $end + 1
+			}
+			if ($end == at) Err(NoJson) else Ok((slice(at, $end), $end))
+		}
+		Err(_) => Err(NoJson)
+	}
+}
+
+# An array or an object (`close` is its last byte); the members of an object by their key.
+json_members : List(U8), U64, U8 -> Try((Str, U64), [NoJson])
+json_members = |bytes, at, close| {
+	var $i = json_space(bytes, at + 1)
+	var $items = []
+	while bytes.get($i) != Ok(close) {
+		key = if close == '}' {
+			(quoted, end) = json_value(bytes, $i)?
+			colon = json_space(bytes, end)
+			if bytes.get(colon) != Ok(':') {
+				return Err(NoJson)
+			}
+			$i = json_space(bytes, colon + 1)
+			quoted
+		} else {
+			""
+		}
+		(value, end) = json_value(bytes, $i)?
+		$items = $items.append(if (close == '}') "${key}:${value}" else value)
+		$i = json_space(bytes, end)
+		if bytes.get($i) == Ok(',') {
+			$i = json_space(bytes, $i + 1)
+		} else if bytes.get($i) != Ok(close) {
+			return Err(NoJson)
+		}
+	}
+	# A key is a quoted string, so the members sort by their keys.
+	members = if (close == '}') $items.sort_with(json_order) else $items
+	open = if (close == '}') "{" else "["
+	Ok(("${open}${Str.join_with(members, ",")}${if (close == '}') "}" else "]"}", $i + 1))
+}
+
+json_order : Str, Str -> [Before, Same, After]
+json_order = |a, b| {
+	x = a.to_utf8()
+	y = b.to_utf8()
+	var $i = 0
+	while $i < x.len() and $i < y.len() {
+		p = x.get($i) ?? 0
+		q = y.get($i) ?? 0
+		if p != q {
+			return if (p < q) Before else After
+		}
+		$i = $i + 1
+	}
+	if (x.len() < y.len()) Before else if (x.len() > y.len()) After else Same
+}
+
+# ---------------------------------------------------------------- the steps of JS effects
+
+expect steps_of("(test \"s\" (steps (answer-js \"A.f\" ok \"1\") (answer-js \"A.f\" fail \"2\") (answer-js \"A.f\" throw \"x\") (answer-js \"A.f\" hold) (answer-js \"A.f\" handle)))") == [AnswerJs({ name: "A.f", answer: Reply("1") }), AnswerJs({ name: "A.f", answer: Fail("2") }), AnswerJs({ name: "A.f", answer: Throw("x") }), AnswerJs({ name: "A.f", answer: Hold }), AnswerJs({ name: "A.f", answer: Handle })]
+
+expect steps_of("(test \"s\" (steps (emit-js \"A.s\" \"{}\") (emit-js \"A.s\" end) (emit-js \"A.s\" fail \"1\") (expect-js-call \"A.f\" 2 \"{}\") (expect-js-listening \"A.s\" 0) (emit-component \"Map\" \"ready\" \"1\")))") == [EmitJs({ name: "A.s", event: Value("{}") }), EmitJs({ name: "A.s", event: End }), EmitJs({ name: "A.s", event: Fail("1") }), ExpectJsCall({ name: "A.f", index: 2, json: "{}" }), ExpectJsListening({ name: "A.s", count: 0 }), EmitComponent({ component: "Map", name: "ready", json: "1" })]
+
+expect Step.parse("(test \"s\" (steps (answer-js \"A.f\" maybe)))").map_err(Scm.describe) == Err("1:35: unknown answer maybe; expected ok, fail, throw, hold or handle")
+expect Step.parse("(test \"s\" (steps (emit-js \"A.s\" stop)))").map_err(Scm.describe) == Err("1:33: unknown event stop; expected a JSON string, end or fail")
+
+expect Step.same_json("{\"b\":[1,{\"d\":2,\"c\":\" x \"}],\"a\":true}", "{ \"a\" : true , \"b\" : [ 1, { \"c\": \" x \", \"d\": 2 } ] }")
+expect !Step.same_json("{\"a\":1}", "{\"a\":2}") and !Step.same_json("[1,2]", "[2,1]") and !Step.same_json("{}", "{")

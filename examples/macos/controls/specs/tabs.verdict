@@ -1,0 +1,13 @@
+test "Controls: tabs"
+ok 1 expect-visible role tablist "Sections"
+ok 2 expect-visible text "General settings"
+ok 3 expect-absent text "Privacy settings"
+ok 4 select-option role tablist "Sections" "Privacy"
+ok 5 expect-visible text "Page is Privacy"
+ok 6 expect-visible text "Privacy settings"
+ok 7 expect-absent text "General settings"
+ok 8 select-option role tablist "Sections" "General"
+ok 9 click role button "Show privacy"
+ok 10 expect-visible text "Privacy settings"
+ok 11 expect-law
+passed 11 of 11

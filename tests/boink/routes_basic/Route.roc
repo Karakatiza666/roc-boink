@@ -5,8 +5,22 @@ import core.Router
 ## Where the app is: one tag per page, its parameters as a record.
 Route := [Index, About, LangDocs({ lang : Try(Str, [Missing]) }), Login, Posts, PostsId({ id : U64 }), PostsRest({ rest : List(Str) }), Path({ path : List(Str) })].{
 	is_eq : _
-	encoder_for : _
-	parser_for : _
+
+	encoder_for = |format| {
+		Shape : BoinkKept
+		encode = Shape.encoder_for(format)
+		|r, state| encode(boink_plain(r), state)
+	}
+
+	parser_for = |format| {
+		Shape : BoinkKept
+		parse_kept = Shape.parser_for(format)
+		|state|
+			match parse_kept(state) {
+				Ok({ value, rest }) => Ok({ value: boink_routed(value), rest })
+				Err(e) => Err(e)
+			}
+	}
 
 	## The URL of a route: its segments, each percent-encoded, with no trailing `/`.
 	href : Route -> Str
@@ -28,6 +42,38 @@ Route := [Index, About, LangDocs({ lang : Try(Str, [Missing]) }), Login, Posts, 
 	parse : Str -> Route
 	parse = |url| parse_0(Router.segments(url))
 }
+
+# The tags of `Route` for its codec (roc-lang/roc#14511).
+BoinkKept := [Index, About, LangDocs({ lang : Try(Str, [Missing]) }), Login, Posts, PostsId({ id : U64 }), PostsRest({ rest : List(Str) }), Path({ path : List(Str) })].{
+	encoder_for : _
+	parser_for : _
+}
+
+boink_plain : Route -> BoinkKept
+boink_plain = |r|
+	match r {
+		Index => Index
+		About => About
+		LangDocs(q) => LangDocs(q)
+		Login => Login
+		Posts => Posts
+		PostsId(q) => PostsId(q)
+		PostsRest(q) => PostsRest(q)
+		Path(q) => Path(q)
+	}
+
+boink_routed : BoinkKept -> Route
+boink_routed = |r|
+	match r {
+		Index => Index
+		About => About
+		LangDocs(q) => LangDocs(q)
+		Login => Login
+		Posts => Posts
+		PostsId(q) => PostsId(q)
+		PostsRest(q) => PostsRest(q)
+		Path(q) => Path(q)
+	}
 
 # The URL of the segments.
 at : List(Str) -> Str

@@ -34,9 +34,10 @@
 #                                      step mode: tests/macos/APP.steps, the transcript into
 #                                      .tmp/macos/APP.out, diffed
 #                                      against tests/macos/APP.out (the Linux test host's
-#                                      golden), and a screenshot .tmp/macos/APP.png
+#                                      golden), and a screenshot .tmp/macos/APP.png. The exit
+#                                      status is 0, or 3 when the golden ends in `fatal:`
 #   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
-#                                      SPEC.scm (an APP with no example folder: tests/spec/APP.roc
+#                                      SPEC.scm (an APP with no example folder: the app of app_src
 #                                      and tests/spec/specs/SPEC.scm) through tests/spec/emit.roc (`--host macos
 #                                      --driver`), the app built by `build APP` run on its canonical
 #                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
@@ -63,8 +64,11 @@
 #                                      pasteboard, the control's value and the model's), the transcript
 #                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
 #                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
+#   scripts/macos.sh menus APP         the standard menu bar: as `edit`, on tests/macos/
+#                                      menus-NAME.steps (the step `menu-bar`, test/MenuSteps.swift), against
+#                                      tests/macos/menus-NAME.out (a Mac-only golden)
 #   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
-#                                      without the Edit menu (App.swift less its `menu.addItem(
+#                                      without the Edit menu (Menus.swift less its `bar.addItem(
 #                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
 #                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
 #                                      and its edit steps run there: they must fail at a key
@@ -85,6 +89,11 @@
 #                                      `resize 640 480` (the content and the page take the size), then
 #                                      `close` (performClose: the app must end, exit 0, after the line
 #                                      `close: the app terminates`); .tmp/macos/APP.window.out
+#   scripts/macos.sh windows APP       several windows (MS-W2), checked: tests/macos/windows-NAME.steps
+#                                      on the test host (the steps `windows` and `close-window I` of
+#                                      test/Window.swift, which fail at a missing cascade or tab group);
+#                                      its `windows`, `window` and `close:` lines must equal
+#                                      tests/macos/windows-NAME.want (what the Linux test host prints)
 #   scripts/macos.sh window-report APP the window, reported (the job warns, it does not fail): the key view loop (`keyloop`)
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
@@ -143,6 +152,22 @@
 #   An app that uses core GpuDevice gets libboink_gpu.dylib and libwgpu_native.dylib (GPU_DIR) into
 #   Contents/Frameworks at `bundle`, and wgpu-native's notices (GPU_LICENSES, default
 #   GPU_DIR/THIRD_PARTY_LICENSES.md; both of zig build -Dgpu macos-gpu)
+#   scripts/macos.sh media             the app of tests/macos/devices on the test host with the library of `zig
+#                                      build macos-media` (MEDIA_DIR/aarch64-macos, default zig-out/media/aarch64-macos): without it
+#                                      (devices-nolib.steps), beside the program and in a Frameworks folder
+#                                      (devices.steps), what AppKit gives (devices-mac.steps), and, reported,
+#                                      a sound on the real device; and counter, which has no use for the library
+#   scripts/macos.sh media-check       `media` with stubs (no Mac needed), with a built-in mutant
+#   scripts/macos.sh games ENGINE NAME...   the examples NAME of the rocconstein checkout ENGINE as apps
+#                                      of the Mac (tests/macos/games) on the test host, with both libraries
+#                                      and `zig build plugin-host`: they start, show each frame in
+#                                      their window, take keys, play sound, and a save is back after a restart
+#                                      (not with GAMES_STEPS=0). Then on the release host, started by `open`:
+#                                      a picture that moves, also after another window covered it, and
+#                                      an end by Cmd+Q and by the button of the last window
+#   An app that uses core Asset, Audio, Saves or TextRaster gets libboink_media.dylib (MEDIA_DIR) into
+#   Contents/Frameworks at `bundle`. One that opens assets gets libboink_packs.dylib and boink-packs.md too,
+#   and one that opens the mixer libboink_audio.dylib and boink-audio.md
 #   scripts/macos.sh info-plist NAME [SCHEME]   the Info.plist of NAME.app on standard output
 #   scripts/macos.sh info-plist-check  the goldens of tests/macos/info/ (no Mac needed)
 #   scripts/macos.sh src-check         each app built by name is an app of platforms/macos, and the
@@ -180,16 +205,20 @@ SWIFT_TARGET=arm64-apple-macos15.0
 # swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
 # symbols and no autolinked frameworks (the link inputs are exactly main.roc's
 # `arm64mac` list), and no `objc_msgSend$<selector>` stubs, which only ld64 synthesizes.
+# No incremental LLVM codegen: it writes an MD5 of the LLVM IR into each object
+# (__LLVM,__swift_modhash), which differed between two builds of equal code (Panes.o,
+# run 53003943009); without it the section is zeros (RB1, scripts/macos-repro.py).
 SWIFT_FLAGS=(
 	-target "$SWIFT_TARGET" -parse-as-library -module-name BoinkHost
 	-Xfrontend -disable-force-load-symbols -Xfrontend -disable-autolink-frameworks
+	-Xfrontend -disable-incremental-llvm-codegen
 	-Xcc -fno-objc-msgsend-selector-stubs
 	-I "$ROOT/$PF/engine"
 )
 
 # The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
 SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
-SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics CoreText Foundation QuartzCore UserNotifications Quartz CoreMedia AVFoundation"
 
 sdk_path() {
 	xcrun --sdk macosx --show-sdk-path 2> /dev/null || { echo "macos: no macOS SDK (xcode-select --install)" >&2; return 1; }
@@ -280,13 +309,16 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
-# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one, else tests/spec/APP.roc (an app
-# of the shared specs). tests/macos is before tests/boink: tests/boink/frame is a web app.
+# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one. Else an app of the shared specs:
+# tests/spec/APP/app_macos.roc, macos.roc or app.roc, else tests/spec/APP.roc. tests/macos is before tests/boink: tests/boink/frame is a web app.
 APP_DIRS="examples/macos tests/macos tests/boink"
 app_src() {
 	local d
 	for d in $APP_DIRS; do
 		if [ -f "$d/$1/app.roc" ]; then echo "$d/$1/app.roc"; return; fi
+	done
+	for d in app_macos macos app; do
+		if [ -f "tests/spec/$1/$d.roc" ]; then echo "tests/spec/$1/$d.roc"; return; fi
 	done
 	echo "tests/spec/$1.roc"
 }
@@ -297,7 +329,7 @@ src_check() {
 	local app src n=0 bad=0
 	for app in $({
 		sed -n 's/^[[:space:]]*build \([a-z0-9_]*\)$/\1/p' scripts/macos.sh
-		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
+		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|windows\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
 		for src in tests/macos/*/app.roc; do basename "${src%/app.roc}"; done
 	} | grep -vx all | sort -u); do
 		src=$(app_src "$app")
@@ -373,13 +405,14 @@ assets_of() { # app exe
 	case $2 in
 	*.app/Contents/MacOS/*) return 0 ;;
 	esac
+	[ -z "${TEST_ASSETS:-}" ] || { echo "ROC_ASSETS=$TEST_ASSETS"; return 0; }
 	[ -d "examples/macos/$1/assets" ] && echo "ROC_ASSETS=$ROOT/examples/macos/$1/assets"
 	return 0
 }
 
 # The step mode of the test host (scripts/macos.sh host test) on a built app.
 app() { # app
-	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0
+	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0 want=0
 	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
@@ -401,7 +434,9 @@ app() { # app
 		echo "macos: FAIL app $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL app $app: exit $code"; return 1; }
+	# A golden that ends in a host stop (`fatal:`) wants the exit status 3.
+	case $(tail -n 1 "$golden") in "fatal: "*) want=3 ;; esac
+	[ "$code" -eq "$want" ] || { echo "macos: FAIL app $app: exit $code, want $want"; return 1; }
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 
@@ -563,20 +598,20 @@ show_err() { # file what
 	sed -n '1,100s/^/  /p' "$1"
 }
 
-# The Edit menu (item 1): a Mac-only golden.
-edit() { # app
-	local app=$1 name=$1 code=0
-	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
+# The Edit menu (`edit`, item 1) and the menu bar (`menus`): Mac-only goldens.
+menu_golden() { # edit|menus app
+	local kind=$1 app=$2 name=$2 code=0
+	local steps=tests/macos/$kind-$name.steps golden=tests/macos/$kind-$name.out out=$OUT/$2.$1.out
 	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
 	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
-	echo "macos: edit $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
-	show_err "$OUT/$app.edit.err" "edit $app"
+	echo "macos: $kind $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
+	show_err "$OUT/$app.$kind.err" "$kind $app"
 	if ! diff -u "$golden" "$out"; then
-		echo "macos: FAIL edit $app: the transcript differs from $golden"
+		echo "macos: FAIL $kind $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL edit $app: exit $code"; return 1; }
-	echo "macos: edit $app: pass (the transcript equals $golden)"
+	[ "$code" -eq 0 ] || { echo "macos: FAIL $kind $app: exit $code"; return 1; }
+	echo "macos: $kind $app: pass (the transcript equals $golden)"
 }
 
 # The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
@@ -621,7 +656,7 @@ mutant_exe() {
 edit_mutant() { # app
 	local app=$1 name=$1 exe=$ROOT/$OUT/$1.no-edit-menu code=0
 	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
-	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
+	mutant_exe "$app" Menus.swift 'bar.addItem(editMenuItem())' 1 "$exe" || return 1
 	code=0
 	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
 	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
@@ -763,6 +798,24 @@ window() { # app
 	[ "$(tail -1 "$out")" = "close: the app terminates" ] || { echo "macos: FAIL window $app: the last line is not 'close: the app terminates'"; return 1; }
 	[ "$code" -eq 0 ] || { echo "macos: FAIL window $app: exit $code after close"; return 1; }
 	echo "macos: window $app: pass (both sizes taken; the app ended with exit 0 when its window closed)"
+}
+
+# Several windows (MS-W2), checked: the window lines of the steps against the Linux test host's.
+windows_check() { # app
+	local app=$1 code=0
+	local steps=tests/macos/windows-$1.steps want=tests/macos/windows-$1.want out=$OUT/$1.windows.out
+	[ -f "$steps" ] && [ -f "$want" ] || { echo "macos: no $steps or $want" >&2; return 1; }
+	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
+	echo "macos: windows $app: exit $code, transcript:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.windows.err" "windows $app"
+	if grep -q '^FAIL' "$out"; then echo "macos: FAIL windows $app: a step failed"; return 1; fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL windows $app: exit $code"; return 1; }
+	if ! grep -E '^(windows |  window |close: )' "$out" | diff -u "$want" -; then
+		echo "macos: FAIL windows $app: the window lines differ from $want"
+		return 1
+	fi
+	echo "macos: windows $app: pass (the window lines equal $want)"
 }
 
 # The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
@@ -1046,11 +1099,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/menus | gated/ax | gated/ax-mutant | gated/window | gated/windows | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/menus | report/windows | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1128,6 +1181,20 @@ deeplink_test() {
 	"$exe" "$ROOT/tests/deeplink/cases.tsv"
 }
 
+# The libraries of hostlib/media that EXE uses, and their license lists, into the bundle DIR.
+bundle_media() { # exe dir
+	local texts=${MEDIA_DIR:-zig-out/media}/aarch64-macos
+	uses_media "$1" || return 0
+	media_libs "$2/Contents/Frameworks" || return 1
+	mkdir -p "$2/Contents/Resources/licenses"
+	if opens_assets "$1"; then
+		packs_lib "$2/Contents/Frameworks" && cp "$texts/PACKS-LICENSES.md" "$2/Contents/Resources/licenses/boink-packs.md" || return 1
+	fi
+	if opens_audio "$1"; then
+		audio_lib "$2/Contents/Frameworks" && cp "$texts/AUDIO-LICENSES.md" "$2/Contents/Resources/licenses/boink-audio.md" || return 1
+	fi
+}
+
 # NAME.app of a built app: the program, Info.plist, the icon and the assets.
 bundle() { # app
 	local app=$1 exe=$ROOT/$OUT/$1 name dir src=examples/macos/$1/assets iconset size
@@ -1147,6 +1214,7 @@ bundle() { # app
 		gpu_libs "$dir/Contents/Frameworks"
 		cp "$lic" "$dir/Contents/Resources/licenses/wgpu-native.md"
 	fi
+	bundle_media "$exe" "$dir" || return 1
 	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
 	iconset=$ROOT/$OUT/$name.iconset
 	rm -rf "${iconset:?}"
@@ -1194,10 +1262,14 @@ gpu_libs() { # dir
 }
 
 # GPU15: the GPU kinds on Metal, headless. A runner with no Metal device passes and says so.
+metal_device() {
+	printf 'import Metal\nprint(MTLCreateSystemDefaultDevice()?.name ?? "")\n' > "$OUT/metal-device.swift"
+	swift "$OUT/metal-device.swift" || { echo "macos: FAIL $1: the Metal device probe did not run" >&2; return 1; }
+}
+
 gpu() {
 	local dev exe=$ROOT/$OUT/gpu code=0 app=$ROOT/$OUT/gpu-bundle
-	printf 'import Metal\nprint(MTLCreateSystemDefaultDevice()?.name ?? "")\n' > "$OUT/metal-device.swift"
-	dev=$(swift "$OUT/metal-device.swift") || { echo "macos: FAIL gpu: the Metal device probe did not run" >&2; return 1; }
+	dev=$(metal_device gpu) || return 1
 	if [ -z "$dev" ]; then
 		echo "macos: gpu: Metal device: none"
 		echo "macos: gpu: SKIP, this runner has no Metal device"
@@ -1207,6 +1279,8 @@ gpu() {
 	build gpu
 	uses_gpu "$exe" || { echo "macos: FAIL gpu: $exe has no mark of GpuDevice.open!"; return 1; }
 	build frame
+	build present
+	build over
 	# No library in the app: status 3, shown as the app's error. After both builds: each `boink build`
 	# puts the libraries beside its program.
 	rm -f "$OUT"/libboink_gpu.dylib "$OUT"/libwgpu_native.dylib
@@ -1217,7 +1291,15 @@ gpu() {
 	gpu_run beside "$exe" tests/macos/gpu
 	# F6: the frame loop of `main.game` on Metal, driven by `frame` steps.
 	gpu_run frame "$ROOT/$OUT/frame" tests/macos/frame
-	# Its real display link in the step mode's window. Reported, not gated.
+	# The picture of a frame loop reaches the real layer of its element. The capture of the window is
+	# reported: a runner can have no display.
+	rm -f "$OUT/present.png"
+	BOINK_CAPTURE=$ROOT/$OUT/present.png gpu_run present "$ROOT/$OUT/present" tests/macos/present
+	echo "macos: gpu: present (reported): $(grep '^capture ' "$OUT/gpu-present.err" || echo 'no capture'), $(grep '^drawables ' "$OUT/gpu-present.err" | tail -1)"
+	# Controls over the surface: which presses the game gets.
+	rm -f "$OUT/over.png"
+	BOINK_CAPTURE=$ROOT/$OUT/over.png gpu_run over "$ROOT/$OUT/over" tests/macos/over
+	# The real display link of `frame` in the step mode's window. Reported, not gated.
 	printf 'start\ngpu-surface pic 64 32\nframe-link\n' > "$OUT/frame-link.steps"
 	BOINK_EXE=$ROOT/$OUT/frame STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/frame-link.steps" "$OUT/frame-link.out" || code=$?
 	echo "macos: gpu: frame-link (reported): exit $code, $(grep -o 'frame-link: [^"]*' "$OUT/frame-link.out" || echo 'no line')"
@@ -1235,11 +1317,14 @@ gpu() {
 	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-surface.steps" "$OUT/gpu-surface.out" || code=$?
 	echo "macos: gpu: surface (reported): exit $code, $(grep -o 'one surface;[^"|]*framed\|two surfaces;[^"|]*' "$OUT/gpu-surface.out" || echo 'no framed line')"
 	show_err "$OUT/gpu-surface.err" "gpu surface"
-	# The offscreen surface by `gpu-surface` steps, beside the element's real one. Reported, not gated.
+	# The offscreen surface by `gpu-surface` steps. The element's real one goes first: with it, a surface with
+	# no layer means that the system took the window. Reported, not gated.
+	awk '{ print } /^start$/ { print "gpu-surface pic gone" }' tests/macos/gpu-sink.steps > "$OUT/gpu-sink.steps"
 	code=0
-	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/tests/macos/gpu-sink.steps" "$OUT/gpu-sink.out" || code=$?
+	BOINK_EXE=$app/Contents/MacOS/gpu STEPS_LIMIT=60 run_steps gpu "$ROOT/$OUT/gpu-sink.steps" "$OUT/gpu-sink.out" || code=$?
 	local same=differs
-	diff -u tests/macos/gpu-sink.out "$OUT/gpu-sink.out" > "$OUT/gpu-sink.diff" && same=equals
+	sed '/^> gpu-surface pic gone$/{N;d;}' "$OUT/gpu-sink.out" > "$OUT/gpu-sink.seen"
+	sed '/^> gpu-surface pic gone$/{N;d;}' tests/macos/gpu-sink.out | diff -u - "$OUT/gpu-sink.seen" > "$OUT/gpu-sink.diff" && same=equals
 	echo "macos: gpu: gpu-sink (reported): exit $code, the transcript $same tests/macos/gpu-sink.out"
 	sed -n '1,60s/^/  /p' "$OUT/gpu-sink.diff"
 	show_err "$OUT/gpu-sink.err" "gpu sink"
@@ -1284,13 +1369,363 @@ gpu_check() {
 gpu_run() { # what exe steps
 	local what=$1 code=0 out=$OUT/gpu-$1.out has=no want=no
 	[ ! -e "$(dirname "$2")/libboink_gpu.dylib" ] || has=yes
-	case $what in beside | frame) want=yes ;; esac
+	case $what in beside | frame | present | over) want=yes ;; esac
 	[ "$has" = "$want" ] || { echo "macos: FAIL gpu $what: libboink_gpu.dylib beside the program: $has, want $want"; return 1; }
 	BOINK_EXE=$2 run_steps gpu "$ROOT/$3.steps" "$out" || code=$?
 	show_err "$OUT/gpu-$what.err" "gpu $what"
 	diff -u "$3.out" "$out" || { echo "macos: FAIL gpu $what: the transcript differs from $3.out"; return 1; }
 	[ "$code" -eq 0 ] || { echo "macos: FAIL gpu $what: exit $code"; return 1; }
 	echo "macos: gpu: $what: pass (the transcript equals $3.out)"
+}
+
+# An app that uses core Asset, Audio, Saves or TextRaster holds a mark of each (as zig/boink/src/media.zig).
+uses_media() { grep -aqE 'boink:core\.((Asset|Audio)\.open!\.media|Saves\.libmedia|TextRaster\.media)' "$1"; }
+opens_assets() { grep -aqF 'boink:core.Asset.open!.media' "$1"; }
+opens_audio() { grep -aqF 'boink:core.Audio.open!.media' "$1"; }
+
+# The games of the rocconstein checkout ENGINE as apps of the Mac, each with the files of
+# tests/macos/games/NAME over a copy of its folder. They draw on the real layer of their element, play on
+# the real sound device, and their windows are captured (games/NAME-LABEL.png). The frame times are a report.
+games() { # engine name...
+	local eng g dev bad=""
+	eng=$(cd "$1" && pwd)
+	shift
+	mkdir -p "$OUT/games"
+	dev=$(metal_device games) || return 1
+	if [ -z "$dev" ]; then
+		echo "macos: games: SKIP, this runner has no Metal device"
+		return 0
+	fi
+	echo "macos: games: Metal device: $dev"
+	[ -e "$PF/targets/macos-sysroot" ] || sysroot
+	ROC_BOINK_DIR=$ROOT "$eng/scripts/fetch-roc-boink.sh"
+	# A game that fails does not stop the next one.
+	[ "${GAMES_STEPS:-1}" = 0 ] || for g in "$@"; do
+		{ game_build "$eng" "$g" "$g" && game_run "$g" "$g"; } || bad="$bad $g"
+		[ ! -f "tests/macos/games/$g-again.steps" ] || game_again "$g" || bad="$bad $g-again"
+	done
+	# As a player has it: the release host in an app that `open` starts.
+	echo "macos: games: $(date -u +%H:%M:%S) the release host"
+	host release > "$OUT/games/host-release.log" 2>&1 || { tail -30 "$OUT/games/host-release.log"; echo "macos: FAIL games: the release host"; return 1; }
+	echo "macos: games: $(date -u +%H:%M:%S) the release host is built"
+	swiftc -O tests/macos/games/look.swift -o "$OUT/games/look" || return 1
+	for g in "$@"; do
+		{ game_build "$eng" "$g" "$g-release" && game_open "$g"; } || bad="$bad $g-app"
+	done
+	[ -z "$bad" ] || { echo "macos: FAIL games:$bad"; return 1; }
+	echo "macos: games: pass"
+}
+
+# examples/GAME with the files of tests/macos/games/GAME, built on the host of targets/arm64mac into games/TO.
+game_build() { # engine game to
+	local dir=$1/examples/$2-mac to=$OUT/games/$3 exe=$ROOT/$OUT/games/$3/$2 watch f
+	rm -rf "${dir:?}" "${to:?}"
+	# The page of the example for phones has elements that the Mac does not have.
+	cp -R "$1/examples/$2" "$dir" && rm -f "$dir"/*.boink && cp tests/macos/games/"$2"/* "$dir/" && mkdir -p "$to" || return 1
+	# Without the cache, because the compiler can hang in the second build of a game. The stacks tell where.
+	(sleep 420 && sample roc 3 -file "$ROOT/$OUT/games/$3.roc.txt") > /dev/null 2>&1 &
+	watch=$!
+	(cd "$dir" && ROC=$ROC perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 480 "$ROOT/zig-out/bin/boink" build --no-cache -j1 --opt=speed --output="$exe" app.roc) || {
+		echo "macos: FAIL games $3: boink build"
+		# On a runner, a compiler left behind would hold the log open, and the job would not end.
+		[ -z "${CI:-}" ] || pgrep -x roc | xargs kill -9 2> /dev/null || true
+		return 1
+	}
+	kill "$watch" 2> /dev/null || true
+	[ -d "$to/assets" ] || { echo "macos: FAIL games $3: boink build put no assets beside the program"; return 1; }
+	for f in media packs audio opus; do
+		[ -f "$to/libboink_$f.dylib" ] || { echo "macos: FAIL games $3: boink build put no libboink_$f.dylib beside the program"; return 1; }
+		codesign --verify --strict "$to/libboink_$f.dylib" || { echo "macos: FAIL games $3: the signature of libboink_$f.dylib, as boink build ships it"; return 1; }
+	done
+	echo "macos: games: $3: boink build ships libboink_media, _packs, _audio and _opus, each with a valid signature"
+	gpu_libs "$to" || return 1
+	echo "macos: games: $3: $(file -b "$exe"), $(du -k "$exe" | cut -f1) KB, $(du -sk "$to/assets" | cut -f1) KB of assets"
+}
+
+# The app of the release build, started by `open`: it shows a picture that moves, stands still under a window
+# of another app, and shows a moving picture again when that window goes.
+game_open() { # game
+	local g=$1 name=Game-$1 from=$OUT/games/$1-release app=$ROOT/$OUT/games/Game-$1.app shots=$OUT/games/$1-app look=$OUT/games/look i pid seen code=0
+	rm -rf "${app:?}"
+	mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
+	cp "$from/$g" "$app/Contents/MacOS/$name" && cp -R "$from/assets" "$app/Contents/Resources/assets" && cp "$from"/*.dylib "$app/Contents/Frameworks/" || return 1
+	info_plist "$name" > "$app/Contents/Info.plist"
+	codesign --force --sign - "$app" || return 1
+	echo "macos: games: $(date -u +%H:%M:%S) open $name"
+	open "$app" || { echo "macos: FAIL games $g-app: open"; return 1; }
+	for i in 1 2 3 4 5 6; do
+		sleep 1
+		echo "macos: games: $g-app: second $i: $("$look" state "$name")"
+	done
+	pid=$(pgrep -x "$name") || { echo "macos: FAIL games $g-app: it does not run"; log show --last 1m --style compact --predicate "process == \"$name\"" 2> /dev/null | tail -20; return 1; }
+	game_shots "$name" "$shots-open" && seen=$(game_seen "$shots-open") || code=1
+	echo "macos: games: $g-app: open: ${seen:-no capture}; memory $(ps -o rss= -p "$pid") KB"
+	for i in media packs audio opus; do
+		lsof -p "$pid" 2> /dev/null | grep "Frameworks/libboink_$i.dylib" > /dev/null || { echo "macos: FAIL games $g-app: it has not loaded libboink_$i.dylib"; code=1; }
+	done
+	# Reported: the system tells which programs hold a sound device. A hidden app gives it back.
+	echo "macos: games: $g-app: sound: open: $(sound_of "$pid"), hidden: $(app_hidden "$name" true && sound_of "$pid"), shown: $(app_hidden "$name" false && sound_of "$pid")"
+	"$look" cover 8 &
+	sleep 4
+	echo "macos: games: $g-app: covered: $("$look" state "$name")"
+	screencapture -x "$shots-cover-screen.png"
+	game_shots "$name" "$shots-covered" || true
+	echo "macos: games: $g-app: covered: $(game_seen "$shots-covered")"
+	wait $!
+	game_shots "$name" "$shots-back" && seen=$(game_seen "$shots-back") || { code=1; seen=; }
+	echo "macos: games: $g-app: back: ${seen:-no capture}; $("$look" state "$name"); memory $(ps -o rss= -p "$pid") KB"
+	screencapture -x "$shots-back-screen.png"
+	game_end "$name" "$pid" cmd-q "$shots" || code=1
+	open "$app" && sleep 4 && pid=$(pgrep -x "$name") && game_end "$name" "$pid" close "$shots" || { echo "macos: FAIL games $g-app: the close of the last window"; code=1; }
+	for i in open back; do
+		game_seen "$shots-$i" | grep -q 'a picture that moves' || { echo "macos: FAIL games $g-app: $i: no picture that moves"; code=1; }
+	done
+	[ $code -ne 0 ] || echo "macos: games: $g-app: pass (opened, covered and back, with a picture that moves)"
+	return $code
+}
+
+# Ends the app as a person does: `cmd-q`, or `close`, the button of its last window. It must be gone after 10 s.
+game_end() { # app-name pid how to
+	local name=$1 pid=$2 how=$3 out=$4-$3 i did
+	case $how in
+	cmd-q) did='keystroke "q" using command down' ;;
+	close) did='click (first button of window 1 whose subrole is "AXCloseButton")' ;;
+	esac
+	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript \
+		-e "tell application \"System Events\" to tell process \"$name\" to set frontmost to true" -e 'delay 0.3' \
+		-e "tell application \"System Events\" to tell process \"$name\" to $did" > "$out.txt" 2>&1 || echo "macos: games: $name: $how: osascript: $(head -2 "$out.txt" | tr '\n' ' ')"
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		kill -0 "$pid" 2> /dev/null || { echo "macos: games: $name: $how: gone after $i s"; return 0; }
+		sleep 1
+	done
+	echo "macos: FAIL games $name: $how: it still runs after 10 s; its stacks:"
+	sample "$pid" 3 -file "$out.sample.txt" > /dev/null 2>&1 || true
+	head -150 "$out.sample.txt" || true
+	kill -9 "$pid"
+	return 1
+}
+
+# Hides or shows an app as Cmd+H and a click in the Dock do.
+app_hidden() { # app-name true|false
+	local visible=true
+	[ "$2" = false ] || visible=false
+	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 10 osascript -e "tell application \"System Events\" to set visible of process \"$1\" to $visible" > /dev/null 2>&1
+	sleep 3
+}
+
+# Core Audio keeps the machine awake for a program whose device runs.
+sound_of() { # pid
+	if pmset -g assertions 2> /dev/null | grep -A3 coreaudiod | grep "PID: *$1\." > /dev/null; then echo runs; else echo "does not run"; fi
+}
+
+# Two captures of the window, about a second apart.
+game_shots() { # app-name to
+	local wid
+	rm -f "$2-1.png" "$2-2.png"
+	wid=$("$OUT/games/look" window "$1")
+	[ -n "$wid" ] || { echo "macos: games: $1 has no window on the screen"; return 1; }
+	screencapture -x -o -l "$wid" "$2-1.png" && sleep 1 && screencapture -x -o -l "$wid" "$2-2.png"
+}
+
+# What two captures show. A window with no game has a colour or two in its middle.
+game_seen() { # to
+	local colours differ
+	read -r colours differ <<< "$("$OUT/games/look" colours "$1-1.png" "$1-2.png")"
+	if [ "${colours:-0}" -lt 8 ]; then
+		echo "empty (${colours:-0} colours)"
+	elif [ "$differ" -lt 0 ]; then
+		echo "two pictures that cannot be compared"
+	elif [ "$differ" -eq 0 ]; then
+		echo "a picture that stands still ($colours colours)"
+	else
+		echo "a picture that moves ($colours colours, $differ points differ)"
+	fi
+}
+
+# STEPS.steps on the built game: its transcript without the lines that depend on the speed of the
+# machine (the calls of a step, the tasks, the parts of the host) and without the numbers of a saved world.
+game_run() { # game steps
+	local g=$1 out=$OUT/games/$2.out code=0 watch
+	# The stacks of a program that does not end, before its limit.
+	(sleep 130 && pgrep -x "$g" > /dev/null && sample "$g" 3 -file "$OUT/games/$2.sample.txt") > /dev/null 2>&1 &
+	watch=$!
+	BOINK_EXE=$ROOT/$OUT/games/$g/$g BOINK_CAPTURE=$ROOT/$OUT/games/$2 BOINK_MEDIA_REAL=1 STEPS_LIMIT=150 \
+		BOINK_SAVES_DIR=$ROOT/$OUT/games/$g/saves TEST_ASSETS=$ROOT/$OUT/games/$g/assets \
+		run_steps "$g" "$ROOT/tests/macos/games/$2.steps" "$out" || code=$?
+	kill "$watch" 2> /dev/null || true
+	[ ! -f "$OUT/games/$2.sample.txt" ] || { echo "macos: games: $2: did not end; its stacks:"; head -150 "$OUT/games/$2.sample.txt"; }
+	show_err "${out%.out}.err" "games $2"
+	grep -E '^(frame-times|capture|visible:) ' "${out%.out}.err" | sed 's/^/macos: games: /'
+	game_text < "$out" | diff -u "tests/macos/games/$2.out" - || { echo "macos: FAIL games $2: the transcript differs from tests/macos/games/$2.out"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL games $2: exit $code"; return 1; }
+	echo "macos: games: $2: pass (the transcript equals tests/macos/games/$2.out)"
+}
+
+game_text() { grep -vE '^(  @|= |host: )' | sed -E 's/(:id "saved" ")loot [^"]*"/\1a world"/'; }
+
+# The world that the second run loaded is the one that the first run saved, in each bit.
+game_again() { # game
+	local saved loaded
+	game_run "$1" "$1-again" || return 1
+	saved=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1.out" | tail -1)
+	loaded=$(grep -o ':id "saved" "loot [^"]*"' "$OUT/games/$1-again.out" | tail -1)
+	[ -n "$saved" ] && [ "$saved" = "$loaded" ] || { printf 'macos: FAIL games %s: saved  %s\nloaded %s\n' "$1" "$saved" "$loaded"; return 1; }
+	echo "macos: games: $1: the world of the save is back after a restart (${#saved} characters of numbers equal)"
+}
+
+# The libraries of `zig build macos-media`, signed, into DIR.
+media_libs() { media_lib "$1" libboink_media.dylib; }
+packs_lib() { media_lib "$1" libboink_packs.dylib; }
+audio_lib() { media_lib "$1" libboink_audio.dylib; }
+media_lib() { # dir file
+	local from=${MEDIA_DIR:-zig-out/media}/aarch64-macos f=$2
+	mkdir -p "$1"
+	[ -f "$from/$f" ] || { echo "macos: no $from/$f (zig build macos-media, or MEDIA_DIR)" >&2; return 1; }
+	cp "$from/$f" "$1/"
+	codesign --force --sign - "$1/$f"
+}
+
+# Files, sounds, saves, text and devices of a game (core Asset, Audio, Saves, TextRaster, Controls).
+media() {
+	local exe=$ROOT/$OUT/devices app=$ROOT/$OUT/media-bundle code=0 line
+	build devices
+	uses_media "$exe" || { echo "macos: FAIL media: $exe has no mark of the media library"; return 1; }
+	build counter
+	if uses_media "$ROOT/$OUT/counter"; then echo "macos: FAIL media: counter has a mark of the media library"; return 1; fi
+	saves_only
+	# After the builds: `boink build` may put the libraries beside its program.
+	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_packs.dylib "$OUT"/libboink_audio.dylib
+	media_run nolib "$exe" devices-nolib
+	media_libs "$ROOT/$OUT"
+	packs_lib "$ROOT/$OUT"
+	audio_lib "$ROOT/$OUT"
+	media_run beside "$exe" devices
+	media_run mac "$exe" devices-mac
+	# A real sound device. Reported, not gated: a runner can have none.
+	printf 'host-parts\nstart\nclick button "sound"\nawait-work\ndump\n' > "$OUT/media-sound.steps"
+	BOINK_MEDIA_REAL=1 media_steps "$exe" "$ROOT/$OUT/media-sound.steps" "$OUT/media-sound.out" || code=$?
+	line=$(grep -o 'sound [0-9]* on port [0-9]*' "$OUT/media-sound.out" || echo 'no sound')
+	echo "macos: media: real device (reported): exit $code, $line"
+	show_err "$OUT/media-sound.err" "media sound"
+	rm -f "$OUT"/libboink_media.dylib "$OUT"/libboink_packs.dylib "$OUT"/libboink_audio.dylib
+	# In Contents/Frameworks, as in a bundle.
+	rm -rf "${app:?}"
+	mkdir -p "$app/Contents/MacOS"
+	cp "$exe" "$app/Contents/MacOS/devices"
+	media_libs "$app/Contents/Frameworks"
+	packs_lib "$app/Contents/Frameworks"
+	audio_lib "$app/Contents/Frameworks"
+	media_run frameworks "$app/Contents/MacOS/devices" devices
+	echo "macos: media: pass"
+}
+
+# An app that only saves has libboink_media and no other library, and loads no sound of the system because of it.
+saves_only() {
+	local exe=$ROOT/$OUT/saves_only got want
+	build saves_only
+	got=$(cd "$OUT" && ls libboink_*.dylib 2> /dev/null | paste -sd' ' -) || true
+	[ "$got" = libboink_media.dylib ] || { echo "macos: FAIL media: boink build put '$got' beside an app that only saves, want libboink_media.dylib"; return 1; }
+	media_run saves "$exe" saves_only
+	got=$(images_of "$exe" saves_only) && want=$(images_of "$ROOT/$OUT/counter" counter) || return 1
+	echo "macos: media: saves: an app that only saves loads: $got"
+	echo "macos: media: saves: an app with no library loads: $want"
+	[ "$got" = "${want:+$want }libboink_media.dylib" ] || { echo "macos: FAIL media: the app that only saves loads more than libboink_media.dylib"; return 1; }
+}
+
+# The libraries of sound of the system and of boink that EXE loads in its steps.
+images_of() { # exe steps
+	local out=$OUT/media-images start=$ROOT/$OUT/media-images.sh
+	# The system takes DYLD variables away from env and perl, so they are set after these.
+	printf '#!/bin/bash\nDYLD_PRINT_LIBRARIES=1 exec "%s" "$@"\n' "$1" > "$start"
+	chmod +x "$start"
+	media_steps "$start" "$ROOT/tests/macos/$2.steps" "$out.out" || { echo "macos: FAIL media: the images of $2: the steps fail" >&2; return 1; }
+	grep -q AppKit "$out.err" || { echo "macos: FAIL media: the images of $2: no list" >&2; return 1; }
+	grep -oE '(AudioToolbox|CoreAudio|libboink_[a-z]+\.dylib)$' "$out.err" | LC_ALL=C sort -u | paste -sd' ' -
+}
+
+# EXE on STEPS with the assets of the test app and a new folder for its saves.
+media_steps() { # exe steps out
+	local saves code=0
+	saves=$(mktemp -d)
+	BOINK_EXE=$1 BOINK_SAVES_DIR=$saves TEST_ASSETS=$ROOT/tests/macos/devices/assets run_steps devices "$2" "$3" || code=$?
+	rm -rf "${saves:?}"
+	return $code
+}
+
+media_run() { # what exe steps
+	local what=$1 code=0 out=$OUT/media-$1.out has=no want=no
+	[ ! -e "$(dirname "$2")/libboink_media.dylib" ] || has=yes
+	case $what in beside | mac | saves) want=yes ;; esac
+	[ "$has" = "$want" ] || { echo "macos: FAIL media $what: libboink_media.dylib beside the program: $has, want $want"; return 1; }
+	media_steps "$2" "$ROOT/tests/macos/$3.steps" "$out" || code=$?
+	show_err "$OUT/media-$what.err" "media $what"
+	diff -u "tests/macos/$3.out" "$out" || { echo "macos: FAIL media $what: the transcript differs from tests/macos/$3.out"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL media $what: exit $code"; return 1; }
+	echo "macos: media: $what: pass (the transcript equals tests/macos/$3.out)"
+}
+
+# `media` with stubs for what needs a Mac, as `gpu_stubbed`.
+media_stubbed() (
+	OUT=$OUT/media-check
+	rm -rf "$OUT"
+	mkdir -p "$OUT"
+	media_libs() { mkdir -p "$1"; : > "$1/libboink_media.dylib"; }
+	packs_lib() { : > "$1/libboink_packs.dylib"; }
+	audio_lib() { : > "$1/libboink_audio.dylib"; }
+	build() { : > "$OUT/$1"; media_libs "$OUT"; }
+	images_of() { [ "$2" = counter ] || echo libboink_media.dylib; }
+	uses_media() { [ "$(basename "$1")" = devices ]; }
+	run_steps() { cp "${2%.steps}.out" "$3" 2> /dev/null || : > "$3"; }
+	media
+)
+
+# bundle_media with stubs for the libraries: what the bundle of an app with the mark MARK holds.
+bundled() ( # mark
+	MEDIA_DIR=$OUT/bundled
+	rm -rf "${MEDIA_DIR:?}"
+	mkdir -p "$MEDIA_DIR/aarch64-macos"
+	echo packs > "$MEDIA_DIR/aarch64-macos/PACKS-LICENSES.md"
+	echo audio > "$MEDIA_DIR/aarch64-macos/AUDIO-LICENSES.md"
+	media_lib() { mkdir -p "$1" && : > "$1/$2"; }
+	printf 'program %s' "$1" > "$MEDIA_DIR/app"
+	bundle_media "$MEDIA_DIR/app" "$MEDIA_DIR/A.app" || exit 1
+	[ ! -d "$MEDIA_DIR/A.app" ] || find "$MEDIA_DIR/A.app" -type f -exec basename {} \; | LC_ALL=C sort | paste -sd' ' -
+)
+
+bundled_check() {
+	local mark want got
+	while IFS='|' read -r mark want; do
+		got=$(bundled "$mark") || return 1
+		[ "$got" = "$want" ] || { echo "macos: FAIL media-check: the bundle of an app with '$mark' holds '$got', want '$want'"; return 1; }
+	done <<-'CASES'
+		|
+		boink:core.Saves.libmedia|libboink_media.dylib
+		boink:core.TextRaster.media|libboink_media.dylib
+		boink:core.Asset.open!.media|boink-packs.md libboink_media.dylib libboink_packs.dylib
+		boink:core.Audio.open!.media|boink-audio.md libboink_audio.dylib libboink_media.dylib
+		boink:core.Asset.open!.media boink:core.Audio.open!.media|boink-audio.md boink-packs.md libboink_audio.dylib libboink_media.dylib libboink_packs.dylib
+	CASES
+}
+
+media_check() {
+	local log body mutant
+	bundled_check || return 1
+	log=$(media_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL"*) echo "$log"; echo "macos: FAIL media-check"; return 1 ;;
+	*"macos: media: pass"*) ;;
+	*) echo "$log"; echo "macos: FAIL media-check: media did not reach its end"; return 1 ;;
+	esac
+	# The built-in mutant: the library is put back before the run without it.
+	body=$(declare -f media)
+	mutant=${body/media_run nolib/build counter; media_run nolib}
+	[ "$mutant" != "$body" ] || { echo "macos: FAIL media-check: its mutant changes nothing"; return 1; }
+	log=$(eval "$mutant"; media_stubbed 2>&1 || true)
+	case $log in
+	*"macos: FAIL media nolib: libboink_media.dylib"*) ;;
+	*) echo "$log"; echo "macos: FAIL media-check: its mutant passed"; return 1 ;;
+	esac
+	echo "macos: media-check: pass (each case of media runs with or without the library as its name says, and a bundle has only the libraries that its app uses)"
 }
 
 bundle_check() { # app
@@ -1331,7 +1766,8 @@ app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; ap
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
-edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
+edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; menu_golden edit "$2" ;;
+menus) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh menus APP" >&2; exit 2; }; menu_golden menus "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 ax-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax-mutant APP" >&2; exit 2; }; ax_mutant "$2" ;;
@@ -1348,6 +1784,7 @@ spring-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh spring-mutant APP
 play-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh play-reduce-mutant APP" >&2; exit 2; }; play_reduce_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
+windows) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh windows APP" >&2; exit 2; }; windows_check "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
@@ -1363,6 +1800,9 @@ src-check)
 	;;
 gpu) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh gpu" >&2; exit 2; }; gpu ;;
 gpu-check) gpu_check ;;
+media) [ $# -eq 1 ] || { echo "usage: scripts/macos.sh media" >&2; exit 2; }; media ;;
+media-check) media_check ;;
+games) [ $# -ge 3 ] || { echo "usage: scripts/macos.sh games ENGINE NAME..." >&2; exit 2; }; shift; games "$@" ;;
 deeplink) deeplink_test ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;

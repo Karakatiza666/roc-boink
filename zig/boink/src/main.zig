@@ -10,6 +10,8 @@
 //!       `build` of a DVUI app that uses core GpuDevice takes its GPU platform (dvuigpu.zig).
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
+//!   boink test [--host=H] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] ...: then the
+//!       specs of the app directory on a host (spectest.zig)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
 //!   boink emit --out=<dir> <file.boink>...      write <dir>/Foo.roc and <dir>/Foo.roc.map of each
 //!       (test fixtures and tools; an app's builds use the copy in .boink/, add `.boink/` to .gitignore)
@@ -23,9 +25,10 @@
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
+//!   boink bundle [--output-dir=DIR] [package dir]   the archive of a package with templates (pkgbundle.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   boink strip-js IN OUT                    IN without its comments to OUT (jsstrip.zig)
+//!   boink strip-js IN OUT                    IN without its comments and indentation to OUT (jsstrip.zig)
 //!   boink dev [dev options] [build options] [app.roc]   build and reload on the web, desktop or mobile host (dev.zig, 12.1)
 
 const std = @import("std");
@@ -35,6 +38,8 @@ const build_info = @import("build_info");
 const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
+const limitm = @import("limit.zig");
+const crashm = @import("crash.zig");
 const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -49,43 +54,72 @@ const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
 const labelsm = @import("labels.zig");
+const made_report = @import("made_report.zig");
+const livem = @import("live.zig");
 const srcmap = @import("srcmap.zig");
+const textm = @import("text.zig");
 const pluginm = @import("plugin.zig");
+const plugin_diagm = @import("plugin_diag.zig");
+const plugin_emitm = @import("plugin_emit.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
+const heldm = @import("held.zig");
+const projectm = @import("project.zig");
+const appserverm = @import("appserver.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const portsm = @import("ports.zig");
+const jsfxm = @import("jsfx.zig");
+const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
+const reachm = @import("reach.zig");
 const rebuild = @import("rebuild.zig");
 const statichtml = @import("statichtml.zig");
 const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
+const mediam = @import("media.zig");
+const grantsm = @import("grants.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const noticesm = @import("notices.zig");
 const jsstripm = @import("jsstrip.zig");
 const importsm = @import("imports.zig");
 const helpm = @import("help.zig");
+const itemsm = @import("items.zig");
+const spectestm = @import("spectest.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
-    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [--server-opt=<roc option>] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev, site, bundle, plugin pin: without an app file, app.roc of the working directory, else src/app.roc)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
+    \\       (limits of each run of roc: BOINK_ROC_MEMORY_MB, without it 8 GB or three quarters of the RAM but not below 3 GB,
+    \\        and BOINK_ROC_SECONDS, without it 1200)
+    \\       boink roc [--roc=<roc>] [--seconds=N] <command of roc> [arguments of roc]
+    \\       (roc as it is, with the limits BOINK_ROC_MEMORY_MB and BOINK_ROC_SECONDS. --seconds gives it less time)
+    \\       boink check|build [--roc=<roc>] [roc options] [Build.roc]
+    \\       (a project: Build.roc with `apps`, in the arguments or the working directory: each app, then one site)
+    \\       (dev and test of a project: one dev server with each app under its base; the expects and specs of each app)
+    \\       boink test [--host=native|web|blitz|dvui|macos|android] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [--flavor=check|release] [roc options] [app.roc]
+    \\       (the app's expects and the server file of Build.roc, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
+    \\       boink test --host=web --install-browser   (the browser of the web specs into boink's cache)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] --assets [--stdin <file of the sources of a plugin>]
+    \\       (the files that the plugins make, with no build. --stdin: with this text in place of the file, into .boink/<app>-open/)
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink emit|explain [--app=<app.roc> [--roc=<roc>]] [--out=<dir>] Route|Routes|routes/.../Page.boink ...
     \\       (the route tree of the app: `Route.roc`, the router template, a page or a layout with its names from the scan;
@@ -94,18 +128,23 @@ const usage =
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink explain --export [--json] [--app=<app.roc> [--roc=<roc>]] <file>
     \\       (also which content of the file is only in the exported HTML: `html`, or `live` with the reason)
-    \\       boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]
+    \\       boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]
     \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
-    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--notarize] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
+    \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
+    \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
-    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments to OUT)
+    \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments and indentation to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web [--axes=...]
     \\       boink dev [--host=web|blitz|macos|dvui|android|ios] [--device=ID] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--no-host-build] [build options] [app.roc] [-- app arguments]
+    \\       (a build stops after BOINK_DEV_SECONDS, 300 without it)
+    \\       boink ask [--host=H] [--yes=ID] [--limit=BYTES] APP.roc state [PATH]|picture FILE|pause|go|step [N]|tape start|tape save FILE
+    \\       boink ide listen|ask [--wait=SECONDS] GAME   (questions of a program to the IDE that has the folder GAME open)
     \\
     ;
 
@@ -124,9 +163,21 @@ const Ctx = struct {
     web: pluginm.Web = .{},
     /// `Build.roc` has the field `npm`: boink installs the packages of the app.
     build_npm: bool = false,
+    /// The `server` of the app's `Build.roc`: `boink build` and `boink check` build and check
+    /// its program too.
+    server: ?projectm.Server = null,
+    /// `boink build --server-opt=<roc option>`: the options of the server build.
+    server_opts: []const []const u8 = &.{},
+    /// The build of one app of a project (`projectCmd`): its site goes here, not to its own `Web`
+    /// directory, and the project builds the server.
+    project: ?*ProjectBuild = null,
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
+    /// A build of `boink dev`: the encoders of assets take less time, and the files are larger.
+    quick_assets: bool = false,
+    /// `boink check` and `boink test` take the assets of the last build, also of `boink dev`.
+    any_assets: bool = false,
     /// The stage is the app that a browser runs: gen leaves out what only a static render
     /// has (`gen.Options.output`).
     browser: bool = false,
@@ -140,11 +191,16 @@ const Ctx = struct {
     /// boink exits 3.
     no_build: bool = false,
     /// `--parts` (emit with `--app=`, the language server): stdout is the JSON object
-    /// `{"boink": <the plugin's text>, "map": <its map>}` in place of the module (PL1c).
+    /// `{"boink": <the plugin's text>, "kind": "boink" or "roc", "map": <its map>}` in place of the
+    /// module (PL1c).
     parts: bool = false,
     /// `--out=<dir>` (emit): write `<dir>/Foo.roc` and `<dir>/Foo.roc.map` for each
     /// `Foo.boink` instead of printing one module (test fixtures, tools).
     emit_out: ?[]const u8 = null,
+    /// `boink emit --app= --assets` (boink dev): run the plugins of `sources`, no template.
+    emit_assets: bool = false,
+    /// `emit --live` (`emitLive`).
+    emit_live: bool = false,
     /// `--route=page|layout`, `--route-params=<type>`, `--route-layouts=<name>:<Module>,...`
     /// (emit, explain): compile the file as a route file with these names (gen `Route`, RT2).
     /// The route scan (RT3) gives them for the files of `routes/`.
@@ -167,12 +223,21 @@ const Ctx = struct {
     near_name: bool = false,
     /// The lines of `devm.watch_file` of the app that is staged, of it and of its packages.
     watched: std.ArrayList([]const u8) = .empty,
-    /// The component files that the templates use (jsfile.zig), for `boink check`.
+    /// The component files that the templates use (jsfile.zig), from the app directory, for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
+    /// The stylesheets of the templates of this run (jsfile.zig), for `boink dev`.
+    sheets: std.ArrayList(jsfilem.Sheet) = .empty,
     /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
     npm: ?*pkgfilem.Store = null,
     /// The templates that compile are of a package with templates (GM1).
     in_package: bool = false,
+    /// The key path (`charts`, `charts/ui`) and the copy directory (from the app directory) of that
+    /// package, for its JS files (jsfile.zig `Place`); empty for the app.
+    pkg_key: []const u8 = "",
+    pkg_copy: []const u8 = "",
+    /// `roc` and the app directory, for the download of a URL package that is not in roc's
+    /// cache (`copiedPackages`); null: nothing is downloaded.
+    fetch: ?struct { roc: []const u8, app_dir: []const u8 } = null,
     /// `web` is that of `Build.roc`.
     web_known: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3), and its key
@@ -183,6 +248,11 @@ const Ctx = struct {
     /// What `transformClaimed` made last: the plugin's `.boink` text and its map text.
     claimed_boink: []const u8 = "",
     claimed_map: []const u8 = "",
+    /// What that text is.
+    claimed_kind: OutputKind = .boink,
+    claimed_data: pluginm.Data = .{},
+    /// The Roc modules that plugins made from their sources in this run (plugin_emit.zig).
+    emitted: []const plugin_emitm.Made = &.{},
     /// The text of the claimed file that it read.
     claimed_src: []const u8 = "",
     /// The claimed file's text when it is not the file's (`--stdin`).
@@ -198,6 +268,12 @@ const Ctx = struct {
     /// The site that this build writes: with `.export` its export program is built beside the wasm.
     site: ?*const SitePlan = null,
     exporting: ?Exporting = null,
+    /// The file that the message of a stopped roc names (limit.zig).
+    app: []const u8 = app_pathm.name,
+    /// The files that the crashes of this run name a line of (`crashFiles`).
+    told: []const made_report.Told = &.{},
+    /// Set for an app with a copy (`stage`).
+    one_job: ?OneJob = null,
     /// This build made its output, or found that it is as it has to be (rebuild.zig).
     made: bool = false,
     /// `--live` (boink's own): the pages are exported, and all of their content is in the wasm
@@ -225,10 +301,12 @@ pub fn main(init: std.process.Init) !u8 {
     const io = init.io;
     const args = try init.minimal.args.toSlice(a);
     var ctx: Ctx = .{ .a = a, .io = io, .env = init.environ_map };
+    limitm.init(io, init.environ_map);
     const code = run(&ctx, args) catch |e| blk: {
         try ctx.err.print(a, "boink: {s}\n", .{@errorName(e)});
         break :blk 2;
     };
+    limitm.end(io);
     flushErr(&ctx);
     return code;
 }
@@ -289,6 +367,16 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
                 ctx.exports = true;
                 continue;
             }
+            if (std.mem.eql(u8, x, "--assets") and std.mem.eql(u8, cmd, "emit")) {
+                ctx.emit_assets = true;
+                // As in the builds of `boink dev`, which share the store of the encoders.
+                ctx.quick_assets = true;
+                continue;
+            }
+            if (std.mem.eql(u8, x, "--live") and std.mem.eql(u8, cmd, "emit")) {
+                ctx.emit_live = true;
+                continue;
+            }
             if (std.mem.eql(u8, x, "--parts")) {
                 ctx.parts = true;
                 continue;
@@ -322,10 +410,15 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         }
         return fileCmd(ctx, cmd, rest.items);
     }
-    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
+    if (std.mem.eql(u8, cmd, "test")) return testCmd(ctx, args[2..]);
+    for ([_][]const u8{ "check", "build", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
+    if (std.mem.eql(u8, cmd, "roc")) return plainRoc(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "bundle")) {
+        if (try pkgbundlem.packageEntry(ctx.a, ctx.io, Io.Dir.cwd(), args[2..])) |entry| {
+            return pkgbundlem.main(ctx.a, ctx.io, ctx.env, entry, args[2..]);
+        }
         const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
         flushErr(ctx);
         return macappm.main(ctx.a, ctx.io, ctx.env, appOf(rest), rest);
@@ -346,6 +439,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     // Platform flavors (docs/BUILD_FLAVORS.md).
     if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
     if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    // A question to the game that `boink dev` runs.
+    if (std.mem.eql(u8, cmd, "ask")) return @import("ask.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    // Questions of atlas to the open IDE of a game.
+    if (std.mem.eql(u8, cmd, "ide")) return @import("ide.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     if (std.mem.eql(u8, cmd, "new")) return @import("new.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // `<script module>` to `<script public>` and the known names, in place (docs/SCRIPT_MODULE_DESIGN.md 6.1).
     if (std.mem.eql(u8, cmd, "migrate")) return @import("migrate.zig").main(ctx.a, ctx.io, args[2..]);
@@ -557,6 +654,7 @@ fn loadWeb(ctx: *Ctx) !bool {
         .app_dir = std.fs.path.dirname(app) orelse ".",
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -577,10 +675,12 @@ fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
     ctx.web_known = true;
     if (loaded.web.exports) ctx.exports = true;
     ctx.build_npm = loaded.npm != null;
+    ctx.server = loaded.server;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
 fn setApp(ctx: *Ctx, app: []const u8) void {
+    ctx.app = app;
     // A file that boink cannot read is no package: `emit --app=` takes its directory.
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
     if (!near.isPackage(src)) ctx.app_dir = std.fs.path.dirname(app) orelse ".";
@@ -595,6 +695,9 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
         break;
     };
     if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
+    if (ctx.emit_assets and args.len == 2) if (ctx.emit_app) |app| return emitAssets(ctx, app, null);
+    if (ctx.emit_assets and ctx.stdin and args.len == 3) if (ctx.emit_app) |app| return emitAssets(ctx, app, args[2]);
+    if (ctx.emit_live and args.len == 2) if (ctx.emit_app) |app| return emitLive(ctx, app);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink") and !isRoutesName(args[2])) return emitClaimed(ctx, app, args[2], .none);
         switch (try compileNamed(ctx, args[2], .none)) {
@@ -631,11 +734,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const name = std.fs.path.stem(app);
     ctx.record = false;
-    if (ctx.stdin) {
-        var buf: [64 << 10]u8 = undefined;
-        var in = Io.File.stdin().readerStreaming(ctx.io, &buf);
-        ctx.text = try in.interface.allocRemaining(ctx.a, .limited(16 << 20));
-    }
+    if (ctx.stdin) ctx.text = try readStdin(ctx);
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
@@ -644,6 +743,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
         .app_dir = app_dir,
         .name = name,
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -666,7 +766,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
                 const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
                 if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) return 1;
                 const r = try loadVirtual(ctx, dir, app_dir, t, mod, explain) orelse return 1;
-                try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
+                try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else if (ctx.claimed_kind == .roc) r.explain else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
                 return 0;
             };
             try ctx.err.print(ctx.a, "boink: no plugin of {s} claims {s}\n", .{ app, file });
@@ -675,12 +775,355 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     };
     const r = try transformClaimed(ctx, dir, app_dir, c, explain) orelse return 1;
     if (ctx.parts) {
-        const json = try std.json.Stringify.valueAlloc(ctx.a, .{ .boink = ctx.claimed_boink, .map = ctx.claimed_map, .module = c.module }, .{});
+        const json = try std.json.Stringify.valueAlloc(ctx.a, .{ .boink = ctx.claimed_boink, .kind = @tagName(ctx.claimed_kind), .map = ctx.claimed_map, .module = c.module }, .{});
         try Io.File.stdout().writeStreamingAll(ctx.io, json);
         return 0;
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
+    try Io.File.stdout().writeStreamingAll(ctx.io, if (explain == .none) r.roc else if (ctx.claimed_kind == .roc) r.explain else try withStatic(ctx, file, r.explain, explain == .json) orelse return 1);
     return 0;
+}
+
+/// The text that an editor has open.
+fn readStdin(ctx: *Ctx) ![]const u8 {
+    var buf: [64 << 10]u8 = undefined;
+    var in = Io.File.stdin().readerStreaming(ctx.io, &buf);
+    return in.interface.allocRemaining(ctx.a, .limited(16 << 20));
+}
+
+/// Where a stage keeps the hash of the modules that the plugins of `sources` made.
+const modules_record = "plugins/modules";
+
+fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u8 {
+    var h = FileHash.init(0);
+    for (made) |m| for ([_][]const u8{ m.name, if (m.value) |v| v.key else m.text }) |part| {
+        h.update(std.mem.asBytes(&part.len));
+        h.update(part);
+    };
+    return std.fmt.allocPrint(a, "{x:0>16}", .{h.final()});
+}
+
+/// `boink emit --app=app.roc --assets`: the files that the plugins of `app` make from their
+/// `sources`, into `.boink/<app>/assets/`, with no build. Exit 0: the app's modules are those of
+/// the last build but for their values (`plugin.Value`), so its program fits the new files and takes the new
+/// values. Exit 3: another change, so the app must be built, and stdout says why. Exit 1: after the messages of a plugin.
+/// `open` with `--stdin` (an editor): a file of the `sources`, as `Build.roc` would name it, whose text is stdin. The files
+/// go into `.boink/<app>-open/assets/`, so the app and its last build stay as they are, and the exit code is 0 or 1.
+fn emitAssets(ctx: *Ctx, app: []const u8, open: ?[]const u8) !u8 {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const name = std.fs.path.stem(app);
+    ctx.record = false;
+    if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        ctx.target = schemam.forApp(app_src);
+    } else |_| {}
+    const loaded = (try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc",
+        .app_dir = app_dir,
+        .name = name,
+        .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+        .build = true,
+    })) orelse return 1;
+    defer loaded.finish();
+    const stage_name = if (open == null) name else try textm.print(ctx.a, "{s}-open", .{name});
+    const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", stage_name });
+    try Io.Dir.cwd().createDirPath(ctx.io, dir);
+    const text: ?plugin_emitm.Open = if (open) |path| .{ .path = path, .bytes = try readStdin(ctx) } else null;
+    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets, .open = text }, loaded.plugins) orelse return 1;
+    if (open != null) return 0;
+    const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
+    if (!std.mem.eql(u8, built, try modulesHash(ctx.a, made))) return livePrint(ctx, "a module of a plugin changed");
+    for (made) |m| if (m.value) |value| {
+        const code = try giveValue(ctx, dir, app, m, value);
+        if (code != 0) return code;
+    };
+    return 0;
+}
+
+/// Write the value of the module `m` for the running app. The exit code of `emitAssets`.
+fn giveValue(ctx: *Ctx, dir: []const u8, app: []const u8, m: plugin_emitm.Made, value: pluginm.Value) !u8 {
+    const live = try livem.liveDir(ctx.a, dir);
+    const built = readText(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ live, m.name })) orelse return livePrint(ctx, "there is no build with the values of the plugins");
+    const asset = try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, value.file });
+    if (std.mem.eql(u8, built, m.text) and isEmpty(ctx, asset)) return 0;
+    var uses: livem.Uses = .{ .module = m.name, .name = value.name, .file = value.file, .taken = value.taken, .others_in_key = true };
+    const app_name = std.fs.path.stem(app);
+    var texts: std.ArrayList(livem.Text) = .empty;
+    try texts.append(ctx.a, try liveText(ctx, dir, app_name) orelse return livePrint(ctx, "there is no build of the app"));
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var i: usize = 0;
+    while (i < texts.items.len) : (i += 1) {
+        try uses.read(ctx.a, texts.items[i]);
+        for (try livem.imports(ctx.a, texts.items[i].code)) |mod| {
+            if (std.mem.eql(u8, mod, m.name) or (try seen.getOrPut(ctx.a, mod)).found_existing) continue;
+            try texts.append(ctx.a, try liveText(ctx, dir, mod) orelse continue);
+        }
+    }
+    if (try uses.problem(ctx.a)) |why| return if (uses.takes) livePrint(ctx, why) else livePrint(ctx, try textm.print(ctx.a, "the app does not take `{s}` while it runs", .{value.file}));
+    try writeIfChanged(ctx, asset, value.contents);
+    return 0;
+}
+
+/// The code of the module `mod` in the copy `dir` of the app, for livem.Uses.
+fn liveText(ctx: *Ctx, dir: []const u8, mod: []const u8) !?livem.Text {
+    const src = readText(ctx, try textm.print(ctx.a, "{s}/{s}.roc", .{ dir, mod })) orelse return null;
+    const map = try loadMap(ctx, try textm.print(ctx.a, "{s}/{s}.roc.map", .{ dir, mod }));
+    return try .of(ctx.a, try textm.print(ctx.a, "{s}.{s}", .{ mod, if (map == null) "roc" else "boink" }), src, map);
+}
+
+/// A build has the newest value of the module `mod`: its file is empty.
+fn startLive(ctx: *Ctx, dir: []const u8, mod: []const u8, data: pluginm.Data) !void {
+    const live = try livem.liveDir(ctx.a, dir);
+    try Io.Dir.cwd().createDirPath(ctx.io, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir }));
+    for ([_][]const u8{ data.file, data.quick.file }) |file| if (file.len > 0) {
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, file }), "");
+    };
+    try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.quick", .{ live, mod }), data.quick.key);
+    try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.names", .{ live, mod }), data.names);
+    // Its time is that of the build (`emitLive`).
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ live, try textm.print(ctx.a, "{s}.key", .{mod}) }), .data = data.key });
+}
+
+/// `boink emit --app=APP --live` (boink dev): after a change of files that plugins claim, the values
+/// of their modules (`plugin.Data`) for the running app. 0: it has the newest ones. 3: a build is
+/// needed, and stdout says why when the app takes values. 4: a value has a fault, which stderr tells.
+fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
+    const a = ctx.a;
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const name = std.fs.path.stem(app);
+    const dir = try std.fs.path.join(a, &.{ app_dir, ".boink", name });
+    const live = try livem.liveDir(a, dir);
+    ctx.record = false;
+    const roc = ctx.emit_roc orelse ctx.env.get("ROC") orelse "roc";
+    if (readText(ctx, app)) |app_src| ctx.target = schemam.forApp(app_src);
+    const loaded = (try runnerm.load(a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = app_dir,
+        .name = name,
+        .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+        .build = true,
+    })) orelse return 1;
+    defer loaded.finish();
+    ctx.plugins = loaded.plugins;
+    setBuild(ctx, loaded);
+    const Module = struct { roc: []const u8, data: pluginm.Data, changed: bool };
+    var made: std.StringHashMapUnmanaged(Module) = .empty;
+    var built: ?Io.Timestamp = null;
+    const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
+    for (claimed) |c| {
+        const r = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return 3;
+        // Not the module in `dir`: a `boink check` beside `boink dev` can have written the new one there.
+        const old = readText(ctx, try textm.print(a, "{s}/{s}.built", .{ live, c.module })) orelse return 3;
+        const data = if (ctx.claimed_kind == .roc) ctx.claimed_data else pluginm.Data{};
+        try made.put(a, c.module, .{ .roc = r.roc, .data = data, .changed = !std.mem.eql(u8, old, r.roc) });
+        if (data.name.len == 0) continue;
+        const key_path = try textm.print(a, "{s}/{s}.key", .{ live, c.module });
+        const key = readText(ctx, key_path) orelse return 3;
+        if (!std.mem.eql(u8, key, data.key)) return livePrint(ctx, try textm.print(a, "a type of {s} changed", .{c.rel}));
+        built = (try Io.Dir.cwd().statFile(ctx.io, key_path, .{})).mtime;
+    }
+    // A template that changed too. Routes are templates that this look does not find.
+    const since = built orelse return 3;
+    if (devm.hasRoutes(ctx.io, app_dir)) return 3;
+    var src_dir = try Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true });
+    defer src_dir.close(ctx.io);
+    var it = src_dir.iterate();
+    while (try it.next(ctx.io)) |e| if (e.kind != .directory and std.mem.endsWith(u8, e.name, ".boink")) {
+        if (devm.savedAt(try src_dir.statFile(ctx.io, e.name, .{})) > since.nanoseconds) return 3;
+    };
+    // The modules of the app. A module with a value is not read: only the value goes to the app.
+    // Another module that a plugin made reads a value only to check its own (live.zig).
+    const app_src = readText(ctx, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(app) })) orelse return 3;
+    var texts: std.ArrayList(livem.Text) = .empty;
+    try texts.append(a, try liveText(ctx, dir, name) orelse return 3);
+    var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+    // Whether each of `texts` is a module that a plugin made.
+    var of_plugins: std.ArrayList(bool) = .empty;
+    try of_plugins.append(a, false);
+    var i: usize = 0;
+    while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i].code)) |mod| {
+        if ((try seen.getOrPut(a, mod)).found_existing) continue;
+        if (made.get(mod)) |m| {
+            if (m.data.name.len > 0) continue;
+            if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}` at {s}", .{ mod, (try texts.items[i].find(a, try textm.print(a, "import {s}", .{mod}))) orelse texts.items[i].file }));
+        }
+        try texts.append(a, try liveText(ctx, dir, mod) orelse continue);
+        try of_plugins.append(a, made.contains(mod));
+    };
+    // A value that reads fewer changed modules comes first, so a wrong one is told with its own file, not with
+    // the file of a value that reads it.
+    const Valued = struct {
+        mod: []const u8,
+        changed: []const []const u8,
+        fn before(_: void, x: @This(), y: @This()) bool {
+            return x.changed.len < y.changed.len;
+        }
+    };
+    for (seen.keys()) |mod| {
+        const m = made.get(mod) orelse continue;
+        const names = readText(ctx, try textm.print(a, "{s}/{s}.names", .{ live, mod })) orelse "";
+        if (std.mem.eql(u8, names, m.data.names)) continue;
+        const word = try textm.print(a, "{s}.names", .{mod});
+        for (texts.items) |text| if (try text.find(a, word)) |at| return livePrint(ctx, try textm.print(a, "the app uses `{s}` at {s}", .{ word, at }));
+    }
+    var order: std.ArrayList(Valued) = .empty;
+    for (seen.keys()) |mod| {
+        const m = made.get(mod) orelse continue;
+        if (m.data.name.len > 0) try order.append(a, .{ .mod = mod, .changed = try changedOf(ctx, made, dir, mod) });
+    }
+    std.mem.sort(Valued, order.items, {}, Valued.before);
+    for (order.items) |valued| {
+        const mod = valued.mod;
+        const m = made.get(mod).?;
+        // Its own source tells more than the app.
+        for (claimed) |c| if (std.mem.eql(u8, c.module, mod)) {
+            ctx.app = try std.fs.path.join(a, &.{ ctx.app_dir orelse ".", c.rel });
+        };
+        var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
+        for (texts.items, of_plugins.items) |text, of_plugin| if (!of_plugin) try uses.read(a, text);
+        // The program, with the modules that the value needs.
+        var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
+        try needs.put(a, mod, {});
+        var k: usize = 0;
+        var changed = false;
+        // Another module of the value differs from that of the build.
+        var others = false;
+        while (k < needs.count()) : (k += 1) {
+            if (made.get(needs.keys()[k])) |x| {
+                changed = changed or x.changed;
+                others = others or (k > 0 and x.changed);
+            }
+            const file = try textm.print(a, "{s}.roc", .{needs.keys()[k]});
+            const text = if (made.get(needs.keys()[k])) |x| x.roc else readText(ctx, try std.fs.path.join(a, &.{ dir, file })) orelse continue;
+            try writeIfChanged(ctx, try std.fs.path.join(a, &.{ live, file }), text);
+            for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
+        }
+        const asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, m.data.file });
+        const quick = m.data.quick;
+        const quick_asset = try std.fs.path.join(a, &.{ live, sitem.assets_dir, quick.file });
+        const quick_key = try textm.print(a, "{s}/{s}.quick", .{ live, mod });
+        // The empty files stand for the value of the build, which this still is.
+        if (!changed and isEmpty(ctx, asset) and (quick.file.len == 0 or isEmpty(ctx, quick_asset))) continue;
+        if (try uses.problem(a)) |why| return if (uses.takes) livePrint(ctx, why) else 3;
+        if (quick.file.len > 0 and !others) if (readText(ctx, quick_key)) |last| if (std.mem.eql(u8, last, quick.key)) {
+            try writeIfChanged(ctx, quick_asset, quick.text);
+            continue;
+        };
+        if (try itemRows(ctx, live, mod, m.data.items, app_src, roc)) |rows| {
+            try writeIfChanged(ctx, asset, rows);
+            continue;
+        }
+        const program = try livem.withPackages(a, m.data.program, app_src) orelse return 3;
+        const path = try std.fs.path.join(a, &.{ live, "live.roc" });
+        try writeIfChanged(ctx, path, program);
+        var argv: std.ArrayList([]const u8) = .empty;
+        try argv.appendSlice(a, &.{ roc, "--no-color", path });
+        const res = try spawnAgain(ctx, &argv, 1) orelse return 3;
+        const bytes = (if (ranWhole(res)) try livem.bytesOf(a, res.stdout) else null) orelse {
+            const wrong = if (m.changed or valued.changed.len == 0) mod else valued.changed[0];
+            const rel = for (claimed) |c| {
+                if (std.mem.eql(u8, c.module, wrong)) break c.rel;
+            } else wrong;
+            // The build tells the other errors at their places.
+            const fault = try livem.faultOf(a, rel, try std.mem.concat(a, u8, &.{ res.stdout, res.stderr })) orelse return 3;
+            try Io.File.stderr().writeStreamingAll(ctx.io, fault);
+            return 4;
+        };
+        try writeIfChanged(ctx, asset, bytes);
+        if (quick.file.len > 0) try writeIfChanged(ctx, quick_asset, "");
+        // With a changed module below it, the value is more than its own source.
+        try writeIfChanged(ctx, quick_key, if (others) "" else quick.key);
+    }
+    return 0;
+}
+
+/// The bytes of the value of `mod` for the app, with a run of only the items that the store lacks (items.zig). `live`
+/// has the whole module and those that it imports, and has them again after it. Null: the whole module must run,
+/// because the value has no items, or a problem that only the whole module tells right.
+fn itemRows(ctx: *Ctx, live: []const u8, mod: []const u8, items: pluginm.Data.Items, app_src: []const u8, roc: []const u8) !?[]const u8 {
+    if (items.pieces.len == 0) return null;
+    const a = ctx.a;
+    const text = try livem.withPackages(a, items.program, app_src) orelse return null;
+    const module_path = try std.fs.path.resolve(a, &.{try textm.print(a, "{s}/{s}.roc", .{ live, mod })});
+    const base = try itemBase(ctx, live, module_path, text, roc) orelse return null;
+    const keys = try itemsm.Keys.of(a, base, items) orelse return null;
+    const store_path = try textm.print(a, "{s}/{s}.items", .{ live, mod });
+    var store = try itemsm.Store.read(a, readText(ctx, store_path) orelse "");
+    const missing = try itemsm.missing(a, store, keys);
+    if (missing.len == 0 and store.entries.contains(keys.parts)) return try itemsm.joined(a, items, store, keys);
+
+    const whole = readText(ctx, module_path) orelse return null;
+    const path = try std.fs.path.join(a, &.{ live, "live.roc" });
+    try writeIfChanged(ctx, path, try itemsm.program(a, items, text, missing) orelse return null);
+    try writeIfChanged(ctx, module_path, try itemsm.module(a, items, missing));
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ roc, "--no-color", path });
+    const res = try spawnAgain(ctx, &argv, 1);
+    try writeIfChanged(ctx, module_path, whole);
+    const done = res orelse return null;
+    if (!ranWhole(done)) return null;
+    const rows = try itemsm.printed(a, done.stdout, missing.len) orelse return null;
+    // A file that changed while roc read it: these rows are not those of the keys.
+    const after = try itemBase(ctx, live, module_path, text, roc) orelse return null;
+    if (!std.mem.eql(u8, &base.key(), &after.key())) return null;
+    for (missing, rows) |i, bytes| try store.entries.put(a, keys.items[i], bytes);
+    // A store that is half written has a wrong checksum. The next change then compiles all items.
+    try Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = store_path, .data = try store.write(a, keys) });
+    return try itemsm.joined(a, items, store, keys);
+}
+
+/// The hash of what all items of a module share: the compiler, the program `text`, and each file that they import. The
+/// module itself (`module_path`) is not in it, because the keys have its pieces. Null: one of them cannot be read.
+fn itemBase(ctx: *Ctx, live: []const u8, module_path: []const u8, text: []const u8, roc: []const u8) !?itemsm.Texts {
+    const a = ctx.a;
+    var base: itemsm.Texts = .{};
+    base.add(try itemsm.compiler(a, ctx.io, roc, try std.fs.path.join(a, &.{ live, "roc.id" })) orelse return null);
+    base.add(text);
+    for (try runnerm.allSources(a, ctx.io, live, text)) |f| {
+        if (std.mem.eql(u8, try std.fs.path.resolve(a, &.{f.path}), module_path)) continue;
+        base.add(f.name);
+        base.add(readText(ctx, f.path) orelse return null);
+    }
+    return base;
+}
+
+/// Whether a program of `emitLive` has no error. With an error in a definition that it does not reach, roc still runs it.
+fn ranWhole(res: std.process.RunResult) bool {
+    // 2: there are only warnings.
+    return res.term == .exited and (res.term.exited == 0 or res.term.exited == 2);
+}
+
+/// The changed modules of `made` that the module `mod` reads, itself with them, the nearest first.
+fn changedOf(ctx: *Ctx, made: anytype, dir: []const u8, mod: []const u8) ![]const []const u8 {
+    const a = ctx.a;
+    var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
+    try needs.put(a, mod, {});
+    var changed: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < needs.count()) : (i += 1) {
+        const at = needs.keys()[i];
+        const text = if (made.get(at)) |x| x.roc else readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, at })) orelse continue;
+        if (made.get(at)) |x| if (x.changed) try changed.append(a, at);
+        for (try livem.imports(a, text)) |x| try needs.put(a, x, {});
+    }
+    return changed.items;
+}
+
+fn isEmpty(ctx: *Ctx, path: []const u8) bool {
+    return if (readText(ctx, path)) |now| now.len == 0 else false;
+}
+
+fn livePrint(ctx: *Ctx, why: []const u8) !u8 {
+    try Io.File.stdout().writeStreamingAll(ctx.io, why);
+    return 3;
+}
+
+fn readText(ctx: *Ctx, path: []const u8) ?[]const u8 {
+    return Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(64 << 20)) catch null;
 }
 
 /// `boink explain` of `file` with the rows of static.zig after the others, when the app exports
@@ -704,6 +1147,7 @@ fn withStatic(ctx: *Ctx, file: []const u8, text: []const u8, json: bool) !?[]con
         .app_dir = app_dir,
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = pluginLimits(ctx),
         .env = ctx.env,
         .build = !ctx.no_build,
@@ -752,7 +1196,9 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
     defer ctx.text_only = false;
     ctx.text_only = true;
     var files: std.ArrayList(staticm.Source) = .empty;
-    for ((try boinkFiles(ctx, app_dir) orelse return null).items) |f| {
+    var modules: std.ArrayList([]const u8) = .empty;
+    for (ctx.emitted) |m| try modules.append(a, m.text);
+    for ((try pagesOf(ctx, app) orelse return null).items) |f| {
         const src = cwd.readFileAlloc(ctx.io, f, a, .limited(16 << 20)) catch |e| {
             try ctx.err.print(a, "boink: cannot read {s}: {s}\n", .{ f, @errorName(e) });
             return null;
@@ -774,6 +1220,10 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
             const said = ctx.err.items.len;
             _ = try transformClaimed(ctx, dir, app_dir, c, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
+            if (ctx.claimed_kind == .roc) {
+                try modules.append(a, ctx.claimed_boink);
+                continue;
+            }
             const up = try upstreamOf(ctx, c);
             const module = c.module;
             try files.append(a, .{
@@ -789,10 +1239,13 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
             const said = ctx.err.items.len;
             _ = try loadVirtual(ctx, dir, app_dir, t, mod, .none) orelse return null;
             ctx.err.shrinkRetainingCapacity(said);
+            if (ctx.claimed_kind == .roc) {
+                try modules.append(a, ctx.claimed_boink);
+                continue;
+            }
             try files.append(a, .{ .file = try std.fmt.allocPrint(a, "{s}.boink", .{mod}), .module = mod, .src = ctx.claimed_boink, .path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, mod }) });
         };
     }
-    var modules: std.ArrayList([]const u8) = .empty;
     var d = try cwd.openDir(ctx.io, app_dir, .{ .iterate = true });
     defer d.close(ctx.io);
     var it = d.iterate();
@@ -801,7 +1254,7 @@ fn staticApp(ctx: *Ctx, app: []const u8, file: []const u8, copy: ?[]const u8) !?
         if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
         const src = try d.readFileAlloc(ctx.io, e.name, a, .limited(64 << 20));
         // Another app of the directory is not in this one.
-        if (std.mem.startsWith(u8, src, "app ") or std.mem.indexOf(u8, src, "\napp [") != null) continue;
+        if (reachm.isApp(src)) continue;
         try modules.append(a, src);
     }
     var first: std.ArrayList(importsm.File) = .empty;
@@ -849,9 +1302,11 @@ fn staticsOf(ctx: *Ctx, key: []const u8, src: []const u8) !?gen.Static {
     return null;
 }
 
-/// The time limit of one plugin request: `BOINK_PLUGIN_TIMEOUT_MS`, else 10 s.
+/// The time limits of the plugin requests: `BOINK_PLUGIN_TIMEOUT_MS` for all, else those of `Limits`.
 fn pluginLimits(ctx: *Ctx) runnerm.Limits {
-    return .{ .time_ms = if (ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS")) |t| std.fmt.parseInt(i64, t, 10) catch 10_000 else 10_000 };
+    const text = ctx.env.get("BOINK_PLUGIN_TIMEOUT_MS") orelse return .{};
+    const ms = std.fmt.parseInt(i64, text, 10) catch return .{};
+    return .{ .time_ms = ms, .batch_time_ms = ms };
 }
 
 /// The claims of `ctx.plugins` as a table; null after a message: two plugins of one name or
@@ -922,6 +1377,31 @@ fn boinkFiles(ctx: *Ctx, dir_path: []const u8) !?std.ArrayList([]const u8) {
     }
     sortm.texts(files.items);
     return files;
+}
+
+/// The `.boink` files of the directory of `app`, sorted, without those that only another program there uses
+/// (reach.zig). The directory of a site with routes has all of them.
+fn pagesOf(ctx: *Ctx, app: []const u8) !?std.ArrayList([]const u8) {
+    const app_dir = std.fs.path.dirname(app) orelse ".";
+    const all = try boinkFiles(ctx, app_dir) orelse return null;
+    const app_src = readText(ctx, app) orelse return all;
+    if (all.items.len == 0 or devm.hasRoutes(ctx.io, app_dir)) return all;
+    var others: std.ArrayList([]const u8) = .empty;
+    var files: std.ArrayList(reachm.File) = .empty;
+    var dir = try Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        const is_roc = std.mem.endsWith(u8, e.name, ".roc");
+        if (!(e.kind == .file or e.kind == .sym_link) or !(is_roc or std.mem.endsWith(u8, e.name, ".boink"))) continue;
+        if (std.mem.eql(u8, e.name, runnerm.build_file) or std.mem.eql(u8, e.name, std.fs.path.basename(app))) continue;
+        const src = readText(ctx, try std.fs.path.join(ctx.a, &.{ app_dir, e.name })) orelse continue;
+        if (is_roc and reachm.isApp(src)) try others.append(ctx.a, src) else try files.append(ctx.a, .{ .module = try ctx.a.dupe(u8, std.fs.path.stem(e.name)), .src = src });
+    }
+    if (others.items.len == 0) return all;
+    var out: std.ArrayList([]const u8) = .empty;
+    for (all.items) |f| if (!try reachm.isForeign(ctx.a, app_src, others.items, files.items, std.fs.path.stem(f))) try out.append(ctx.a, f);
+    return out;
 }
 
 fn sameFile(ctx: *Ctx, path: []const u8, data: []const u8) !bool {
@@ -1001,6 +1481,20 @@ fn writeNpmList(ctx: *Ctx, dir: []const u8) !bool {
     return true;
 }
 
+/// The component stylesheets of a build, a line for each: the file that the site takes, a tab and the
+/// file that the author edits. `boink dev` watches them (dev.zig `watchOf`).
+fn writeSheetList(ctx: *Ctx, dir: []const u8) !bool {
+    const path = try std.fs.path.join(ctx.a, &.{ dir, devm.css_file });
+    var text: std.ArrayList(u8) = .empty;
+    for (ctx.sheets.items) |x| try text.appendSlice(ctx.a, try bundlem.cat(ctx.a, &.{ x.copy, "\t", x.source, "\n" }));
+    if (text.items.len == 0) {
+        Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+        return false;
+    }
+    try writeIfChanged(ctx, path, text.items);
+    return true;
+}
+
 /// `boink site`: the files of packages that the templates named in the build of the wasm. False after a
 /// message.
 fn readNpmList(ctx: *Ctx, app_dir: []const u8, name: []const u8, dev: bool) !bool {
@@ -1052,7 +1546,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .from = key, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .from = key, .package = ctx.pkg_key, .copy_dir = ctx.pkg_copy, .used = &ctx.js_files, .sheets = &ctx.sheets }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1130,21 +1624,47 @@ const Stage = struct {
     cwd: []const u8,
     /// Generated modules: `Foo.roc`, `lib/ui/Card.roc` -> the `.boink` path as the user names it.
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
-    /// The copies of the local packages with templates that this copy's header names (GM1),
+    /// The Roc modules that plugins made: `Foo.roc` -> who made it.
+    made: std.StringHashMapUnmanaged(RocModule) = .empty,
+    /// The copies of the packages that this copy's header names (GM1, jsfx.zig),
     /// each in `<this copy>/_pkg/<key>/`: roc's report names their files too.
     pkgs: []const Stage = &.{},
 };
 
-/// A package of the app header by a relative path whose directory holds `.boink` files
-/// (GM1), or reaches one by its imports: boink copies it like the app, and the app copy names the package's copy.
-const LocalPkg = struct { key: []const u8, path: []const u8, dir: []const u8 };
+/// A Roc module that a plugin made as it is, with no template.
+const RocModule = struct {
+    plugin: []const u8,
+    /// The claimed file; "": the plugin made it from its sources, or it is a virtual module.
+    file: []const u8 = "",
+};
+
+/// Who has the module `roc_name` of the copy so far, for a message. Null: nobody.
+fn moduleOwner(ctx: *Ctx, st: *const Stage, roc_name: []const u8) !?[]const u8 {
+    if (st.boink.get(roc_name)) |file| return file;
+    if (st.made.get(roc_name)) |m| return if (m.file.len > 0) m.file else try std.fmt.allocPrint(ctx.a, "a module of the plugin `{s}`", .{m.plugin});
+    // The router's module, which no file has (RT3).
+    if (ctx.routes != null and std.mem.eql(u8, roc_name, routesm.route_module ++ ".roc")) return "routes/";
+    return null;
+}
+
+/// The path of the app's own `Foo.roc`, as messages have it. Null when there is none.
+fn ownModule(ctx: *Ctx, app_dir: []const u8, roc_name: []const u8) !?[]const u8 {
+    const path = try foldersm.shown(ctx.a, app_dir, roc_name);
+    Io.Dir.cwd().access(ctx.io, path, .{}) catch return null;
+    return path;
+}
+
+/// A package of the app header, by a relative path or a URL, that has `.boink` files (GM1)
+/// or modules with JS effects, in its directory or where its imports lead (jsfx.zig): boink copies it like the app, and the app
+/// copy names the package's copy.
+/// `path` is the header's string, `dir` the package's files (a URL package: in roc's cache),
+/// `main` the file that its header entry means.
+const CopiedPkg = struct { key: []const u8, path: []const u8, dir: []const u8, main: []const u8 };
 
 /// How deep local packages with templates may nest (a package that names a package ...).
 const max_pkg_depth = 8;
 
-/// The directory of the packages in a copy. No import can name a directory that starts with `_`, so no
-/// module of the app is in it.
-const pkg_dir = "_pkg";
+const pkg_dir = jsfilem.packages_dir;
 
 /// Where `stageAt` writes a package's copy (GM1): inside the copy of the module that names it.
 const PkgAt = struct {
@@ -1158,35 +1678,150 @@ const PkgAt = struct {
     chain: []const []const u8,
 };
 
-/// The local packages with templates of an app or package header (not the platform; no URL).
-fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const LocalPkg {
-    var out: std.ArrayList(LocalPkg) = .empty;
-    const h = headerRecord(app_src) orelse return out.items;
+/// One `key: "value"` of an app or package header; `at` is the offset of the value.
+const HeaderEntry = struct { key: []const u8, value: []const u8, at: usize, platform: bool };
+
+/// The string entries of an app or package header.
+fn headerEntries(a: std.mem.Allocator, src: []const u8) ![]const HeaderEntry {
+    var out: std.ArrayList(HeaderEntry) = .empty;
+    const h = headerRecord(src) orelse return out.items;
     var p = h[0];
-    while (std.mem.indexOfScalarPos(u8, app_src, p, '"')) |q0| {
+    while (std.mem.indexOfScalarPos(u8, src, p, '"')) |q0| {
         if (q0 >= h[1]) break;
-        const q1 = std.mem.indexOfScalarPos(u8, app_src, q0 + 1, '"') orelse break;
+        const q1 = std.mem.indexOfScalarPos(u8, src, q0 + 1, '"') orelse break;
         p = q1 + 1;
-        const path = app_src[q0 + 1 .. q1];
-        const before = std.mem.trimEnd(u8, app_src[h[0]..q0], " \t");
-        if (std.mem.endsWith(u8, before, "platform")) continue;
+        var before = std.mem.trimEnd(u8, src[h[0]..q0], " \t");
+        const platform = std.mem.endsWith(u8, before, "platform");
+        if (platform) before = std.mem.trimEnd(u8, before[0 .. before.len - "platform".len], " \t");
         if (!std.mem.endsWith(u8, before, ":")) continue;
         const kb = std.mem.trimEnd(u8, before[0 .. before.len - 1], " \t");
         var k0 = kb.len;
         while (k0 > 0 and isIdent(kb[k0 - 1])) k0 -= 1;
         const key = kb[k0..];
         if (key.len == 0) continue;
-        if (std.mem.indexOf(u8, path, "://") != null or std.fs.path.isAbsolute(path) or !std.mem.endsWith(u8, path, ".roc")) continue;
-        const dir = try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(path) orelse "." });
-        var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
-        defer d.close(ctx.io);
-        var it = d.iterate();
-        const has_templates = while (try it.next(ctx.io)) |e| {
-            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) break true;
-        } else try importsm.reachesTemplate(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, path }));
-        if (has_templates) try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
+        try out.append(a, .{ .key = key, .value = src[q0 + 1 .. q1], .at = q0, .platform = platform });
     }
     return out.items;
+}
+
+/// The directory of the URL package `url` in roc's package cache, downloaded first when
+/// `ctx.fetch` allows it; null when it is not there (roc then says why).
+fn urlPackageDir(ctx: *Ctx, url: []const u8) !?[]const u8 {
+    if (ctx.fetch) |f| return switch (try stagem.cached(ctx.a, ctx.io, ctx.env, f.roc, f.app_dir, url, .package)) {
+        .dir => |d| d,
+        .none, .fail => null,
+    };
+    const hash = stagem.urlHash(url) orelse return null;
+    return stagem.cacheDir(ctx.a, ctx.env, hash);
+}
+
+/// The packages of an app or package header (not the platform) that boink copies.
+fn copiedPackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const CopiedPkg {
+    var out: std.ArrayList(CopiedPkg) = .empty;
+    for (try headerEntries(ctx.a, app_src)) |e| {
+        if (e.platform) continue;
+        const url = stagem.isUrl(e.value);
+        if (!url and (std.fs.path.isAbsolute(e.value) or !std.mem.endsWith(u8, e.value, ".roc"))) continue;
+        const dir = if (url)
+            try urlPackageDir(ctx, e.value) orelse continue
+        else
+            try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(e.value) orelse "." });
+        const main_file = if (url) "main.roc" else std.fs.path.basename(e.value);
+        if (!try jsfxm.isCopiedPackage(ctx.a, ctx.io, dir, main_file)) continue;
+        try out.append(ctx.a, .{ .key = e.key, .path = e.value, .dir = dir, .main = main_file });
+    }
+    return out.items;
+}
+
+const PkgCheck = struct { found: bool = false, failed: bool = false };
+
+/// Before roc runs, over the app's copied packages and theirs: CORE MISMATCH (a
+/// package names another `core` than the app) and PACKAGE BOINK (a package is for a later
+/// boink, a warning).
+fn checkPackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) !PkgCheck {
+    var result: PkgCheck = .{};
+    const app_core = for (try headerEntries(ctx.a, app_src)) |e| {
+        if (std.mem.eql(u8, e.key, "core")) break e.value;
+    } else null;
+    var todo: std.ArrayList(struct { dir: []const u8, src: []const u8 }) = .empty;
+    try todo.append(ctx.a, .{ .dir = app_dir, .src = app_src });
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    while (todo.pop()) |t| for (try copiedPackages(ctx, t.dir, t.src)) |pk| {
+        result.found = true;
+        if ((try seen.getOrPut(ctx.a, pk.dir)).found_existing) continue;
+        const main_path = try std.fs.path.join(ctx.a, &.{ pk.dir, pk.main });
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, main_path, ctx.a, .limited(16 << 20)) catch continue;
+        try todo.append(ctx.a, .{ .dir = pk.dir, .src = src });
+        try checkPackageBoink(ctx, pk);
+        const want = app_core orelse continue;
+        for (try headerEntries(ctx.a, src)) |e| {
+            if (!std.mem.eql(u8, e.key, "core") or try sameCore(ctx, app_dir, want, pk.dir, e.value)) continue;
+            var d: diagm.Diag = .{ .gpa = ctx.a, .file = main_path, .src = src };
+            switch (d.report(e.at, "CORE MISMATCH", "the package `{s}` names core `{s}`, the app names `{s}`: two cores give type errors. Use one release.", .{ pk.key, e.value, want })) {
+                error.Reported => {},
+                error.OutOfMemory => return error.OutOfMemory,
+            }
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            result.failed = true;
+        }
+    };
+    return result;
+}
+
+/// The `core` of the app and of a package are one: the same URL, or paths to one file.
+fn sameCore(ctx: *Ctx, app_dir: []const u8, app_core: []const u8, package_dir: []const u8, pkg_core: []const u8) !bool {
+    if (stagem.isUrl(app_core) or stagem.isUrl(pkg_core)) return std.mem.eql(u8, app_core, pkg_core);
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const app_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, app_dir, app_core });
+    const pkg_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, package_dir, pkg_core });
+    return std.mem.eql(u8, app_abs, pkg_abs);
+}
+
+/// PACKAGE BOINK: the package's `package.toml` asks for a later boink than this one.
+fn checkPackageBoink(ctx: *Ctx, pk: CopiedPkg) !void {
+    const path = try std.fs.path.join(ctx.a, &.{ pk.dir, "package.toml" });
+    const toml = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 16)) catch return;
+    const min = minBoink(toml) orelse return;
+    const wanted = std.SemanticVersion.parse(min.version) catch return;
+    // A build of boink without a release version ("dev") is never older.
+    const own = std.SemanticVersion.parse(gen.version) catch return;
+    if (own.order(wanted) != .lt) return;
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = toml };
+    try d.warn(min.at, "PACKAGE BOINK", "the package `{s}` is for boink {s} or later; this is boink {s}.", .{ pk.key, min.version, gen.version });
+    try ctx.err.appendSlice(ctx.a, d.out.items);
+}
+
+/// The top-level key `boink = "<version>"` of a package.toml, with the offset of its line.
+/// Lines of multi-line strings and of tables are not it.
+fn minBoink(toml: []const u8) ?struct { version: []const u8, at: usize } {
+    var lines = std.mem.splitScalar(u8, toml, '\n');
+    var quote: ?[]const u8 = null;
+    while (lines.next()) |line| {
+        if (quote) |q| {
+            if (std.mem.indexOf(u8, line, q) != null) quote = null;
+            continue;
+        }
+        const t = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, t, "[")) return null;
+        for ([_][]const u8{ "'''", "\"\"\"" }) |q| {
+            if (std.mem.count(u8, t, q) == 1) quote = q;
+        }
+        if (!std.mem.startsWith(u8, t, "boink")) continue;
+        var rest = std.mem.trimStart(u8, t["boink".len..], " \t");
+        if (!std.mem.startsWith(u8, rest, "=")) continue;
+        rest = std.mem.trimStart(u8, rest[1..], " \t");
+        if (rest.len < 2 or (rest[0] != '"' and rest[0] != '\'')) return null;
+        const end = std.mem.indexOfScalarPos(u8, rest, 1, rest[0]) orelse return null;
+        return .{ .version = rest[1..end], .at = @intFromPtr(line.ptr) - @intFromPtr(toml.ptr) };
+    }
+    return null;
+}
+
+test "minBoink: the top-level key, not a line of a multi-line string or of a table" {
+    try std.testing.expectEqualStrings("0.0.11", minBoink("description = \"x\"\nboink = \"0.0.11\" # later\n").?.version);
+    try std.testing.expect(minBoink("examples = '''\nboink = \"9.0.0\"\n'''\n") == null);
+    try std.testing.expect(minBoink("[x]\nboink = \"9.0.0\"\n") == null);
+    try std.testing.expect(minBoink("boinks = \"9.0.0\"\n") == null);
 }
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
@@ -1244,6 +1879,24 @@ fn dvuiOps(a: std.mem.Allocator, src: []const u8, st: *const Stage, pkgs: []cons
     } else false;
     if (!ours) return "";
     return std.fmt.allocPrint(a, "ops: {s}.ops", .{mod});
+}
+
+/// A module that draws a code editor: a template with `<code_editor>`, or Roc that calls `Dvui.code_editor`.
+fn drawsEditor(text: []const u8) bool {
+    return std.mem.indexOf(u8, text, "\"code_editor\"") != null or std.mem.indexOf(u8, text, "Dvui.code_editor(") != null;
+}
+
+/// A module of the copy `st` of a package, or of a package in it, draws a code editor.
+fn packageDrawsEditor(ctx: *Ctx, st: *const Stage) !bool {
+    var dir = try Io.Dir.cwd().openDir(ctx.io, st.abs, .{ .iterate = true });
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    while (try it.next(ctx.io)) |e| {
+        if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".roc")) continue;
+        if (drawsEditor(try dir.readFileAlloc(ctx.io, e.name, ctx.a, .limited(64 << 20)))) return true;
+    }
+    for (st.pkgs) |*p| if (try packageDrawsEditor(ctx, p)) return true;
+    return false;
 }
 
 /// The platforms whose dev build is `dev: {}` in the app copy; the web's is the dev flavor.
@@ -1417,7 +2070,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
     // To a file: nobody reads a pipe while roc makes the wasm.
     const out = try cwd.createFile(ctx.io, log, .{});
     defer out.close(ctx.io);
-    const child = std.process.spawn(ctx.io, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = out }, .stderr = .{ .file = out } }) catch |e| {
+    const child = limitm.spawn(ctx.io, .{ .kind = .boink, .name = "the build of the export program", .file = plan.app }, .{ .argv = argv.items, .stdin = .ignore, .stdout = .{ .file = out }, .stderr = .{ .file = out } }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
         return false;
     };
@@ -1429,7 +2082,7 @@ fn startExport(ctx: *Ctx, plan: *const SitePlan, roc: []const u8) !bool {
 fn endExport(ctx: *Ctx, tell: bool) !?Exporting {
     var x = ctx.exporting orelse return null;
     ctx.exporting = null;
-    const term = try x.child.wait(ctx.io);
+    const term = try limitm.wait(ctx.io, &x.child);
     // roc exits 2 when it only warns; the build of the wasm has the same warnings.
     if (term == .exited and (term.exited == 0 or term.exited == 2)) if (Io.Dir.cwd().access(ctx.io, x.exe, .{})) |_| return x else |_| {};
     if (tell) {
@@ -1454,12 +2107,24 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     // `--url-scheme=NAME` (RT13) is boink's: roc never sees it; the registration file follows
     // a build that made the executable.
     var scheme: ?[]const u8 = null;
+    var server_opts: std.ArrayList([]const u8) = .empty;
     var kept: std.ArrayList([:0]const u8) = .empty;
     for (all_args) |x| {
         if (std.mem.startsWith(u8, x, "--url-scheme=")) {
             scheme = x["--url-scheme=".len..];
+        } else if (std.mem.startsWith(u8, x, "--server-opt=")) {
+            try server_opts.append(ctx.a, x["--server-opt=".len..]);
         } else try kept.append(ctx.a, x);
     }
+    if (server_opts.items.len > 0 and !std.mem.eql(u8, sub, "build")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt is an option of boink build (the build of the app's server)\n", .{});
+        return 2;
+    }
+    for (server_opts.items) |o| if (!std.mem.startsWith(u8, o, "-")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt={s}: give a roc option, such as --server-opt=--opt=size\n", .{o});
+        return 2;
+    };
+    ctx.server_opts = server_opts.items;
     if (scheme != null and !std.mem.eql(u8, sub, "build")) {
         try ctx.err.print(ctx.a, "boink: --url-scheme is an option of boink build (the registration of the app's executable)\n", .{});
         return 2;
@@ -1468,6 +2133,17 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
         try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ s, why });
         return 2;
     };
+    if (std.mem.eql(u8, sub, "build") or std.mem.eql(u8, sub, "check")) {
+        if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), sub, appArg(kept.items))) |found| {
+            if (scheme != null) {
+                try ctx.err.print(ctx.a, "boink: --url-scheme is an option of the build of one desktop app, not of a project\n", .{});
+                return 2;
+            }
+            try ctx.err.appendSlice(ctx.a, found.line);
+            flushErr(ctx);
+            return projectCmd(ctx, sub, found.path, kept.items);
+        }
+    }
     const args = try withApp(ctx, sub, kept.items) orelse return 2;
     const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
     const app_path = appOf(args);
@@ -1494,6 +2170,122 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     const code = try rocCmdBuild(ctx, sub, run_args.items);
     if (code != 0 and code != 2) return code;
     return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
+}
+
+/// `boink test`: the app's `expect`s (`roc test` on the staged copy), then its specs on one host
+/// (spectest.zig). The server file of `Build.roc` is checked after the `expect`s. A failed `roc
+/// test` or server check ends it before the specs. The exit code: the specs' when
+/// they do not pass, else roc's (2: it only warned). In a project of many apps, each app
+/// (`testProject`).
+fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
+    const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
+    if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), "test", appArg(parsed.rest))) |found| {
+        try ctx.err.appendSlice(ctx.a, found.line);
+        flushErr(ctx);
+        return testProject(ctx, found.path, parsed);
+    }
+    const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    var opts = parsed.opts;
+    if (!opts.host_given) opts.host = defaultHostOf(ctx, appOf(args));
+    if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+    if (opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    return testApp(ctx, args, opts, null);
+}
+
+fn defaultHostOf(ctx: *Ctx, app: []const u8) spectestm.Host {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+    return spectestm.defaultHost(src);
+}
+
+/// Whether `host` cannot run specs here, after the reason.
+fn hostRefused(ctx: *Ctx, host: spectestm.Host) !bool {
+    const why = try spectestm.refusal(ctx.a, host) orelse return false;
+    try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
+    return true;
+}
+
+/// The `expect`s and the specs of the app of `args` on `opts.host`. `server`: that of its
+/// project; null: the app's own `Build.roc` names it.
+fn testApp(ctx: *Ctx, args: []const [:0]const u8, opts: spectestm.Options, server: ?spectestm.ProjectServer) !u8 {
+    var expects: u8 = 0;
+    if (opts.run_expects) {
+        // The server file of `Build.roc` is checked too (web-tooling 3.1.6).
+        expects = try checkServer(ctx, args, try rocCmdRun(ctx, "test", args));
+        flushErr(ctx);
+        if (expects != 0 and expects != 2) return expects;
+        if (!opts.run_specs) return expects;
+        // The builds of the specs are child processes, which stage the same app.
+        try stageUnlock(ctx.io);
+    }
+    const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = rocOfArgs(ctx, args), .app = appOf(args), .server = server }, opts);
+    return if (specs != 0) specs else expects;
+}
+
+/// The roc of `--roc=`, else `ROC`, else `roc`.
+fn rocOfArgs(ctx: *Ctx, args: []const [:0]const u8) []const u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| if (std.mem.startsWith(u8, x, "--roc=")) {
+        roc = x["--roc=".len..];
+    };
+    return roc;
+}
+
+/// `boink test` of the project of `build_path` (web-tooling 3.4.2): the `expect`s and the specs of
+/// each app in list order, each on its own default host unless `--host` names one, then a check of
+/// the project's server. Every app runs; the exit code is the worst.
+fn testProject(ctx: *Ctx, build_path: []const u8, parsed: spectestm.Parsed) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    var roc_args: std.ArrayList([:0]const u8) = .empty;
+    for (parsed.rest) |x| if (!std.mem.eql(u8, x, build_path)) try roc_args.append(ctx.a, x);
+    const opts = parsed.opts;
+    if (opts.host_given and opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    const plan = try projectPlan(ctx, rocOfArgs(ctx, roc_args.items), build_path) orelse return 1;
+    flushErr(ctx);
+    const server: ?spectestm.ProjectServer = if (plan.server) |want| .{ .dir = dir, .want = want } else null;
+
+    var worst: u8 = 0;
+    var matched = false;
+    for (plan.apps) |app| {
+        const path = try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0);
+        if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+        var app_opts = opts;
+        if (!opts.host_given) app_opts.host = defaultHostOf(ctx, path);
+        // `--spec` picks specs across the apps: an app with no match runs its `expect`s only.
+        if (opts.spec_glob != null and opts.run_specs) {
+            if (try spectestm.count(ctx.a, ctx.io, path, app_opts) > 0) matched = true else app_opts.run_specs = false;
+        }
+        if (!app_opts.run_specs and !app_opts.run_expects) continue;
+        if (app_opts.run_specs and try hostRefused(ctx, app_opts.host)) return 2;
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "app: {s}\n", .{app.path}));
+        var args: std.ArrayList([:0]const u8) = .empty;
+        try args.appendSlice(ctx.a, roc_args.items);
+        try args.append(ctx.a, path);
+        var built: ProjectBuild = .{};
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        const code = try testApp(&app_ctx, args.items, app_opts, server);
+        flushErr(&app_ctx);
+        try stageUnlock(ctx.io);
+        worst = worseExit(worst, code);
+    }
+    if (opts.spec_glob) |g| if (opts.run_specs and !matched) {
+        try ctx.err.print(ctx.a, "boink test: no spec of an app matches --spec={s}\n", .{g});
+        return 2;
+    };
+    if (opts.run_expects) if (plan.server) |want| {
+        const code = try serverCommand(ctx, "check", roc_args.items, &.{try std.fs.path.join(ctx.a, &.{ dir, want.file })});
+        worst = worseExit(worst, code);
+    };
+    return worst;
+}
+
+/// The worse of two exit codes: a failure is worse than 2 (warnings only), and 2 than 0.
+fn worseExit(a: u8, b: u8) u8 {
+    const rank = struct {
+        fn of(code: u8) u8 {
+            return if (code == 0) 0 else if (code == 2) 1 else 2;
+        }
+    };
+    return if (rank.of(b) > rank.of(a)) b else a;
 }
 
 /// `args` with an app file: as they are when they name one, else with the default of the working
@@ -1525,6 +2317,33 @@ fn outputArg(args: []const [:0]const u8) ?[]const u8 {
         if ((std.mem.eql(u8, x, "--output") or std.mem.eql(u8, x, "-o")) and k + 1 < args.len) return args[k + 1];
     }
     return null;
+}
+
+/// The program that `boink build` made: `--output`, else the app's stem in the current
+/// directory, as roc names it.
+fn programPath(ctx: *Ctx, args: []const [:0]const u8) ![]const u8 {
+    const stem = std.fs.path.stem(appOf(args));
+    const exe = outputArg(args) orelse return stem;
+    return if (std.mem.endsWith(u8, exe, "/")) try std.fs.path.join(ctx.a, &.{ exe, stem }) else exe;
+}
+
+/// False, with the reason on stderr, when the program at `path` uses a service without its
+/// grant, or one that `platform` cannot run (grants.zig). True when there is no such file.
+fn grantsAllow(ctx: *Ctx, path: []const u8, platform: grantsm.Platform) !bool {
+    const program = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 30)) catch return true;
+    const set = grantsm.scan(program);
+    const why = grantsm.refused(set, platform) orelse grantsm.missing(set) orelse return true;
+    try ctx.err.print(ctx.a, "boink: {s}\n", .{why});
+    flushErr(ctx);
+    return false;
+}
+
+/// `code` of a `boink build` that writes no site, or 1 when its program fails `grantsAllow`.
+fn checkProgramGrants(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch return code;
+    const platform: grantsm.Platform = if (sitem.isWeb(src)) .web else .native;
+    return if (try grantsAllow(ctx, try programPath(ctx, args), platform)) code else 1;
 }
 
 /// The registration file of `--url-scheme` next to the executable `exe_path` (RT13,
@@ -1565,13 +2384,14 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 }
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    if (std.mem.eql(u8, sub, "check")) return checkServer(ctx, args, try rocCmdRun(ctx, sub, args));
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return shipNotices(ctx, args, code);
+        if (try dvuiGpu(ctx, args)) |code| return nativeFiles(ctx, args, try checkProgramGrants(ctx, args, code));
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return shipNotices(ctx, args, try macosGpu(ctx, args, code));
+        return nativeFiles(ctx, args, try macosGpu(ctx, args, try checkProgramGrants(ctx, args, code)));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -1586,9 +2406,220 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         _ = try endExport(ctx, false);
         return if (code == 0 or code == 2) 1 else code;
     }
+    if (!try grantsAllow(ctx, plan.wasm, .web)) {
+        _ = try endExport(ctx, false);
+        return 1;
+    }
     // `boink dev` writes the pages next (`boink site --dev`).
     if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
-    return try writeSite(ctx, plan, code);
+    return buildServer(ctx, plan, try writeSite(ctx, plan, code));
+}
+
+/// The apps of a project that `boink build` built, and the path in `apps` of the one that builds.
+const ProjectBuild = struct {
+    apps: std.ArrayList(sitem.ProjectApp) = .empty,
+    current: []const u8 = "",
+};
+
+/// `boink build` and `boink check` of a project (web-tooling 3.4.2): the `Build.roc` at `build_path`
+/// names `apps`. Each app builds (or checks) in list order, one at a time, as `boink build <app>` would,
+/// with the roc options of `args`. `build` then writes their sites as one, each under its base (site.zig
+/// `mergeProject`), into the project's `Web` directory, and builds the project's server. `check` checks
+/// the server.
+fn projectCmd(ctx: *Ctx, sub: []const u8, build_path: []const u8, args: []const [:0]const u8) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    // The options of each app: all of the arguments but the project file.
+    var opts: std.ArrayList([:0]const u8) = .empty;
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| {
+        if (std.mem.eql(u8, x, build_path)) continue;
+        if (std.mem.startsWith(u8, x, "--roc=")) roc = x["--roc=".len..];
+        const site_option = std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export") or std.mem.eql(u8, x, "--dev-keep");
+        if (site_option) {
+            try ctx.err.print(ctx.a, "boink {s}: `{s}` is an option of one app; a project writes the site of all of its apps (GUIDE, Many apps in one project)\n", .{ sub, x });
+            return 2;
+        }
+        try opts.append(ctx.a, x);
+    }
+    const plan = try projectPlan(ctx, roc, build_path) orelse return 1;
+    flushErr(ctx);
+
+    var built: ProjectBuild = .{};
+    var worst: u8 = 0;
+    for (plan.apps) |app| {
+        // Each app has a context of its own, as a `boink build <app>` of its own has.
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        built.current = app.path;
+        var app_args: std.ArrayList([:0]const u8) = .empty;
+        try app_args.appendSlice(ctx.a, opts.items);
+        try app_args.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0));
+        const code = try rocCmdBuild(&app_ctx, sub, app_args.items);
+        flushErr(&app_ctx);
+        try stageUnlock(ctx.io);
+        if (code != 0 and code != 2) return code;
+        worst = @max(worst, code);
+    }
+    if (std.mem.eql(u8, sub, "check")) {
+        const server = plan.server orelse return worst;
+        const code = try serverCommand(ctx, "check", opts.items, &.{try std.fs.path.join(ctx.a, &.{ dir, server.file })});
+        return if (code != 0) code else worst;
+    }
+
+    const made = try sitem.mergeProject(ctx.a, ctx.io, .{ .dir = dir, .site_path = plan.web.path, .apps = built.apps.items });
+    try ctx.err.appendSlice(ctx.a, made.messages);
+    if (made.errors > 0) return 1;
+    try writeOutput(ctx, dir, plan.web.path, project_name, made.files);
+    flushErr(ctx);
+    const hosts_dir = try sitem.hostsPath(ctx.a, dir, project_name);
+    try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
+    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.projectSummary(ctx.a, try std.fs.path.join(ctx.a, &.{ dir, plan.web.path }), hosts_dir, built.apps.items, made));
+    ctx.server = plan.server;
+    return buildServer(ctx, .{ .args = opts.items, .app = build_path, .app_dir = dir, .wasm = "", .check = false }, worst);
+}
+
+/// The directory `.boink/<name>/` of a project: its plugin runner, its site manifest and its host
+/// configs. An app of the project directory itself has the stem of its file, never this name.
+pub const project_name = "project";
+
+/// What the `Build.roc` of a project and those of its apps say, checked. Null after a message.
+pub const ProjectPlan = struct {
+    apps: []const projectm.App,
+    web: pluginm.Web,
+    server: ?projectm.Server,
+};
+
+/// The plan of the project of `build_path`: its `apps`, `web` and `server`, and of each app its base
+/// from its own `Build.roc`. Each app is a web app of `Web.site`, with no server of its own (PROJECT APP,
+/// PROJECT SERVER), on a base of its own (PROJECT BASE); no prefix of the server's `Paths` is one of
+/// boink's under a base (SERVER PATH).
+fn projectPlan(ctx: *Ctx, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, build_path, ctx.a, .limited(16 << 20)) catch {
+        try ctx.err.print(ctx.a, "boink: cannot read {s}\n", .{build_path});
+        return null;
+    };
+    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = dir,
+        .name = project_name,
+        .schema = schemam.html.name,
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+    }) orelse return null;
+    loaded.finish();
+    const apps_at = runnerm.fieldAt(src, "apps:");
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = build_path, .src = src };
+    if (loaded.apps.len == 0) {
+        try ctx.err.print(ctx.a, "boink: {s} names no apps: give `apps` a list of app files, or build one app\n", .{build_path});
+        return null;
+    }
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const dir_abs = try std.fs.path.resolve(ctx.a, &.{ here, dir });
+    var apps: std.ArrayList(projectm.App) = .empty;
+    for (loaded.apps) |path| {
+        const file = try std.fs.path.join(ctx.a, &.{ dir, path });
+        const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(64 << 20)) catch "";
+        if (!sitem.isWeb(app_src)) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is not a web app. A project writes one site, so each of its apps is a web app.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        const app_dir = std.fs.path.dirname(file) orelse ".";
+        // An app beside the project file has the project's `Build.roc` as its own.
+        const web, const has_server = if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app_dir }), dir_abs)) .{ loaded.web, false } else blk: {
+            const own = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+                .roc = roc,
+                .app_dir = app_dir,
+                .name = std.fs.path.stem(file),
+                .schema = schemam.html.name,
+                .limits = pluginLimits(ctx),
+                .env = ctx.env,
+            }) orelse return null;
+            own.finish();
+            break :blk .{ own.web, own.server != null };
+        };
+        if (web.shape == .single) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is one file (`Web.single`). A project puts the site of each app under its base: give it `Web.site(...)`.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        try apps.append(ctx.a, .{ .path = path, .base = web.base, .has_server = has_server });
+    }
+    if (try projectm.appsProblem(ctx.a, apps.items)) |p| {
+        if (d.report(apps_at, p.title, "{s}", .{p.text}) == error.OutOfMemory) return error.OutOfMemory;
+        try ctx.err.appendSlice(ctx.a, d.out.items);
+        return null;
+    }
+    if (loaded.server) |server| if (server.prefixes) |prefixes| for (prefixes) |prefix| for (apps.items) |app| {
+        if (try projectm.prefixProblem(ctx.a, prefix, app.base)) |msg| {
+            if (d.report(runnerm.fieldAt(src, "server:"), "SERVER PATH", "{s} (`{s}` is at `{s}`)", .{ msg, app.path, app.base }) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+    };
+    return .{ .apps = apps.items, .web = loaded.web, .server = loaded.server };
+}
+
+/// `projectPlan` for a caller outside this file (`boink dev`): its messages go to stderr.
+pub fn loadProject(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    var ctx: Ctx = .{ .a = a, .io = io, .env = env };
+    const plan = try projectPlan(&ctx, roc, build_path);
+    flushErr(&ctx);
+    // The builds of the apps are child processes.
+    try stageUnlock(io);
+    return plan;
+}
+
+/// `boink check` of an app whose `Build.roc` has `server`: the server file too, after a check of the
+/// app with no error. `code`: the app's exit.
+fn checkServer(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    // The server of a project is the project's (`projectCmd`).
+    if (ctx.project != null) return code;
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const file = try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(app) orelse ".", server.file });
+    // The server file has the same `Build.roc` beside it: its own check ends here.
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app }), try std.fs.path.resolve(ctx.a, &.{ here, file }))) return code;
+    const server_code = try serverCommand(ctx, "check", args, &.{file});
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink build` of a web app whose `Build.roc` has `server`, after its site: the server program at
+/// `.output`, with `--opt=speed` unless a `--server-opt=` names another, and one line of the
+/// summary. `code`: the site's exit.
+fn buildServer(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    if (ctx.project != null) return code;
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const output = try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.output });
+    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(output) orelse ".");
+    var argv: std.ArrayList([]const u8) = .empty;
+    for (ctx.server_opts) |o| {
+        if (std.mem.startsWith(u8, o, "--opt")) break;
+    } else try argv.append(ctx.a, "--opt=speed");
+    try argv.appendSlice(ctx.a, ctx.server_opts);
+    try argv.append(ctx.a, try std.fmt.allocPrint(ctx.a, "--output={s}", .{output}));
+    try argv.append(ctx.a, try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.file }));
+    const server_code = try serverCommand(ctx, "build", plan.args, argv.items);
+    if (server_code != 0 and server_code != 2) return server_code;
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "server: {s} ({s})\n", .{ if (std.mem.startsWith(u8, output, "./")) output[2..] else output, server.file }));
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink SUB` of the server file as a process of its own, with the terminal: the options of the
+/// app's command `args` that a server takes (appserver.zig `buildOptions`), then `rest`.
+fn serverCommand(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8, rest: []const []const u8) !u8 {
+    const pass = try ctx.a.alloc([]const u8, args.len);
+    for (args, pass) |x, *p| p.* = x;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), sub });
+    try argv.appendSlice(ctx.a, try appserverm.buildOptions(ctx.a, pass));
+    try argv.appendSlice(ctx.a, rest);
+    // The child stages an app of the same directory.
+    try stageUnlock(ctx.io);
+    return spawnInherit(ctx, .{ .kind = if (std.mem.eql(u8, sub, "run")) .app else .boink, .name = try std.fmt.allocPrint(ctx.a, "`boink {s}`", .{sub}) }, argv.items);
 }
 
 /// `boink build` of a DVUI window app: on the GPU platform when the program uses core
@@ -1624,8 +2655,9 @@ const DvuiBuilds = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
+        // The child stages the same app: the lock of the plain build above would block it.
         try stageUnlock(ctx.io);
-        return spawnInherit(ctx, argv.items);
+        return spawnInherit(ctx, .{ .kind = .boink, .name = "`boink build`", .file = appOf(b.args) }, argv.items);
     }
 };
 
@@ -1636,9 +2668,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     const app = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     if (schemam.forApp(app_src) != &schemam.macos) return code;
-    // roc's program: `--output`, else the app's stem in the current directory.
-    var exe = outputArg(args) orelse std.fs.path.stem(app);
-    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const exe = try programPath(ctx, args);
     const data = Io.Dir.cwd().readFileAlloc(ctx.io, exe, ctx.a, .limited(512 << 20)) catch return code;
     if (!macosgpum.needsLibs(data)) return code;
     const spec = stagem.platformString(app_src) orelse return code;
@@ -1653,14 +2683,15 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     return code;
 }
 
-/// After `boink build` (`code`: roc's exit): a Blitz, DVUI or macOS program gets the licenses of the
-/// code in it beside it (notices.zig).
-fn shipNotices(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+/// After `boink build` (`code`: roc's exit): a Blitz, DVUI or macOS program gets beside it what its
+/// host reads there (media.zig).
+fn nativeFiles(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     if (code != 0 and code != 2) return code;
     const app = appOf(args);
     const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     const which = schemam.forApp(src);
-    if (which != &schemam.macos and which != &schemam.blitz and which != &schemam.dvui) return code;
+    const mac = which == &schemam.macos;
+    if (!mac and which != &schemam.blitz and which != &schemam.dvui) return code;
     var spec = stagem.platformString(src) orelse return code;
     // The platform of the build, when `--replace-dep` names another one.
     for (args, 0..) |x, k| if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len and std.mem.eql(u8, args[k + 1], spec)) {
@@ -1668,10 +2699,34 @@ fn shipNotices(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     };
     var exe = outputArg(args) orelse std.fs.path.stem(app);
     if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const r = try mediam.ship(ctx.a, ctx.io, ctx.env, .{ .app = app, .spec = spec, .exe = exe, .target = if (mac) "arm64mac" else dvuigpum.target(args), .www = which == &schemam.blitz });
+    if (r.stale) |file| {
+        try ctx.err.print(ctx.a, "boink: {s} {s}, and {s} does not read the packs of this boink: the program would show no picture. Build the media libraries again (`zig build media-libs`), or use the platform of the release of this boink.\n", .{ app, r.missing_part.use(), file });
+        flushErr(ctx);
+        return 1;
+    }
+    if (r.missing) |m| {
+        try ctx.err.print(ctx.a, "boink: {s} {s}, but there is no {s}{s}\n", .{ app, r.missing_part.use(), m, if (r.bundle) " in the platform bundle" else " (zig build media-libs, or MEDIA_DIR); without it these calls fail" });
+        flushErr(ctx);
+        return if (r.bundle) 1 else code;
+    }
+    if (r.split_assets) {
+        try ctx.err.print(ctx.a, "boink: {s} has assets/ and assets of its plugins, and a program reads one folder: build with --output into another folder\n", .{app});
+        flushErr(ctx);
+    }
     // The programs of `boink dev` are in .boink, and go to no one.
-    if (!try noticesm.ship(ctx.a, ctx.io, ctx.env, app, spec, exe) and std.mem.indexOf(u8, exe, ".boink/") == null) {
+    if (r.no_notices and std.mem.indexOf(u8, exe, ".boink/") == null) {
         try ctx.err.print(ctx.a, "boink: the platform of {s} has no NOTICES.md, so the program has no licenses/boink.md with the licenses of the code in it. The platform of a release has the file: build with it before you give the program to others\n", .{app});
         flushErr(ctx);
+    }
+    if (r.library) |p| {
+        var names: []const u8 = "";
+        var it = r.parts.iterator();
+        while (it.next()) |part| {
+            names = try std.fmt.allocPrint(ctx.a, "{s}libboink_{t}, ", .{ names, part });
+            if (part.notices()) |text| names = try std.fmt.allocPrint(ctx.a, "{s}licenses/{s}, ", .{ names, text });
+        }
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "boink: {s} uses libraries of boink: {s}and the assets are beside it; ship them with it\n", .{ p, names }));
     }
     return code;
 }
@@ -1732,6 +2787,30 @@ test "keepPlan: an app off the web gets `dev`, and each gets `keep`" {
     }
 }
 
+test "pagesOf: each program of a folder has its own pages" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    for ([_][2][]const u8{
+        .{ "app.roc", "app [main] {}\nimport Page\n" },
+        .{ "android.roc", "app [main] {}\nimport Phone\n" },
+        .{ "Page.boink", "<main></main>" },
+        .{ "Phone.boink", "<column></column>" },
+        .{ "Draft.boink", "" },
+    }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f[0], .data = f[1] });
+    var ctx: Ctx = .{ .a = a, .io = io, .env = undefined };
+    for ([_][2][]const u8{ .{ "app.roc", "Page" }, .{ "android.roc", "Phone" } }) |c| {
+        const pages = (try pagesOf(&ctx, try std.fs.path.join(a, &.{ dir, c[0] }))).?.items;
+        try std.testing.expectEqual(2, pages.len);
+        try std.testing.expectEqualStrings("Draft", std.fs.path.stem(pages[0]));
+        try std.testing.expectEqualStrings(c[1], std.fs.path.stem(pages[1]));
+    }
+}
+
 test "stage: a DVUI build's app copy gets `ops` of the template that `view` names (DV13)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -1756,6 +2835,41 @@ test "stage: a DVUI build's app copy gets `ops` of the template that `view` name
         const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
         try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
         _ = &st;
+    }
+}
+
+test "stage: the app copy of a DVUI build with a code editor gets `editor: {}`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const head = "app [Model, main] {\n\tpf: platform \"p/platforms/dvui/main.roc\",\n}\n\n";
+    const page = "<script lang=\"roc\">\nModel : { t : Str }\n</script>\n<window>{s}</window>\n";
+    const editor = "<code_editor bind:value={t} />";
+    // `want` "": the build ends with a message.
+    const cases = [_]struct { body: []const u8, main: []const u8, want: []const u8 }{
+        .{ .body = editor, .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops, editor: {} }" },
+        .{ .body = editor, .main = "App.{ init!, view, editor: {} }", .want = "App.{ init!, view, editor: {}, ops: Page.ops }" },
+        .{ .body = "<text_area bind:value={t} />", .main = "App.{ init!, view }", .want = "App.{ init!, view, ops: Page.ops }" },
+        .{ .body = editor, .main = "made(view)", .want = "" },
+    };
+    const boink_file = try std.fs.path.join(a, &.{ app_dir, "Page.boink" });
+    for (cases) |c| {
+        const at = std.mem.indexOf(u8, page, "{s}").?;
+        try tmp.dir.writeFile(io, .{ .sub_path = "Page.boink", .data = try std.mem.concat(a, u8, &.{ page[0..at], c.body, page[at + 3 ..] }) });
+        try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = try std.fmt.allocPrint(a, "{s}main = {s}\n\nview = Page.view\n", .{ head, c.main }) });
+        var ctx: Ctx = .{ .a = a, .io = io, .env = undefined, .target = &schemam.dvui };
+        const st = try stage(&ctx, app_dir, "app", &.{boink_file}, &.{}, null);
+        if (c.want.len == 0) {
+            try std.testing.expect(st == null);
+            try std.testing.expect(std.mem.indexOf(u8, ctx.err.items, "add the field `editor: {}`") != null);
+            continue;
+        }
+        const copy = try tmp.dir.readFileAlloc(io, ".boink/app/app.roc", a, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, copy, try std.fmt.allocPrint(a, "main = {s}\n", .{c.want})) != null);
     }
 }
 
@@ -1902,6 +3016,13 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     const made = try sitem.make(ctx.a, ctx.io, input);
     try ctx.err.appendSlice(ctx.a, made.messages);
     if (made.errors > 0) return 1;
+    if (ctx.project) |p| {
+        // The project writes the sites of its apps as one.
+        try p.apps.append(ctx.a, .{ .path = p.current, .base = ctx.web.base, .made = made });
+        flushErr(ctx);
+        try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.appLine(ctx.a, p.current, ctx.web.base, made));
+        return code;
+    }
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
     try writeOutput(ctx, plan.app_dir, ctx.web.path, name, made.files);
     flushErr(ctx);
@@ -1959,9 +3080,12 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     var app_arg: ?[]const u8 = null;
     var wasm: ?[]const u8 = null;
     var check = false;
+    var release = false;
     var dev: ?[]const u8 = null;
     for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--wasm=")) {
+        if (std.mem.eql(u8, x, "--release")) {
+            release = true;
+        } else if (std.mem.startsWith(u8, x, "--wasm=")) {
             wasm = x["--wasm=".len..];
         } else if (std.mem.startsWith(u8, x, "--dev=")) {
             dev = x["--dev=".len..];
@@ -1983,7 +3107,7 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), "site", app_arg);
     try ctx.err.appendSlice(ctx.a, found.line);
     const app = found.path orelse {
-        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]\n");
+        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]\n");
         return 2;
     };
     flushErr(ctx);
@@ -2001,7 +3125,8 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
     if (!try readNpmList(ctx, app_dir, std.fs.path.stem(app), dev != null)) return 1;
-    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
+    // `--release` (`boink test --flavor=release`): the boot of a release wasm mounts with no check.
+    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = !release });
     const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
     // That wasm has all of the content.
     ctx.live = true;
@@ -2053,8 +3178,12 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     // The app may have its own icon now.
     for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/"))
-            try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/") or std.mem.startsWith(u8, f.path, sitem.dev_css_dir ++ "/")) {
+            const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
+            // An effect module is below `jsfile.fxDir`.
+            try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
+            try cwd.writeFile(ctx.io, .{ .sub_path = path, .data = f.data });
+        }
     }
     const pages_dir = try std.fs.path.join(ctx.a, &.{ site, "pages" });
     if (pages) |x| {
@@ -2081,6 +3210,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var no_plugins = false;
     var locked = false;
     var check_stage = std.mem.eql(u8, sub, "check");
+    // They share the folder of `boink dev`, which may run now, so its files stay.
+    ctx.any_assets = check_stage or std.mem.eql(u8, sub, "test");
     var user_dep = false;
     var headless = false;
     var k: usize = 0;
@@ -2092,6 +3223,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         }
         if (std.mem.eql(u8, x, "--dev-keep")) {
             dev_keep = true;
+            ctx.quick_assets = true;
             continue;
         }
         if (std.mem.eql(u8, x, "--no-plugins")) {
@@ -2166,6 +3298,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
     setApp(ctx, app);
+    if (try jsEffectsWithNoJs(ctx, sub, app, app_dir)) return 1;
     // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
     // `test` compile the whole template, and a server is an app of another platform.
     if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
@@ -2182,7 +3315,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         if (r.errors > 0) return 1;
     }
 
-    const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
+    const boinks = try pagesOf(ctx, app) orelse return 2;
     const has_boinks = boinks.items.len > 0 or try importsm.reachesTemplate(ctx.a, ctx.io, app);
     if (!has_boinks) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         if (try macosNoOps(ctx, app, app_src)) return 1;
@@ -2200,12 +3333,15 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         .app_dir = app_dir,
         .name = std.fs.path.stem(app),
         .schema = schemaName(ctx, app),
+        .dev = ctx.quick_assets,
         .limits = limits,
         .env = ctx.env,
     }) orelse return 1;
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
     setBuild(ctx, loaded);
+    // What `boink bundle` reads after its build.
+    if (loaded.macos) |m| if (std.mem.eql(u8, sub, "build")) try macappm.writeSettings(ctx.a, ctx.io, app, m);
     if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {
@@ -2222,8 +3358,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     if (site and !keyed) try rebuild.forget(ctx.a, ctx.io, output);
     if (!no_plugins) try writeClaims(ctx, claims_path);
     const claimed = try claimedFiles(ctx, app_dir) orelse return 1;
-    const virtuals = for (ctx.plugins) |p| {
-        if (p.entry.virtual.len > 0) break true;
+    const plugin_modules = for (ctx.plugins) |p| {
+        // A plugin with sources makes modules and assets of its own.
+        if (p.entry.virtual.len > 0 or p.emit != null or p.entry.sources.split.len > 0) break true;
     } else false;
     // The stage (stage.zig): `boink check` and `boink build --check` build on the check
     // platform; `boink dev` (`--dev-keep`) on the dev platform for a template app, else on the
@@ -2253,7 +3390,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             if (!target) if (roc_targetm.host()) |row| try pass.append(ctx.a, try roc_targetm.targetArg(ctx.a, row));
         } else return 1;
     } else if (!user_dep and (check_stage or dev_keep)) {
-        const template = has_boinks or claimed.len > 0 or virtuals or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
+        const template = has_boinks or claimed.len > 0 or plugin_modules or devm.hasBuildFile(ctx.io, app_dir) or devm.hasRoutes(ctx.io, app_dir);
         const which: stagem.Stage = if (dev_keep and template) .dev else .check;
         const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
         switch (try stagem.pick(ctx.a, ctx.io, ctx.env, roc, app, app_src, which)) {
@@ -2268,17 +3405,38 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             },
         }
     }
-    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
+    var replaced: std.ArrayList([]const u8) = .empty;
+    for (pass.items, 0..) |x, at| if (std.mem.eql(u8, x, "--replace-dep") and at + 2 < pass.items.len) try replaced.appendSlice(ctx.a, pass.items[at..][0..3]);
+    if (try stagem.twoFolders(ctx.a, ctx.io, ctx.env, app, replaced.items)) |warning| try ctx.err.appendSlice(ctx.a, warning);
+    // `boink dev`: what a package does only there (packages/devmode).
+    if (std.mem.eql(u8, sub, "build") and dev_keep) {
+        const words = try stagem.devMode(ctx.a, ctx.io, ctx.env, roc, app, replaced.items);
+        try pass.insertSlice(ctx.a, app_at.?, words);
+        app_at = app_at.? + words.len;
+    }
+    ctx.fetch = .{ .roc = roc, .app_dir = app_dir };
+    const packages: PkgCheck = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try checkPackages(ctx, app_dir, app_src) else |_| .{};
+    if (packages.failed) return 1;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (!has_routes and try lacksRouteFile(ctx, app, app_dir, claimed)) return 1;
-    if (!has_boinks and claimed.len == 0 and !virtuals and !dev_keep and !pkgs and !has_routes) {
-        // No templates: plain roc, with the terminal.
+    if (!has_boinks and claimed.len == 0 and !plugin_modules and !dev_keep and !packages.found and !has_routes) {
+        // No templates: plain roc. `run` has the terminal, the others lose the warnings of
+        // `moduleAlias`.
         ctx.made = true;
         if (keyed) try rebuild.forget(ctx.a, ctx.io, output);
+        if (!std.mem.eql(u8, sub, "run")) {
+            if (std.mem.eql(u8, sub, "build")) try ctx.err.appendSlice(ctx.a, try heldLists(ctx, app, pass.items, replaced.items));
+            flushErr(ctx);
+            try pass.appendSlice(ctx.a, tail);
+            const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
+            const code = try showRoc(ctx, sub, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+            if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
+            return code;
+        }
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
         try argv.appendSlice(ctx.a, tail);
-        return spawnInherit(ctx, argv.items);
+        return spawnInherit(ctx, run_about, argv.items);
     }
 
     // The target: `--target=`, else the platform line of the app.
@@ -2291,6 +3449,12 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
+    if (std.mem.eql(u8, sub, "build") and !dev_keep) {
+        const said = try heldLists(ctx, pass.items[app_at.?], pass.items, replaced.items);
+        if (said.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, said));
+    }
+
+    ctx.one_job = try .of(ctx, st.dir, roc);
     const path_env = ctx.env.get("PATH") orelse "";
     if (kp) |*p| if (p.gen and p.on) {
         // The same types as when the generated lines last did not check: without them.
@@ -2324,12 +3488,13 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
-        const crashed = !(res.term == .exited and res.term.exited <= 2) or std.mem.indexOf(u8, report, "in the Roc compiler") != null;
-        if (v == .none and crashed) v = .mixed;
+        const has_crashed = v == .none and crashm.hasCrashed(res);
+        if (has_crashed) v = .mixed;
         if (v != .none) {
             try writeIfChanged(ctx, p.app_abs, p.plain);
             p.on = false;
             p.off = "the build has errors";
+            const types = p.hash;
             if (v == .only) {
                 p.off = v.only;
                 keep_line = try keepm.noCodecLine(ctx.a, p.off);
@@ -2337,10 +3502,16 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             // The copy has lost its `keep`.
             if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app), .build);
             res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
+            // The app is right, so roc crashes on the codec. Not tried again until a type changes.
+            if (has_crashed and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2)) {
+                p.hash = types;
+                p.off = keepm.codec_crash;
+                keep_line = keepm.codec_crash_line;
+            }
         }
     };
     if (kp) |*p| try writeKeepStatus(ctx, p);
-    if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and
+    if (keyed and known == null and res.term == .exited and (res.term.exited == 0 or res.term.exited == 2) and !rocStopped(first, res) and
         devm.errorsIn(res.stdout) == 0 and devm.errorsIn(res.stderr) == 0)
     {
         try rebuild.store(ctx.a, ctx.io, output, key, res);
@@ -2350,22 +3521,22 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         res.stdout = @constCast(if (ctx.site != null and !ctx.site.?.dev) "The code is that of the last build: roc did not run.\n" else "");
         res.stderr = &.{};
     }
-    try Io.File.stdout().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stdout));
-    try Io.File.stderr().writeStreamingAll(ctx.io, try translate(ctx, &st, res.stderr));
+    try crashFiles(ctx, &st, roc, pass.items, try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr }));
+    const code = try showRoc(ctx, if (known == null) first else null, res, try translate(ctx, &st, res.stdout), try translate(ctx, &st, res.stderr));
     if (keep_line.len > 0) try Io.File.stderr().writeStreamingAll(ctx.io, keep_line);
-    const code = try rocCode(ctx, res.term);
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
         if (b.errors > 0) return 1;
     }
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.target == &schemam.html) {
-        const said = try sitem.checkWww(ctx.a, ctx.io, app_dir);
-        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
-        if (said.errors > 0) return 1;
+        const www = try sitem.checkWww(ctx.a, ctx.io, app_dir);
+        try Io.File.stderr().writeStreamingAll(ctx.io, www.text);
+        if (www.errors > 0) return 1;
     }
     if (!std.mem.eql(u8, sub, "run")) return code;
     // roc check exits 2 for warnings only; roc run runs the app then too.
@@ -2373,7 +3544,56 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var run_argv = try rocArgv(ctx, roc, "run");
     try run_argv.appendSlice(ctx.a, pass.items);
     try run_argv.appendSlice(ctx.a, tail);
-    return spawnInherit(ctx, run_argv.items);
+    return spawnInherit(ctx, run_about, run_argv.items);
+}
+
+/// The warnings of held.zig for the files of a build with the options `pass`. A build for `dev` has right values.
+fn heldLists(ctx: *Ctx, app: []const u8, pass: []const []const u8, replaced: []const []const u8) ![]const u8 {
+    for (pass) |x| if (std.mem.eql(u8, x, "--opt=dev")) return "";
+    var out: std.ArrayList(u8) = .empty;
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    for (try stagem.localFiles(ctx.a, ctx.io, ctx.env, app, replaced)) |file| {
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(16 << 20)) catch continue;
+        const found = try heldm.find(ctx.a, src);
+        if (found.len > 0) try heldm.report(ctx.a, &out, try std.fs.path.relativeAlloc(ctx.a, cwd, null, cwd, file), src, found);
+    }
+    return out.items;
+}
+
+/// `boink check` of a web app with `ports.js` (ports.zig) or JS effects (jsfx.zig): tells their
+/// messages, and adds the files to those that esbuild checks when they import something. False:
+/// there is an error.
+fn checkAppJs(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
+    if (!sitem.isWeb(app_src)) return true;
+    var errors: u32 = 0;
+    if (try portsm.find(ctx.a, ctx.io, app_dir)) |ports| {
+        try addJsFile(ctx, ports.file, ports.text);
+        const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+        errors += said.errors;
+    }
+    const effects = try jsfxm.check(ctx.a, ctx.io, app_dir, ctx.web.path, std.fs.path.stem(app));
+    for (effects.modules) |x| try addJsFile(ctx, x.file, x.text);
+    try Io.File.stderr().writeStreamingAll(ctx.io, effects.text);
+    return errors + effects.errors == 0;
+}
+
+/// esbuild checks `file` when it imports something.
+fn addJsFile(ctx: *Ctx, file: []const u8, text: []const u8) !void {
+    if (try jsfilem.needsBundle(ctx.a, file, text)) try ctx.js_files.append(ctx.a, file);
+}
+
+/// JS EFFECT PLATFORM (jsfx.zig) for a `build` or `check` of an app of a platform with no JS.
+/// True after a message.
+fn jsEffectsWithNoJs(ctx: *Ctx, sub: []const u8, app: []const u8, app_dir: []const u8) !bool {
+    if (!std.mem.eql(u8, sub, "build") and !std.mem.eql(u8, sub, "check")) return false;
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
+    const target = ctx.target orelse schemam.forApp(app_src);
+    if (target == &schemam.html) return false;
+    const said = try jsfxm.platformCheck(ctx.a, ctx.io, app_dir, std.fs.path.basename(app), ctx.web.path, target.name);
+    try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+    return said.errors > 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -2409,10 +3629,218 @@ fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: 
     } else {
         try argv.appendSlice(ctx.a, pass);
     }
-    return std.process.run(ctx.a, ctx.io, .{ .argv = argv.items }) catch |e| {
-        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ roc, @errorName(e) });
+    if (std.mem.eql(u8, first, "build")) return spawnBuild(ctx, &argv, 2);
+    if (std.mem.eql(u8, first, "check")) return spawnAgain(ctx, &argv, 2);
+    return spawnRoc(ctx, argv.items);
+}
+
+/// The file `<app dir>/.boink/<app>.jobs` has `<builds> <stamp of roc>`. The parallel jobs of this roc
+/// crashed in a build of the app, and one job passed. The next `<builds>` builds start with one job,
+/// because the parallel jobs can crash in each build of the same app (#14541).
+const OneJob = struct {
+    path: []const u8,
+    roc: []const u8,
+
+    /// Then the parallel jobs run again: two crashed runs in 20 builds cost little, and in some apps the
+    /// crash is rare.
+    const builds_until_try = 20;
+
+    fn of(ctx: *Ctx, copy: []const u8, roc: []const u8) !OneJob {
+        return .{
+            .path = try std.fmt.allocPrint(ctx.a, "{s}.jobs", .{copy}),
+            .roc = try rebuild.program(ctx.a, ctx.io, ctx.env.get("PATH") orelse "", roc),
+        };
+    }
+
+    /// The builds that still start with one job. 0 for another roc.
+    fn buildsLeft(o: OneJob, ctx: *Ctx) u32 {
+        const text = readText(ctx, o.path) orelse return 0;
+        const space = std.mem.indexOfScalar(u8, text, ' ') orelse return 0;
+        if (!std.mem.eql(u8, text[space + 1 ..], o.roc)) return 0;
+        return std.fmt.parseInt(u32, text[0..space], 10) catch 0;
+    }
+
+    fn write(o: OneJob, ctx: *Ctx, builds: u32) !void {
+        try writeIfChanged(ctx, o.path, try std.fmt.allocPrint(ctx.a, "{d} {s}", .{ builds, o.roc }));
+    }
+};
+
+/// `roc build`, with one job when `OneJob` says so. A `--jobs` of the author decides alone.
+fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
+    const one_job = ctx.one_job orelse return spawnAgain(ctx, argv, at);
+    for (argv.items) |x| if (std.mem.startsWith(u8, x, "--jobs") or std.mem.startsWith(u8, x, "-j")) return spawnAgain(ctx, argv, at);
+    const left = one_job.buildsLeft(ctx);
+    if (left > 0) {
+        try one_job.write(ctx, left - 1);
+        try argv.insert(ctx.a, at, crashm.one_job);
+        return spawnAgain(ctx, argv, at);
+    }
+    const res = try spawnAgain(ctx, argv, at) orelse return null;
+    // The last repeat puts the option there (`crash.again`).
+    const needs_one_job = std.mem.eql(u8, argv.items[at], crashm.one_job) and !crashm.hasCrashed(res);
+    if (needs_one_job) try one_job.write(ctx, OneJob.builds_until_try);
+    return res;
+}
+
+fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
+    return limitm.run(ctx.a, ctx.io, try aboutRoc(ctx, argv), .{ .argv = argv }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return null;
     };
+}
+
+/// `crash.again` for a run of the app.
+fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
+    return crashm.again(ctx.a, ctx.io, try aboutRoc(ctx, argv.items), argv, at) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
+        return null;
+    };
+}
+
+/// A crash names a line and no file. When there are several modules of plugins and one has an item at such
+/// a line, roc checks once more with other line numbers in each of them, and `ctx.told` gets the answer.
+fn crashFiles(ctx: *Ctx, st: *const Stage, roc: []const u8, pass: []const []const u8, report: []const u8) !void {
+    if (st.made.count() < 2) return;
+    const a = ctx.a;
+    const File = struct { name: []const u8, path: []const u8, old: []const u8, new: []const u8 };
+    var files: std.ArrayList(File) = .empty;
+    var it = st.made.iterator();
+    while (it.next()) |e| if (e.value_ptr.file.len > 0) {
+        const path = try std.fs.path.join(a, &.{ st.abs, e.key_ptr.* });
+        const text = Io.Dir.cwd().readFileAlloc(ctx.io, path, a, .limited(64 << 20)) catch continue;
+        try files.append(a, .{ .name = e.key_ptr.*, .path = path, .old = text, .new = text });
+    };
+    var blocks: Bodies = .{ .text = report };
+    while (try blocks.next(a)) |body| {
+        const line = made_report.crashLine(body) orelse continue;
+        for (files.items, 1..) |*f, n| f.new = try made_report.mark(a, f.new, line, @intCast(n));
+    }
+    for (files.items) |f| {
+        if (f.new.len != f.old.len) break;
+    } else return;
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.new);
+    const res = try runRoc(ctx, roc, "check", "run", pass);
+    for (files.items) |f| try writeIfChanged(ctx, f.path, f.old);
+    var told: std.ArrayList(made_report.Told) = .empty;
+    blocks = .{ .text = try std.mem.concat(a, u8, &.{ (res orelse return).stdout, "\n", res.?.stderr }) };
+    while (try blocks.next(a)) |body| {
+        const got = try made_report.unmark(a, body) orelse continue;
+        if (got.n <= files.items.len) try told.append(a, .{ .message = got.message, .module = files.items[got.n - 1].name });
+    }
+    ctx.told = told.items;
+}
+
+/// The lines of each report of `text`, with no header.
+const Bodies = struct {
+    text: []const u8,
+    at: usize = 0,
+
+    fn next(b: *Bodies, a: std.mem.Allocator) !?[]const []const u8 {
+        var body: std.ArrayList([]const u8) = .empty;
+        var in_report = false;
+        while (b.at < b.text.len) {
+            const end = std.mem.indexOfScalarPos(u8, b.text, b.at, '\n') orelse b.text.len;
+            const line = b.text[b.at..end];
+            if (header(line) != null) {
+                if (in_report) return body.items;
+                in_report = true;
+            } else if (in_report) try body.append(a, line);
+            b.at = end + 1;
+        }
+        return if (in_report) body.items else null;
+    }
+};
+
+/// The item that the message of a crash names, with its file.
+const CrashItem = struct { path: []const u8, pos: Pos };
+
+/// Null: the report is no crash, or it names no line of a file. `own`: the module of the report, with its map,
+/// when a plugin made it.
+fn crashItem(ctx: *Ctx, st: *const Stage, body: []const []const u8, own: ?struct { path: []const u8, map: srcmap.Map }) !?CrashItem {
+    const line = made_report.crashLine(body) orelse return null;
+    const message = made_report.crashMessage(try std.mem.join(ctx.a, "\n", body)) orelse return null;
+    for (ctx.told) |t| if (std.mem.eql(u8, t.message, message)) {
+        const map = try loadMap(ctx, try std.mem.concat(ctx.a, u8, &.{ st.abs, "/", t.module, ".map" })) orelse continue;
+        return .{ .path = st.made.get(t.module).?.file, .pos = map.sourceLine(line) orelse continue };
+    };
+    const o = own orelse return null;
+    return .{ .path = o.path, .pos = o.map.sourceLine(line) orelse return null };
+}
+
+/// The report of a crash after its header: the item, the first line of the definition that ran, and the
+/// text of the crash.
+fn crashBody(ctx: *Ctx, item: CrashItem, sentence: []const u8, definition: []const u8, body: []const []const u8) ![]const u8 {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, item.path, ctx.a, .limited(16 << 20)) catch "";
+    return std.mem.concat(ctx.a, u8, &.{ "\n\n", std.mem.trim(u8, lineOf(src, item.pos.line), " \t\r"), "\n^\n\n", sentence, "\n\n", std.mem.trimEnd(u8, definition, " \r"), "\n\n", try std.mem.join(ctx.a, "\n", body[made_report.crashText(body) orelse 0 ..]) });
+}
+
+/// The limits of a run of roc, and what boink says at one.
+fn aboutRoc(ctx: *Ctx, argv: []const []const u8) !limitm.About {
+    return .{
+        .kind = .roc,
+        .name = if (argv[1][0] == '-') "roc" else try std.fmt.allocPrint(ctx.a, "`roc {s}`", .{argv[1]}),
+        .file = ctx.app,
+        .hint = "A constant or an `expect` can have a loop with no end.",
+    };
+}
+
+/// roc ended before the last line of `sub`, for example with too little memory. Its exit code can be 0 then.
+fn rocStopped(sub: []const u8, res: std.process.RunResult) bool {
+    const is_test = std.mem.eql(u8, sub, "test");
+    const has_failed = res.term == .exited and res.term.exited == 1;
+    for ([_][]const u8{ res.stdout, res.stderr }) |text| {
+        if (if (is_test) std.mem.indexOf(u8, text, " passed") != null else devm.errorCount(text) != null) return false;
+        if (has_failed and hasOnlyReport(text)) return false;
+    }
+    return true;
+}
+
+/// An error with no place in a file, such as an option or a host that is not there. roc has no last line after it.
+fn hasOnlyReport(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| if (std.mem.startsWith(u8, l, dash ++ dash ++ " \u{2717} ") and std.mem.endsWith(u8, l, dash)) return true;
+    return false;
+}
+
+test "rocStopped: the last line of roc, or an error with no place" {
+    const Case = struct { sub: []const u8, code: u8, text: []const u8, has_stopped: bool };
+    const placeless = "\u{2500}\u{2500} \u{2717} unknown flag \u{2500}\u{2500}\u{2500}\n\nNo.\n";
+    const placed = "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500} A.roc:1:2\n\nNo.\n";
+    for ([_]Case{
+        .{ .sub = "check", .code = 0, .text = "", .has_stopped = true },
+        .{ .sub = "check", .code = 0, .text = "No errors found in 8ms for app.roc\n", .has_stopped = false },
+        .{ .sub = "build", .code = 2, .text = "0 errors and 1 warning found in 8ms\n", .has_stopped = false },
+        .{ .sub = "build", .code = 1, .text = placeless, .has_stopped = false },
+        .{ .sub = "build", .code = 0, .text = placeless, .has_stopped = true },
+        .{ .sub = "check", .code = 1, .text = placed, .has_stopped = true },
+        .{ .sub = "check", .code = 1, .text = placed ++ "\u{2500}\u{2500} 1 error and 0 warnings \u{2500}\u{2500} app.roc\n", .has_stopped = false },
+        .{ .sub = "test", .code = 0, .text = "", .has_stopped = true },
+        .{ .sub = "test", .code = 0, .text = "All (0) tests passed in 4.5 ms.\n", .has_stopped = false },
+        .{ .sub = "test", .code = 1, .text = "Ran 1 test in 3 ms:\n    0 passed\n    1 failed\n", .has_stopped = false },
+    }) |c| {
+        const res: std.process.RunResult = .{ .term = .{ .exited = c.code }, .stdout = "", .stderr = @constCast(c.text) };
+        try std.testing.expectEqual(c.has_stopped, rocStopped(c.sub, res));
+    }
+}
+
+/// Writes what is left of the output of roc, `out` and `err_out`, and gives the exit code of boink: 0
+/// when every warning of roc was a `moduleAlias`, and 1 when roc stopped before its end with 0. `sub_run` is
+/// null for the result of an earlier build, which was whole.
+fn showRoc(ctx: *Ctx, sub_run: ?[]const u8, res: std.process.RunResult, out: []const u8, err_out: []const u8) !u8 {
+    // `roc build` gives its count on stdout and the reports on stderr.
+    const less_e = reports(res.stderr, "\u{2717}") -| reports(err_out, "\u{2717}");
+    const less_w = reports(res.stderr, "\u{25cf}") -| reports(err_out, "\u{25cf}");
+    const counted = if (less_e + less_w > 0) try recountBuild(ctx.a, out, less_e, less_w) orelse out else out;
+    try Io.File.stdout().writeStreamingAll(ctx.io, counted);
+    try Io.File.stderr().writeStreamingAll(ctx.io, err_out);
+    const said = try std.mem.concat(ctx.a, u8, &.{ res.stdout, "\n", res.stderr });
+    const left = try std.mem.concat(ctx.a, u8, &.{ counted, "\n", err_out });
+    const code = try rocCode(ctx, res.term);
+    if (sub_run) |sub| if (code <= 128 and rocStopped(sub, res)) {
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, "boink: roc stopped before the end of `roc {s}` (exit {d}), so there can be more errors.\n", .{ sub, code }));
+        return if (code == 0 or code == 2) 1 else code;
+    };
+    return if (code == 2 and aliasesOnly(said, left)) 0 else code;
 }
 
 /// The options of `roc run` that `roc check` takes too: the dependency
@@ -2433,13 +3861,46 @@ fn appendCheckOptions(ctx: *Ctx, argv: *std.ArrayList([]const u8), pass: []const
     }
 }
 
-fn spawnInherit(ctx: *Ctx, argv: []const []const u8) !u8 {
+/// `boink roc`: roc with the arguments as they are, in the limits of limit.zig. Its output and its exit code are
+/// those of roc. At a limit the exit code is 1, and the message is on standard error.
+fn plainRoc(ctx: *Ctx, args: []const [:0]const u8) !u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    var rest = args;
+    while (rest.len > 0) : (rest = rest[1..]) {
+        if (std.mem.startsWith(u8, rest[0], "--roc=")) {
+            roc = rest[0]["--roc=".len..];
+        } else if (std.mem.startsWith(u8, rest[0], "--seconds=")) {
+            const text = rest[0]["--seconds=".len..];
+            const n = std.fmt.parseInt(u32, text, 10) catch 0;
+            if (n == 0) {
+                try ctx.err.print(ctx.a, "boink roc: --seconds takes a number above 0, not `{s}`\n", .{text});
+                return 2;
+            }
+            limitm.shorten(n, "--seconds");
+        } else break;
+    }
+    if (rest.len == 0) {
+        try ctx.err.appendSlice(ctx.a, "boink roc: give a command of roc, such as `boink roc check app.roc`\n");
+        return 2;
+    }
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.append(ctx.a, roc);
+    for (rest) |x| try argv.append(ctx.a, x);
+    ctx.app = for (rest) |x| {
+        if (std.mem.endsWith(u8, x, ".roc")) break x;
+    } else app_pathm.name;
+    return spawnInherit(ctx, try aboutRoc(ctx, argv.items), argv.items);
+}
+
+const run_about: limitm.About = .{ .kind = .app, .name = "`roc run`" };
+
+fn spawnInherit(ctx: *Ctx, about: limitm.About, argv: []const []const u8) !u8 {
     flushErr(ctx);
-    var child = std.process.spawn(ctx.io, .{ .argv = argv }) catch |e| {
+    var child = limitm.spawn(ctx.io, about, .{ .argv = argv }) catch |e| {
         try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
         return 2;
     };
-    return rocCode(ctx, try child.wait(ctx.io));
+    return rocCode(ctx, try limitm.wait(ctx.io, &child));
 }
 
 /// The exit code of boink for roc's end, as a shell gives it: roc's exit code, or 128 + N
@@ -2592,7 +4053,7 @@ fn claimedFiles(ctx: *Ctx, dir_path: []const u8) !?[]const Claimed {
 
 /// The claims of the last run with plugins, `.boink/<app>/plugins/claims`: one line
 /// `<extension> <plugin>` per claim, and `folder <extension> <path>` for each folder where it
-/// holds too, for `--no-plugins` and for `boink dev` (dev.zig). No file when the app has no plugins.
+/// holds too, and `sources <path>` for each folder of `emit`, for `--no-plugins` and for `boink dev` (dev.zig). No file when the app has no plugins.
 fn writeClaims(ctx: *Ctx, path: []const u8) !void {
     if (ctx.plugins.len == 0) {
         Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
@@ -2603,6 +4064,7 @@ fn writeClaims(ctx: *Ctx, path: []const u8) !void {
         for (p.entry.claims) |x| try text.print(ctx.a, "{s} {s}\n", .{ x, p.entry.name });
         for (p.entry.folders) |f| for (p.entry.claims) |x| try text.print(ctx.a, "folder {s} {s}\n", .{ x, f });
         for (p.entry.virtual) |m| try text.print(ctx.a, "virtual {s} {s}\n", .{ m, p.entry.name });
+        for (p.entry.sources.folders) |f| try text.print(ctx.a, "{s}{s}\n", .{ foldersm.sources_prefix, f });
     }
     try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(path).?);
     try writeIfChanged(ctx, path, text.items);
@@ -2620,8 +4082,15 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
     };
     var table: pluginm.Table = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var failed = false;
     var lines = std.mem.splitScalar(u8, record, '\n');
     while (lines.next()) |l| {
+        if (foldersm.recordedSources(l)) |folder| {
+            if (foldersm.isAppFolder(folder)) continue;
+            try ctx.err.print(ctx.a, "boink: {s}: a plugin makes modules and assets from this directory, and --no-plugins runs no plugin\n", .{try foldersm.shown(ctx.a, app_dir, folder)});
+            failed = true;
+            continue;
+        }
         if (foldersm.recorded(l)) |f| {
             // A folder that is not there now has no files.
             _ = try foldersm.list(ctx.a, ctx.io, null, app_dir, f.path, &.{f.ext}, &names);
@@ -2635,8 +4104,7 @@ fn noPlugins(ctx: *Ctx, app_dir: []const u8, claims_path: []const u8) !bool {
         claims[0] = ext;
         _ = try table.add(ctx.a, .{ .name = try std.fmt.allocPrint(ctx.a, "{s} {s}", .{ name, ext }), .claims = claims });
     }
-    var failed = false;
-    var dir = Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true }) catch return false;
+    var dir = Io.Dir.cwd().openDir(ctx.io, app_dir, .{ .iterate = true }) catch return failed;
     defer dir.close(ctx.io);
     var it = dir.iterate();
     while (try it.next(ctx.io)) |e| {
@@ -2843,6 +4311,26 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
     return res;
 }
 
+/// What a plugin gives for a claimed file or a virtual module (`Output.kind`).
+const OutputKind = enum { boink, roc };
+
+/// The kind of the output `res` of `plugin` for `what`. Null after a message.
+fn outputKind(ctx: *Ctx, res: pluginm.Transformed, plugin: []const u8, what: []const u8) !?OutputKind {
+    if (std.meta.stringToEnum(OutputKind, res.kind)) |k| return k;
+    try ctx.err.print(ctx.a, "boink: the plugin `{s}` gave `{s}` output for {s}; a plugin gives `boink` or `roc` output\n", .{ plugin, res.kind, what });
+    return null;
+}
+
+/// The Roc module `text` that a plugin made, as it stands in the copy `dir`. `runs`: its map to
+/// `source` (a path from the app directory). Null after a message.
+fn rocModule(ctx: *Ctx, dir: []const u8, app_dir: []const u8, plugin: []const u8, file: struct { path: []const u8, src: []const u8 = "", source: []const u8 = "" }, text: []const u8, runs: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
+    const roc = try deepenBy(ctx.a, text, ctx.file_prefix);
+    if (try refusedImports(ctx, dir, app_dir, file.path, file.src, plugin, roc)) return null;
+    const map = if (file.source.len == 0) "" else try std.fmt.allocPrint(ctx.a, "{s}{s}\n{s}", .{ srcmap.source_prefix, file.source, runs });
+    // It has no template to explain.
+    return .{ .roc = roc, .map = map, .explain = if (explain == .json) "[]\n" else "" };
+}
+
 /// A virtual module of a plugin (design 2): `load` gives its `.boink` text, written to the
 /// copy as `dir/<Name>.boink` and compiled from there (it has no source file, so its
 /// messages name that copy). The deps its last `load` named (`<Name>.virtual.deps` beside
@@ -2851,10 +4339,7 @@ fn cached(ctx: *Ctx, e: pluginm.Entry, entry_path: []const u8, forced: bool, wha
 fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const pluginm.Transformer, name: []const u8, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
     const a = ctx.a;
     const e = t.entry;
-    const valid = name.len > 0 and std.ascii.isUpper(name[0]) and for (name) |ch| {
-        if (!std.ascii.isAlphanumeric(ch)) break false;
-    } else true;
-    if (!valid) {
+    if (!pluginm.isModuleName(name)) {
         try ctx.err.print(a, "boink: the plugin `{s}` declares the virtual module `{s}`; a module name is a capital letter, then letters and digits\n", .{ e.name, name });
         return null;
     }
@@ -2878,18 +4363,20 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
     };
     if (!res.ok) {
         try ctx.err.print(a, "boink: the plugin `{s}` cannot make the virtual module `{s}`:\n", .{ e.name, name });
-        for (res.diags) |x| try ctx.err.print(a, "    {s}: {s}\n", .{ x.title, x.text });
+        for (res.diags) |x| if (x.file.len == 0) try ctx.err.print(a, "    {s}: {s}\n", .{ x.title, x.text });
+        for (res.diags) |x| if (x.file.len > 0) {
+            _ = try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, e.name, .{ .path = vname, .src = "" }, &.{x});
+        };
         return null;
     }
-    if (!std.mem.eql(u8, res.kind, "boink")) {
-        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for `{s}`; a plugin gives `boink` output only\n", .{ e.name, res.kind, name });
-        return null;
-    }
+    ctx.claimed_kind = try outputKind(ctx, res, e.name, try std.fmt.allocPrint(a, "`{s}`", .{name})) orelse return null;
+    if (!try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, e.name, .{ .path = vname, .src = "" }, res.diags)) return null;
     if (try refusedDeps(ctx, app_dir, vname, "", e.name, res.deps)) return null;
     if (ctx.record) try writeIfChanged(ctx, deps_path, try std.mem.join(a, "\n", res.deps));
-    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
-    if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
     ctx.claimed_boink = res.text;
+    if (ctx.claimed_kind == .roc and !ctx.text_only) return rocModule(ctx, dir, app_dir, e.name, .{ .path = vname }, res.text, "", explain);
+    const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, name });
+    if (ctx.record and ctx.claimed_kind == .boink) try writeIfChanged(ctx, out_path, res.text);
     if (ctx.text_only) return .{ .roc = "", .map = "" };
     const made = try compileText(ctx, res.text, out_path, app_dir, explain, null) orelse return null;
     if (try refusedImports(ctx, dir, app_dir, vname, "", e.name, made.roc)) return null;
@@ -2897,7 +4384,8 @@ fn loadVirtual(ctx: *Ctx, dir: []const u8, app_dir: []const u8, t: *const plugin
 }
 
 /// A claimed file through its plugin (PL1): the plugin's `.boink` text, written to the copy
-/// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Null after a
+/// as `dir/Post.boink`, compiled with the plugin's map as the upstream map. Its Roc text is the
+/// module (`rocModule`). Null after a
 /// message: the plugin failed, gave diagnostics (told at the file), or its output does not
 /// compile (told at the file through the map).
 fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed, explain: @FieldType(gen.Options, "explain")) !?gen.Output {
@@ -2914,20 +4402,13 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
         return null;
     };
     if (!res.ok) {
-        // The plugin's own messages, at the file, in the form of boink's.
-        var d: diagm.Diag = .{ .gpa = a, .file = c.path, .src = src };
-        for (res.diags) |x| switch (d.report(diagm.posOf(src, x.line, x.col), x.title, "{s}\n\nThe plugin `{s}` reports this.", .{ x.text, name })) {
-            error.Reported => {},
-            else => |e| return e,
-        };
         if (res.diags.len == 0) try ctx.err.print(a, "boink: the plugin `{s}` failed on {s} and gave no message\n", .{ name, c.path });
-        try ctx.err.appendSlice(a, d.out.items);
+        _ = try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, name, .{ .path = c.path, .rel = c.rel, .src = src }, res.diags);
         return null;
     }
-    if (!std.mem.eql(u8, res.kind, "boink")) {
-        try ctx.err.print(a, "boink: the plugin `{s}` gave `{s}` output for {s}; a plugin gives `boink` output only\n", .{ name, res.kind, c.path });
-        return null;
-    }
+    ctx.claimed_kind = try outputKind(ctx, res, name, c.path) orelse return null;
+    ctx.claimed_data = res.data;
+    if (!try plugin_diagm.tell(a, ctx.io, &ctx.err, app_dir, name, .{ .path = c.path, .rel = c.rel, .src = src }, res.diags)) return null;
     var map = try srcmap.parse(a, res.runs) orelse {
         try ctx.err.print(a, "boink: the plugin `{s}` gave a map for {s} that is not a map: each line is a run (`out_line out_col src_line src_col len`), an anchor (`a out_line out_col src_line src_col`) or a `#` comment\n", .{ name, c.path });
         return null;
@@ -2937,6 +4418,7 @@ fn transformClaimed(ctx: *Ctx, dir: []const u8, app_dir: []const u8, c: Claimed,
     ctx.claimed_boink = res.text;
     ctx.claimed_map = res.runs;
     ctx.claimed_src = src;
+    if (ctx.claimed_kind == .roc and !ctx.text_only) return rocModule(ctx, dir, app_dir, name, .{ .path = c.path, .src = src, .source = c.rel }, res.text, res.runs, explain);
     if (ctx.text_only) return .{ .roc = "", .map = "" };
     const out_path = try std.fmt.allocPrint(a, "{s}/{s}.boink", .{ dir, c.module });
     if (ctx.record) try writeIfChanged(ctx, out_path, res.text);
@@ -3017,13 +4499,30 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         .cwd = cwd_abs,
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
+    // `boink bundle` reads it after the build (macapp.zig `writeSettings`).
+    try keep.put(ctx.a, macappm.settings_name, {});
     var pkg_stages: std.ArrayList(Stage) = .empty;
+    var pkg_keys: std.ArrayList([]const u8) = .empty;
     const Copy = struct { name: []const u8, text: []const u8 };
     // The files whose imports are followed, and the modules that boink makes at the root.
     var first: std.ArrayList(importsm.File) = .empty;
     var made: std.StringHashMapUnmanaged(void) = .empty;
     var failed = false;
     var unread: []const u8 = "";
+    // The modules and assets of the plugins' sources: before `findStatics`, which reads the modules.
+    if (at == null) {
+        ctx.emitted = &.{};
+        if (try plugin_emitm.run(.{ .a = ctx.a, .io = io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = ctx.verify_plugins, .quick = ctx.quick_assets, .any = ctx.any_assets }, ctx.plugins)) |modules| {
+            ctx.emitted = modules;
+            const record = try std.fs.path.join(ctx.a, &.{ dir, modules_record });
+            try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(record).?);
+            try writeIfChanged(ctx, record, try modulesHash(ctx.a, modules));
+            if (kp != null) for (modules) |m| if (m.value) |value| {
+                try startLive(ctx, dir, m.name, .{ .name = value.name, .file = value.file, .key = value.key });
+                try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ try livem.liveDir(ctx.a, dir), m.name }), m.text);
+            };
+        } else failed = true;
+    }
     // The static parts, before the templates compile. A plugin's `update` comes before its first
     // `transform`, so here too.
     var parts: statichtml.Parts = .{};
@@ -3050,6 +4549,11 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (ctx.live) ctx.statics = null;
     }
     const told = ctx.err.items.len;
+    if (at != null) {
+        try copyPackageAssets(ctx, app_dir, dir, &keep);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, jsfxm.from_file }), st.app_abs);
+        try keep.put(ctx.a, jsfxm.from_file, {});
+    }
     for (boinks) |f| {
         // The compile below reports a file that cannot be read.
         const src = cwd.readFileAlloc(io, f, ctx.a, .limited(16 << 20)) catch "";
@@ -3061,7 +4565,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const mod = std.fs.path.stem(f);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
-        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        const roc = if (at == null) r.roc else try jsfxm.prefixNames(ctx.a, r.roc, ctx.pkg_key);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
@@ -3108,14 +4613,15 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     if (!exported) if (!try runUpdate(ctx, try changedClaims(ctx, dir, app_dir, claimed))) {
         failed = true;
     };
+    // The modules of the build for `emitLive`, when one of them has a value.
+    var of_build: std.ArrayList([2][]const u8) = .empty;
+    var has_live = false;
     for (claimed) |c| {
         const mod = c.module;
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const clash = for (boinks) |f| {
             if (std.mem.eql(u8, std.fs.path.stem(f), mod)) break f;
-        } else st.boink.get(roc_name) orelse
-            // The router's module, which no file has (RT3).
-            if (ctx.routes != null and std.mem.eql(u8, mod, routesm.route_module)) @as(?[]const u8, "routes/") else null;
+        } else try moduleOwner(ctx, &st, roc_name);
         if (clash) |other| {
             try ctx.err.print(ctx.a, "boink: {s} and {s} both make the module `{s}`: rename one of them\n", .{ other, c.path, mod });
             failed = true;
@@ -3127,19 +4633,37 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             failed = true;
             continue;
         };
-        try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = c.path, .src = ctx.claimed_boink, .up = try upstreamOf(ctx, c) });
+        if (ctx.claimed_kind == .roc) {
+            _ = st.boink.remove(roc_name);
+            // boink never wrote this file: for a template, `Foo.roc` can be the output of an older boink.
+            if (try ownModule(ctx, app_dir, roc_name)) |other| {
+                try ctx.err.print(ctx.a, "boink: {s} and {s} both make the module `{s}`: rename one of them\n", .{ other, c.path, mod });
+                failed = true;
+                continue;
+            }
+            try st.made.put(ctx.a, roc_name, .{ .plugin = c.plugin.entry.name, .file = c.path });
+            if (kp != null and ctx.claimed_data.name.len > 0) {
+                has_live = true;
+                try startLive(ctx, dir, mod, ctx.claimed_data);
+            }
+            try first.append(ctx.a, .{ .key = mod, .kind = .roc, .path = c.path, .src = ctx.claimed_boink });
+        } else try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = c.path, .src = ctx.claimed_boink, .up = try upstreamOf(ctx, c) });
+        if (kp != null) try of_build.append(ctx.a, .{ mod, r.roc });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
-        try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
+        if (ctx.claimed_kind == .boink) try keep.put(ctx.a, try std.fmt.allocPrint(ctx.a, "{s}.boink", .{mod}), {});
     }
+    if (has_live) for (of_build.items) |x| {
+        try writeIfChanged(ctx, try textm.print(ctx.a, "{s}/{s}.built", .{ try livem.liveDir(ctx.a, dir), x[0] }), x[1]);
+    };
     // Virtual modules (PL1 P15): no file; `load` gives their text.
     for (ctx.plugins) |*t| for (t.entry.virtual) |mod| {
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         // A module of a file (a template, a claimed file, or a `.roc` file) of the same name.
-        const clash = st.boink.get(roc_name) orelse if (cwd.access(io, try std.fs.path.join(ctx.a, &.{ app_dir, roc_name }), .{})) |_| roc_name else |_| null;
+        const clash = try moduleOwner(ctx, &st, roc_name) orelse if (try ownModule(ctx, app_dir, roc_name) != null) roc_name else null;
         if (clash) |other| {
             try ctx.err.print(ctx.a, "boink: the virtual module `{s}` of the plugin `{s}` and {s} have one name: rename one of them\n", .{ mod, t.entry.name, other });
             failed = true;
@@ -3153,13 +4677,33 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             failed = true;
             continue;
         };
-        try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = vpath, .src = ctx.claimed_boink });
+        try first.append(ctx.a, .{ .key = mod, .kind = if (ctx.claimed_kind == .roc) .roc else .boink, .path = vpath, .src = ctx.claimed_boink });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
-        try keep.put(ctx.a, vfile, {});
+        if (ctx.claimed_kind == .roc) {
+            _ = st.boink.remove(roc_name);
+            try st.made.put(ctx.a, roc_name, .{ .plugin = t.entry.name });
+        } else try keep.put(ctx.a, vfile, {});
+    };
+    if (at == null) for (ctx.emitted) |m| {
+        const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{m.name});
+        if (try moduleOwner(ctx, &st, roc_name) orelse try ownModule(ctx, app_dir, roc_name)) |other| {
+            try ctx.err.print(ctx.a, "boink: the plugin `{s}` makes the module `{s}`, and so does {s}: rename one of them\n", .{ m.plugin, m.name, other });
+            failed = true;
+            continue;
+        }
+        const r = try rocModule(ctx, dir, app_dir, m.plugin, .{ .path = try std.fmt.allocPrint(ctx.a, "the module `{s}`", .{m.name}) }, m.text, "", .none) orelse {
+            failed = true;
+            continue;
+        };
+        try made.put(ctx.a, m.name, {});
+        try first.append(ctx.a, .{ .key = m.name, .kind = .roc, .path = try std.fmt.allocPrint(ctx.a, "the module `{s}`", .{m.name}), .src = m.text });
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        try keep.put(ctx.a, roc_name, {});
+        try st.made.put(ctx.a, roc_name, .{ .plugin = m.plugin });
     };
     // The copy has each file that these files import at its path from the root (imports.zig).
     const entry = if (at) |p| p.entry else try std.fmt.allocPrint(ctx.a, "{s}.roc", .{name});
@@ -3174,14 +4718,15 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     for (try followed.nested(ctx.a)) |f| {
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{f.key});
         if (f.kind == .roc) {
-            try nested.append(ctx.a, .{ .name = roc_name, .text = try deepenBy(ctx.a, f.src, try filePrefix(ctx, roc_name, f.key)) });
+            const text = try deepenBy(ctx.a, f.src, try filePrefix(ctx, roc_name, f.key));
+            try nested.append(ctx.a, .{ .name = roc_name, .text = if (at == null) text else try jsfxm.prefixNames(ctx.a, text, ctx.pkg_key) });
             continue;
         }
         const r = try compileNested(ctx, app_dir, f.key, f.path, f.src, .none) orelse {
             failed = true;
             continue;
         };
-        try nested.append(ctx.a, .{ .name = roc_name, .text = r.roc });
+        try nested.append(ctx.a, .{ .name = roc_name, .text = if (at == null) r.roc else try jsfxm.prefixNames(ctx.a, r.roc, ctx.pkg_key) });
         try nested.append(ctx.a, .{ .name = try std.mem.concat(ctx.a, u8, &.{ roc_name, ".map" }), .text = r.map });
         try st.boink.put(ctx.a, roc_name, f.path);
     }
@@ -3220,9 +4765,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
         var text = try deepenBy(ctx.a, src, prefix);
-        // The local packages with templates of a header (GM1): each into `_pkg/<key>/` of
+        if (at != null) text = @constCast(try jsfxm.prefixNames(ctx.a, text, ctx.pkg_key));
+        // The copied packages of a header (GM1, jsfx.zig): each into `_pkg/<key>/` of
         // this copy, compiled with this build's target, and the header names that copy.
-        for (try templatePackages(ctx, app_dir, src)) |pk| {
+        for (try copiedPackages(ctx, app_dir, src)) |pk| {
             const pk_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, pk.dir });
             const chain: []const []const u8 = if (at) |p| p.chain else &.{st.app_abs};
             for (chain) |c| if (std.mem.eql(u8, c, pk_abs)) {
@@ -3230,9 +4776,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 return null;
             };
             if (chain.len > max_pkg_depth) {
-                try ctx.err.print(ctx.a, "boink: local packages with templates nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
+                try ctx.err.print(ctx.a, "boink: local packages with templates or JS effects nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
                 return null;
             }
+            try pkg_keys.append(ctx.a, pk.key);
             const sub = try std.fs.path.join(ctx.a, &.{ dir, pkg_dir, pk.key });
             const sub_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, sub });
             try cwd.createDirPath(io, sub);
@@ -3253,24 +4800,50 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const in_package = ctx.in_package;
             ctx.in_package = true;
             defer ctx.in_package = in_package;
+            const outer_key = ctx.pkg_key;
+            const outer_copy = ctx.pkg_copy;
+            ctx.pkg_key = if (at == null) pk.key else try std.fmt.allocPrint(ctx.a, "{s}/{s}", .{ outer_key, pk.key });
+            ctx.pkg_copy = if (at == null) try jsfilem.copyDir(ctx.a, own, pk.key) else try std.fmt.allocPrint(ctx.a, "{s}/" ++ pkg_dir ++ "/{s}", .{ outer_copy, pk.key });
+            defer {
+                ctx.pkg_key = outer_key;
+                ctx.pkg_copy = outer_copy;
+            }
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
-                .entry = std.fs.path.basename(pk.path),
+                .entry = pk.main,
                 .prefix = child_prefix,
                 .chain = try std.mem.concat(ctx.a, []const u8, &.{ chain, &.{pk_abs} }),
             }) orelse return null;
             try pkg_stages.append(ctx.a, child);
-            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ prefix, pk.path });
-            const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
+            // `deepenBy` left a URL as written.
+            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ if (stagem.isUrl(pk.path)) "" else prefix, pk.path });
+            const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, pk.main });
             text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
         }
         try copies.append(ctx.a, .{ .name = name_copy, .text = text });
     }
+    // The DVUI platform links the code of its editor only for an app with the field `editor`.
+    const draws_editor = at == null and ctx.target == &schemam.dvui and editor: {
+        for (copies.items) |c| if (drawsEditor(c.text)) break :editor true;
+        var compiled = st.boink.keyIterator();
+        while (compiled.next()) |f| if (drawsEditor(try cwd.readFileAlloc(io, try std.fs.path.join(ctx.a, &.{ dir, f.* }), ctx.a, .limited(64 << 20)))) break :editor true;
+        for (nested.items) |c| if (std.mem.endsWith(u8, c.name, ".roc") and drawsEditor(c.text)) break :editor true;
+        for (pkg_stages.items) |*pk| if (try packageDrawsEditor(ctx, pk)) break :editor true;
+        break :editor false;
+    };
     for (copies.items) |c| {
         var text = c.text;
         // Every DVUI build draws from the op list: the app's copy gets `ops` (`dvuiOps`).
         const is_app = at == null and std.mem.eql(u8, std.fs.path.stem(c.name), name);
-        const ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        var ops = if (is_app and ctx.target == &schemam.dvui) try dvuiOps(ctx.a, text, &st, pkg_stages.items) else "";
+        if (is_app and draws_editor and !keepm.literalHas(text, "editor")) {
+            if (keepm.appLiteral(text) != null) {
+                ops = if (ops.len > 0) try std.fmt.allocPrint(ctx.a, "{s}, editor: {{}}", .{ops}) else "editor: {}";
+            } else if (std.mem.indexOf(u8, text, "editor: {}") == null) {
+                try ctx.err.print(ctx.a, "boink: {s} has a code editor, and `main` is not an `App.{{ ... }}` literal: add the field `editor: {{}}` to its `App`\n", .{c.name});
+                return null;
+            }
+        }
         if (kp == null and ops.len > 0) {
             var unused: u32 = 0;
             text = try keepm.addDev(ctx.a, text, ops, false, &unused);
@@ -3295,6 +4868,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, c.name }), text);
         try keep.put(ctx.a, c.name, {});
     }
+    // After the packages, whose templates have stylesheets too.
+    if (at == null and try writeSheetList(ctx, dir)) try keep.put(ctx.a, devm.css_file, {});
     // Remove what an earlier run left (a template or module since deleted).
     var out_dir = try cwd.openDir(io, dir, .{ .iterate = true });
     defer out_dir.close(io);
@@ -3303,15 +4878,53 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     while (try it2.next(io)) |e| {
         // `dev-*`: the Blitz dev host's files (dev-state, dev-error, dev-specs), not the copy's.
         // The site manifest lists what the last build wrote to the output directory (B6).
-        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !std.mem.eql(u8, e.name, sitem.manifest_name)) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+        // The record of `assets/` is of the plugins (plugin_emit.zig).
+        const is_record = std.mem.eql(u8, e.name, sitem.manifest_name) or std.mem.eql(u8, e.name, plugin_emitm.assets_record);
+        if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !is_record) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
+    try removeOldPackages(ctx, dir, pkg_keys.items);
     st.pkgs = pkg_stages.items;
     return st;
 }
 
+/// Delete the copies in `<dir>/_pkg/` of packages that the headers name no more: the site reads
+/// every copy that is there (jsfx.zig).
+fn removeOldPackages(ctx: *Ctx, dir: []const u8, keys: []const []const u8) !void {
+    var pkg = Io.Dir.cwd().openDir(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, pkg_dir }), .{ .iterate = true }) catch return;
+    defer pkg.close(ctx.io);
+    var old: std.ArrayList([]const u8) = .empty;
+    var it = pkg.iterate();
+    while (try it.next(ctx.io)) |e| {
+        for (keys) |k| {
+            if (std.mem.eql(u8, k, e.name)) break;
+        } else try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+    }
+    for (old.items) |n| try pkg.deleteTree(ctx.io, n);
+}
+
+/// The JS, TypeScript and CSS files of a copied package into its copy (`dir`), where the site
+/// and esbuild read them inside the app directory (jsfile.zig "the files of the app and of packages").
+fn copyPackageAssets(ctx: *Ctx, package_dir: []const u8, dir: []const u8, keep: *std.StringHashMapUnmanaged(void)) !void {
+    const cwd = Io.Dir.cwd();
+    const files = try importsm.assetsOf(ctx.a, ctx.io, package_dir);
+    for (files) |file| {
+        const source = try std.fs.path.join(ctx.a, &.{ package_dir, file });
+        const copy = try std.fs.path.join(ctx.a, &.{ dir, file });
+        try cwd.createDirPath(ctx.io, std.fs.path.dirname(copy).?);
+        try writeIfChanged(ctx, copy, try cwd.readFileAlloc(ctx.io, source, ctx.a, .limited(16 << 20)));
+        try keep.put(ctx.a, file, {});
+        // `boink dev` sees the files beside `main.roc` without a line.
+        if (importsm.dirOf(file).len > 0) try ctx.watched.append(ctx.a, try bundlem.cat(ctx.a, &.{ "code ", source }));
+    }
+    // Those of an earlier run. `stageAt` removes the old files at the top.
+    for (try importsm.assetsOf(ctx.a, ctx.io, dir)) |file| {
+        if (importsm.dirOf(file).len > 0 and !keep.contains(file)) try cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, file }));
+    }
+}
+
 /// The header record of an `app` or `package` module: the offsets of its `{` and `}`.
-fn headerRecord(src: []const u8) ?[2]usize {
+pub fn headerRecord(src: []const u8) ?[2]usize {
     var p: usize = 0;
     while (p < src.len) {
         if (src[p] == '#') {
@@ -3320,7 +4933,8 @@ fn headerRecord(src: []const u8) ?[2]usize {
             p += 1;
         } else break;
     }
-    for ([_][]const u8{ "app", "package" }) |k| {
+    // `packages`: a platform (stage.zig `platformPackages`).
+    for ([_][]const u8{ "app", "package", "packages" }) |k| {
         if (std.mem.startsWith(u8, src[p..], k) and p + k.len < src.len and !isIdent(src[p + k.len])) break;
     } else return null;
     const b = std.mem.indexOfScalarPos(u8, src, p, '{') orelse return null;
@@ -3531,8 +5145,17 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         };
         const base = (try nameIn(ctx.a, st, abs)).?;
         const orig_abs = try std.fs.path.join(ctx.a, &.{ st.app_abs, base });
-        const boink = st.boink.get(base) orelse {
+        const made = st.made.get(base);
+        const boink = if (made) |m| m.file else st.boink.get(base) orelse {
             // A copied module, or the summary line: the user's file.
+            if (h.line) |l| if (try crashItem(ctx, st, ls[k + 1 .. end], null)) |x| {
+                const file = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, x.path });
+                try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try textm.print(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, file, rel), x.pos.line, x.pos.col })));
+                const user = Io.Dir.cwd().readFileAlloc(ctx.io, orig_abs, ctx.a, .limited(16 << 20)) catch "";
+                try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed_app, lineOf(user, l), ls[k + 1 .. end]));
+                k = end - 1;
+                continue;
+            };
             const loc = if (h.line) |l|
                 try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, orig_abs, rel), l, h.col })
             else
@@ -3560,7 +5183,21 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
         // Text of the template: the map. Code boink wrote: the `# Foo.boink:L:C what`
         // comment above it names the template part it was written for.
         var wrote: ?[]const u8 = null;
+        const body = ls[k + 1 .. end];
+        // The call that a plugin wrote for an item, and the line that a crash names.
+        var by_plugin = false;
+        const crash = if (made != null) try crashItem(ctx, st, body, .{ .path = src_path, .map = map }) else null;
         const p = map.run(gl, h.col) orelse blk: {
+            if (made) |m| {
+                if (map.anchor(gl, h.col)) |x| {
+                    by_plugin = true;
+                    break :blk x;
+                }
+                const from = if (m.file.len > 0) try std.fmt.allocPrint(ctx.a, " for {s}", .{m.file}) else "";
+                try o.appendSlice(ctx.a, line);
+                try o.print(ctx.a, "\n\nThe plugin `{s}` wrote this module{s}. The error is in the plugin or in its input.", .{ m.plugin, from });
+                continue;
+            }
             const c = wroteFor(gen_src, gl, map.source orelse std.fs.path.basename(boink)) orelse {
                 try o.appendSlice(ctx.a, line);
                 try o.print(ctx.a, "\n\nIn code that boink wrote for {s}, not text of the template: a boink bug, or an error the template caused there. The generated module is {s}.", .{ boink, try shown(ctx, st, abs, rel) });
@@ -3569,9 +5206,26 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             wrote = c.what;
             break :blk Pos{ .line = c.line, .col = c.col, .end = c.col + 1 };
         };
-        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, src_path });
-        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), p.line, p.col })));
+        const boink_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, if (crash) |x| x.path else src_path });
+        const at_file = if (crash) |x| x.pos else p;
+        try o.appendSlice(ctx.a, try reheader(ctx.a, line, h, try std.fmt.allocPrint(ctx.a, "{s}:{d}:{d}", .{ try shown(ctx, st, boink_abs, rel), at_file.line, at_file.col })));
         const boink_src = Io.Dir.cwd().readFileAlloc(ctx.io, src_path, ctx.a, .limited(16 << 20)) catch continue;
+        if (crash) |x| {
+            try o.appendSlice(ctx.a, try crashBody(ctx, x, made_report.item_crashed, lineOf(boink_src, p.line), body));
+            k = end - 1;
+            continue;
+        }
+        if (by_plugin) {
+            if (try made_report.neverResolved(ctx.a, body)) try o.appendSlice(ctx.a, try std.mem.concat(ctx.a, u8, &.{ "\n\n" ++ plugin_wrote, made.?.plugin, "` wrote this call." }));
+            if (try made_report.itemHint(ctx.a, body)) |hint| {
+                pending_hint = hint;
+                // In place of roc's own hint, which tells to add the method to the type.
+                const from = for (body, 0..) |l, i| {
+                    if (std.mem.startsWith(u8, l, "Hint: ")) break i;
+                } else body.len;
+                @memset(body[from..], "");
+            }
+        }
         const s_full = lineOf(boink_src, p.line);
         const s_line = std.mem.trimStart(u8, s_full, " \t");
         const s_ind = s_full.len - s_line.len;
@@ -3586,14 +5240,22 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             try o.print(ctx.a, "\n\n{s}\n\nboink wrote the code below for this `{s}` ({s}:{d}:{d}):", .{ ex.items, what, try shown(ctx, st, abs, rel), gl, h.col });
             continue;
         }
-        // Roc's excerpt: the generated line (indent dropped) and its carets.
+        // Roc's excerpt: the generated line (indent dropped) and its carets. An expression of
+        // several lines has no carets: in the module of a plugin the excerpt then ends at a blank line.
         const g_line = std.mem.trim(u8, lineOf(gen_src, gl), " \t\r");
         var j = k + 1;
+        var last = j;
         while (j + 1 < ls.len and header(ls[j]) == null) : (j += 1) {
-            if (std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line) and isCaretLine(ls[j + 1])) break;
+            if (!std.mem.eql(u8, std.mem.trimEnd(u8, ls[j], " \r"), g_line)) continue;
+            last = j + 1;
+            if (isCaretLine(ls[last])) break;
+            if (made == null) continue;
+            while (last < end and std.mem.trim(u8, ls[last], " \r").len > 0) last += 1;
+            last -= 1;
+            break;
         } else j = ls.len;
         var carets: usize = 1;
-        if (j < ls.len) carets = std.mem.count(u8, ls[j + 1], "^");
+        if (j < ls.len) carets = std.mem.count(u8, ls[last], "^");
         carets = @max(1, @min(carets, p.end -| p.col));
         try ex.appendNTimes(ctx.a, '^', carets);
         if (j < ls.len) {
@@ -3604,7 +5266,7 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
             }
             try o.append(ctx.a, '\n');
             try o.appendSlice(ctx.a, ex.items);
-            k = j + 1;
+            k = last;
         } else {
             try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
@@ -3612,6 +5274,9 @@ fn translate(ctx: *Ctx, st0: *const Stage, text: []const u8) ![]u8 {
     if (pending_hint != null) try flushHint(ctx, &o, &pending_hint);
     return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
+
+/// The start of the sentence on a call that a plugin wrote and whose type roc does not know.
+const plugin_wrote = "The plugin `";
 
 /// The `Module.name` that a report of roc says another file cannot reach, or null.
 fn missingName(line: []const u8) ?struct { module: []const u8, name: []const u8 } {
@@ -3749,7 +5414,8 @@ fn wroteFor(gen_src: []const u8, n: u32, source: []const u8) ?struct { line: u32
 /// The translated report with each report at most once: a call that boink writes two
 /// times (a directive value in the view and in the op list) gives two equal reports at
 /// one template place. The summary line counts the reports that stay.
-fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
+fn dedupe(a: std.mem.Allocator, raw: []const u8) ![]u8 {
+    const text = try noHeaderExcerpt(a, raw);
     const head = dash ++ dash ++ " "; // a report header or the summary line (file names may be .boink)
     var blocks: std.ArrayList([]const u8) = .empty; // from a head line to the next one
     var start: usize = 0;
@@ -3766,8 +5432,10 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
     // JF5: of two reports of one `{#match}` pattern (`sameSpot`), the one on the key hole stays;
     // the accessor's (its excerpt has the case guard `boink_c ==`) goes.
     const gone = try a.alloc(bool, blocks.items.len);
-    @memset(gone, false);
+    for (blocks.items, gone) |b, *g| g.* = try moduleAlias(a, b);
+    try unresolvedToo(a, blocks.items, gone);
     try loadUses(a, blocks.items, gone);
+    made_report.sameCrash(blocks.items, gone);
     for (blocks.items, 0..) |x, i| for (blocks.items[i + 1 ..], i + 1..) |y, j| {
         const fx = x[0 .. std.mem.indexOfScalar(u8, x, '\n') orelse x.len];
         if (gone[i] or gone[j] or !sameSpot(x, y, fx)) continue;
@@ -3799,6 +5467,120 @@ fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
         try o.appendSlice(a, b);
     }
     return o.toOwnedSlice(a);
+}
+
+/// The reports of `text` with this mark: a cross for an error, a disc for a warning.
+fn reports(text: []const u8, mark: []const u8) u32 {
+    var n: u32 = 0;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |l| {
+        const lead = dash ++ dash ++ " ";
+        if (std.mem.startsWith(u8, l, lead) and std.mem.startsWith(u8, l[lead.len..], mark)) n += 1;
+    }
+    return n;
+}
+
+/// `text` with a first line `0 errors and 9 warnings found in 2s ...` of `less_e` errors and
+/// `less_w` warnings less, or null when it does not start with one.
+fn recountBuild(a: std.mem.Allocator, text: []const u8, less_e: u32, less_w: u32) !?[]u8 {
+    const found = " found in ";
+    const at = std.mem.indexOf(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], found) orelse return null;
+    var it = std.mem.tokenizeScalar(u8, text[0..at], ' ');
+    const e = (std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null) -| less_e;
+    if (!std.mem.startsWith(u8, it.next() orelse return null, "error")) return null;
+    if (!std.mem.eql(u8, it.next() orelse return null, "and")) return null;
+    const w = (std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null) -| less_w;
+    return try std.fmt.allocPrint(a, "{d} error{s} and {d} warning{s}{s}", .{ e, if (e == 1) "" else "s", w, if (w == 1) "" else "s", text[at..] });
+}
+
+/// `text` without the parts "It gets that type from here:" that show the first line of a generated
+/// module. Roc has no better place for the type (nightly-2026-12-28), and that line tells nothing.
+fn noHeaderExcerpt(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    const lead = "It gets that type from here:\n\n## Generated by boink from ";
+    if (std.mem.indexOf(u8, text, lead) == null) return text;
+    var o: std.ArrayList(u8) = .empty;
+    var p: usize = 0;
+    while (std.mem.indexOfPos(u8, text, p, lead)) |at| {
+        const end = "\n^\n\n";
+        const e = std.mem.indexOfScalarPos(u8, text, at + lead.len, '\n') orelse break;
+        if (!std.mem.startsWith(u8, text[e..], end)) {
+            try o.appendSlice(a, text[p..e]);
+            p = e;
+            continue;
+        }
+        try o.appendSlice(a, text[p..at]);
+        p = e + end.len;
+    }
+    try o.appendSlice(a, text[p..]);
+    return o.toOwnedSlice(a);
+}
+
+/// A mistake in a value of the template leaves its type open, and then Roc also reports each call
+/// that boink or a plugin wrote for the value ("never resolved to a concrete type"). These go when there is
+/// another error, which is the one to repair.
+fn unresolvedToo(a: std.mem.Allocator, blocks: []const []const u8, gone: []bool) !void {
+    const open = try a.alloc(bool, blocks.len);
+    var other = false;
+    for (blocks, open) |b, *u| {
+        const flat = try std.mem.replaceOwned(u8, a, b, "\n", " ");
+        const theirs = std.mem.indexOf(u8, b, "\n" ++ plugin_wrote) != null and std.mem.indexOf(u8, b, "` wrote this call.") != null;
+        u.* = (theirs or std.mem.indexOf(u8, b, "\nboink wrote the code below") != null) and std.mem.indexOf(u8, flat, " never resolved to a concrete type,") != null;
+        const lead = dash ++ dash ++ " \u{2717} ";
+        if (std.mem.startsWith(u8, b, lead) and !u.*) other = true;
+    }
+    if (other) for (open, gone) |u, *g| {
+        if (u) g.* = true;
+    };
+}
+
+/// The warning `type shadowed` for a type with the name of its module, as `Vec3.Vec3`: the module
+/// `Vec3 := [].{ Vec3 : { ... } }` hides nothing that an author can name in another way. Packages
+/// have it, so it would show at each build of an app that uses them. The same for an alias
+/// `Sheet : Sheet.Data` after `import Sheet`, and for the alias `Row : Rows.Row` that boink writes
+/// above the module `Rows` for a type of its script.
+fn moduleAlias(a: std.mem.Allocator, block: []const u8) !bool {
+    const lead = dash ++ dash ++ " \u{25cf} type shadowed ";
+    const first = block[0 .. std.mem.indexOfScalar(u8, block, '\n') orelse block.len];
+    if (!std.mem.startsWith(u8, first, lead)) return false;
+    const said = "\nThe type ";
+    const at = (std.mem.indexOf(u8, block, said) orelse return false) + said.len;
+    const name = block[at .. std.mem.indexOfScalarPos(u8, block, at, ' ') orelse return false];
+    if (std.mem.indexOf(u8, block, "\nimport ") != null) {
+        var it = std.mem.splitScalar(u8, block, '\n');
+        while (it.next()) |l| {
+            if (std.mem.startsWith(u8, l, name) and std.mem.startsWith(u8, l[name.len..], " : ") and std.mem.startsWith(u8, l[name.len + 3 ..], name) and
+                std.mem.startsWith(u8, l[2 * name.len + 3 ..], ".")) return true;
+        }
+    }
+    const from = "\nThe outer type was declared in";
+    if (std.mem.indexOf(u8, block, from)) |o| {
+        const outer = std.mem.trimStart(u8, block[o + from.len ..], " \n");
+        const joined = try unbroken(a, outer);
+        const stem = std.fs.path.basenamePosix(joined[0 .. std.mem.indexOf(u8, joined, ".roc:") orelse 0]);
+        var it = std.mem.splitScalar(u8, outer, '\n');
+        if (stem.len > 0) while (it.next()) |l| {
+            // `<name> : <stem>.<name>`
+            if (l.len == 2 * name.len + stem.len + 4 and std.mem.startsWith(u8, l, name) and std.mem.startsWith(u8, l[name.len..], " : ") and
+                std.mem.startsWith(u8, l[name.len + 3 ..], stem) and l[name.len + 3 + stem.len] == '.' and std.mem.endsWith(u8, l, name)) return true;
+        };
+    }
+    const path = first[(std.mem.lastIndexOfScalar(u8, first, ' ') orelse return false) + 1 ..];
+    const file = std.fs.path.basenamePosix(path);
+    const dot = std.mem.indexOf(u8, file, ".roc:") orelse return false;
+    // The report names the file a second time for the outer type: it is the one of the module.
+    const same = path[0 .. path.len - (file.len - dot - ".roc:".len)];
+    return std.mem.eql(u8, file[0..dot], name) and std.mem.count(u8, try unbroken(a, block), same) == 2;
+}
+
+/// `text` without its line ends: roc breaks a path that is longer than a line, as each path of its
+/// package cache.
+fn unbroken(a: std.mem.Allocator, text: []const u8) ![]u8 {
+    return std.mem.replaceOwned(u8, a, text, "\n", "");
+}
+
+/// Every warning of roc's output `raw` was a `moduleAlias`: `left` is the output without them.
+fn aliasesOnly(raw: []const u8, left: []const u8) bool {
+    return std.mem.indexOf(u8, raw, "\u{25cf} type shadowed ") != null and std.mem.indexOf(u8, left, dash ++ dash ++ " \u{25cf} ") == null and std.mem.indexOf(u8, left, "\u{2717}") == null;
 }
 
 /// A private name that the template names is also in code that boink wrote (the accessors of a
@@ -4046,9 +5828,9 @@ test "deepen: a package header's paths get ../../ too (GM1, a local package's co
 
 test "deepen: a roc pin stays as it is, in an app header and in a package header (B5)" {
     const a = std.testing.allocator;
-    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"0.1.0\",\n}\n");
+    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"0.1.0\",\n}\n");
     defer a.free(app);
-    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-16-0107675\",\n\trc: \"../../0.1.0\",\n}\n", app);
+    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"../../0.1.0\",\n}\n", app);
     const pkg = try deepenBy(a, "package [A] { core: \"../c/main.roc\", roc:\"0.1.0\" }\n", "../../");
     defer a.free(pkg);
     try std.testing.expectEqualStrings("package [A] { core: \"../../../c/main.roc\", roc:\"0.1.0\" }\n", pkg);
@@ -4391,6 +6173,111 @@ const VirtPlugin = struct {
     }
 };
 
+/// A plugin whose modules are Roc: `.n` files, the virtual module `Virt`, and `Made` from `art/`.
+const RocPlugin = struct {
+    fn transform(_: *anyopaque, a: std.mem.Allocator, in: pluginm.Input) anyerror!pluginm.Transformed {
+        return .{
+            .ok = true,
+            .kind = if (std.mem.startsWith(u8, in.text, "odd")) "html" else "roc",
+            .text = try std.fmt.allocPrint(a, "import \"data.txt\" as data : Str\nN = {{\n\t{s}}}\n", .{in.text}),
+            .runs = "3 2 1 1 5\na 4 1 2 1\n",
+            .diags = try a.dupe(pluginm.Diag, &.{.{ .title = "ODD NAME", .text = "x", .severity = .warning, .file = "data.txt" }}),
+        };
+    }
+    fn load(_: *anyopaque, _: std.mem.Allocator, _: []const u8) anyerror!pluginm.Transformed {
+        return .{ .ok = true, .kind = "roc", .text = "Virt = 1\n" };
+    }
+    fn emit(_: *anyopaque, a: std.mem.Allocator, _: pluginm.Batch, _: []const []const u8) anyerror!pluginm.WithBlobs(pluginm.Emitted) {
+        return .{ .reply = .{ .ok = true, .modules = try a.dupe(pluginm.Module, &.{.{ .name = "Made", .text = "Made = 1\n" }}) }, .blobs = &.{} };
+    }
+    var dummy: u8 = 0;
+    const plugin: pluginm.Transformer = .{
+        .entry = .{ .name = "rocs", .version = "1", .claims = &.{".n"}, .virtual = &.{"Virt"}, .sources = .{ .folders = &.{"art"}, .extensions = &.{".a"}, .split = "whole" } },
+        .ctx = &dummy,
+        .transform = transform,
+        .load = load,
+        .emit = emit,
+    };
+};
+
+test "Roc modules of a plugin: in the copy with their maps, roc's error at the source, a module of the app with the same name" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try tmp.dir.createDirPath(io, "art");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app.roc", .data = "app [main] { pf: platform \"p/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "data.txt", .data = "data\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "N.n", .data = "a = 1\nb = 2\n" });
+    const plugins = [_]pluginm.Transformer{RocPlugin.plugin};
+    var env: std.process.Environ.Map = .init(a);
+    var ctx: Ctx = .{ .a = a, .io = io, .env = &env, .target = &schemam.html, .plugins = &plugins };
+    const claimed = (try claimedFiles(&ctx, app_dir)).?;
+    var st = (try stage(&ctx, app_dir, "app", &.{}, claimed, null)) orelse {
+        std.debug.print("{s}\n", .{ctx.err.items});
+        return error.TestUnexpectedResult;
+    };
+    try expectIn(ctx.err.items, "data.txt:1:1");
+    // The path of an `import "file"` is from the app directory.
+    try expectIn(try tmp.dir.readFileAlloc(io, ".boink/app/N.roc", a, .limited(1 << 16)), "import \"../../data.txt\" as data");
+    try std.testing.expectEqualStrings("Made = 1\n", try tmp.dir.readFileAlloc(io, ".boink/app/Made.roc", a, .limited(1 << 16)));
+    for ([_][]const u8{ "N", "Virt" }) |m| try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, try std.fmt.allocPrint(a, ".boink/app/{s}.boink", .{m}), .{}));
+
+    // A run, an anchor, and a module with no source.
+    const cases = [_][3][]const u8{
+        .{ "N.roc:3:3", "N.n:1:2", "a = 1" },
+        .{ "N.roc:4:1", "N.n:2:1", "b = 2" },
+        .{ "Made.roc:1:1", "Made.roc:1:1", "The plugin `rocs` wrote this module. The error is in the plugin or in its input." },
+    };
+    for (cases) |c| {
+        const report = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500}\u{2500} {s}/.boink/app/{s}\n\nThis is wrong.\n", .{ app_dir, c[0] });
+        const got = try translate(&ctx, &st, report);
+        try expectIn(got, c[1]);
+        try expectIn(got, c[2]);
+    }
+
+    // A crash that names a line of the file, and one that names a line with nothing in the module.
+    const crash = "\u{2500}\u{2500} \u{2717} compile time crash \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:3:3\n\nThis definition crashed during compile-time evaluation.\n\na = 1\n^\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line {d}) is wrong\n\n";
+    const at_two = try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 2 }));
+    try expectIn(at_two, "N.n:2:1\n\nb = 2\n^\n\nThis item crashed when the build ran this definition:\n\na = 1\n\nThe crash happened in the module M (line 1, column 7), with this message:\n\n    a size (line 2) is wrong\n");
+    try expectIn(try translate(&ctx, &st, try std.fmt.allocPrint(a, crash, .{ app_dir, 9 })), "N.n:1:2");
+
+    // An expression of several lines has no carets.
+    const long = try translate(&ctx, &st, try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} type mismatch \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt is wrong.\n\nb = 2\n    .more()\n\nIt has the type:\n\n", .{app_dir}));
+    try expectIn(long, "N.n:2:1\n\nIt is wrong.\n\nb = 2\n^\n\nIt has the type:\n");
+
+    // A call that the plugin wrote (an anchor): the meaning of a missing method, and no report for
+    // a type that only another error left open.
+    const missing = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nIt has no method.\n\nThe value's type, which does not have a method named to_box_part, is:\n\n    Level(_k)\n\nHint: For this to work, the type would need it.\n\n", .{app_dir});
+    const open = try std.fmt.allocPrint(a, "\u{2500}\u{2500} \u{2717} missing method \u{2500}\u{2500}\u{2500} {s}/.boink/app/N.roc:4:1\n\nThis call is on a value of type c, which never resolved to a\nconcrete type, so it has no x method.\n\n", .{app_dir});
+    const both = try translate(&ctx, &st, try std.mem.concat(a, u8, &.{ missing, open }));
+    try expectIn(both, "Hint: a `Level` cannot be owned by a `Box`.");
+    try std.testing.expect(std.mem.indexOf(u8, both, "For this to work") == null);
+    try std.testing.expect(std.mem.indexOf(u8, both, "never resolved") == null);
+    try expectIn(try translate(&ctx, &st, open), "The plugin `rocs` wrote this call.");
+
+    // A module of the app with the name of each kind.
+    for ([_][2][]const u8{
+        .{ "N.roc", "both make the module `N`" },
+        .{ "Virt.roc", "the virtual module `Virt` of the plugin `rocs` and Virt.roc have one name" },
+        .{ "Made.roc", "the plugin `rocs` makes the module `Made`, and so does" },
+    }) |c| {
+        ctx.err.clearRetainingCapacity();
+        try tmp.dir.writeFile(io, .{ .sub_path = c[0], .data = "X = 1\n" });
+        try std.testing.expect(try stage(&ctx, app_dir, "app", &.{}, claimed, null) == null);
+        try expectIn(ctx.err.items, c[1]);
+        try tmp.dir.deleteFile(io, c[0]);
+    }
+    // Another kind of output.
+    ctx.err.clearRetainingCapacity();
+    try tmp.dir.writeFile(io, .{ .sub_path = "N.n", .data = "odd\n" });
+    try std.testing.expect(try stage(&ctx, app_dir, "app", &.{}, claimed, null) == null);
+    try expectIn(ctx.err.items, "a plugin gives `boink` or `roc` output");
+}
+
 test "virtual modules and update (PL1 P15): load once, from the store after; update names Hello when A.c changes; clashes and bad names" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4544,6 +6431,79 @@ test "header and reheader keep the width" {
     try std.testing.expect(s.line == null);
 }
 
+test "dedupe: no warning for a type with the name of its module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const says = "── ● type shadowed ──── {s}:11:2\n\nThe type {s} shadows a type from an outer scope.\n\nThis may make the outer type inaccessible in this scope.\n\nThe outer type was declared in {s}:1:1.\n\n";
+    const vec = try std.fmt.allocPrint(a, says, .{ "../math/Vec3.roc", "Vec3", "../math/Vec3.roc" });
+    const quat = try std.fmt.allocPrint(a, says, .{ "Quat.roc", "Quat", "Quat.roc" });
+    const sum = "── 0 errors and 2 warnings ──────── app.roc\n";
+    const none = "── 0 errors and 0 warnings ──────── app.roc\n";
+    const raw = try std.mem.concat(a, u8, &.{ vec, quat, sum });
+    const got = try dedupe(a, raw);
+    try std.testing.expectEqualStrings(none, got);
+    try std.testing.expect(aliasesOnly(raw, got));
+    // An alias to a type of an import with its name goes too.
+    const book = "── ● type shadowed ──── Book.roc:117:2\n\nThe type Sheet shadows a type from an outer scope.\n\nSheet : Sheet.Data\n^^^^\n\nThe outer type was declared in Book.roc:3:1.\n\nimport Sheet\n^^^^\n\n";
+    const both_kinds = try std.mem.concat(a, u8, &.{ vec, book });
+    try std.testing.expectEqualStrings("", try dedupe(a, both_kinds));
+    try std.testing.expectEqual(@as(u32, 2), reports(both_kinds, "\u{25cf}"));
+    try std.testing.expectEqual(@as(u32, 0), reports(both_kinds, "\u{2717}"));
+    const built = "0 errors and 3 warnings found in 26.5s while successfully building:\n\n    ./app.wasm\n";
+    try std.testing.expectEqualStrings("0 errors and 1 warning found in 26.5s while successfully building:\n\n    ./app.wasm\n", (try recountBuild(a, built, 0, 2)).?);
+    try std.testing.expectEqual(null, try recountBuild(a, "The app found in 2s\n", 0, 2));
+    const hides = try std.mem.replaceOwned(u8, a, book, "Sheet : Sheet.Data", "Sheet : { w : U32 }");
+    try std.testing.expectEqualStrings(hides, try dedupe(a, hides));
+    // Another type of the module, an outer type of another file, and another warning stay.
+    for ([_][3][]const u8{ .{ "Vec3.roc", "Unit", "Vec3.roc" }, .{ "Vec3.roc", "Vec3", "Other.roc" } }) |c| {
+        const kept = try std.fmt.allocPrint(a, says, .{ c[0], c[1], c[2] });
+        const both = try std.mem.concat(a, u8, &.{ vec, kept, sum });
+        const left = try dedupe(a, both);
+        try std.testing.expectEqualStrings(try std.mem.concat(a, u8, &.{ kept, "── 0 errors and 1 warning ───────── app.roc\n" }), left);
+        try std.testing.expect(!aliasesOnly(both, left));
+    }
+    const failed = "── ✗ type mismatch ──── app.roc:5:4\n\nNo.\n\n";
+    try std.testing.expect(!aliasesOnly(try std.mem.concat(a, u8, &.{ vec, failed }), try dedupe(a, try std.mem.concat(a, u8, &.{ vec, failed }))));
+}
+
+test "dedupe: no warning for such a type when roc breaks the path of its file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const dir = "../../../home/.cache/roc/packages/CoNQzJ3KgW4UGHGdB2iMSsT7DqTJ4SzrfGjZCCFH4ZP6/";
+    const says = "── ● type shadowed ─ " ++ dir ++ "Camera.roc:21:2\n\nThe type Camera shadows a type from an outer scope.\n\nThis may make the outer type inaccessible in this scope.\n\nThe outer type was declared in\n";
+    const end = "amera.roc:18:1.\n\nCamera := [].{\n\n";
+    try std.testing.expectEqualStrings("", try dedupe(arena.allocator(), says ++ dir ++ "C\n" ++ end));
+    // The outer type of another file.
+    const other = says ++ dir ++ "Other/C\n" ++ end;
+    try std.testing.expectEqualStrings(other, try dedupe(arena.allocator(), other));
+}
+
+test "dedupe: the alias of boink, follow-up errors and the first line of a generated module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const alias = "── ● type shadowed ──── app/Rows.boink:4:1\n\nThe type Row shadows a type from an outer scope.\n\nRow : { id : Str }\n^^^^\n\nThe outer type was declared in\napp/Rows.roc:9:1.\n\nRow : Rows.Row\n^^^^\n\n";
+    try std.testing.expectEqualStrings("", try dedupe(a, alias));
+    // An alias to a type of another module, or with another name, stays.
+    for ([_][]const u8{ "Row : Cell.Row", "Row : Rows.Raw", "Row : Rows.Rows" }) |line| {
+        const kept = try std.mem.replaceOwned(u8, a, alias, "Row : Rows.Row", line);
+        try std.testing.expectEqualStrings(kept, try dedupe(a, kept));
+    }
+    const open = "── ✗ missing method ──── S.boink:9:4\n\n<p>{t}</p>\n\nboink wrote the code below for this `text` (S.roc:56:4):\n\nThis to_str call is on a value of type a, which never resolved to a concrete\ntype, so it has no to_str method.\n\n";
+    const first = "── ✗ type mismatch ──── S.boink:7:4\n\nNo.\n\n";
+    const warns = "── ● unused variable ──── S.boink:7:4\n\nx\n\n";
+    try std.testing.expectEqualStrings(first ++ "── 1 error and 0 warnings ───────── app.roc\n", try dedupe(a, first ++ open ++ "── 2 errors and 0 warnings ──────── app.roc\n"));
+    // It stays when it is the only error, and when the author wrote the call.
+    try std.testing.expectEqualStrings(warns ++ open, try dedupe(a, warns ++ open));
+    const own = try std.mem.replaceOwned(u8, a, open, "boink wrote the code below for this `text` (S.roc:56:4):\n\n", "");
+    const with_own = try std.mem.concat(a, u8, &.{ first, own });
+    try std.testing.expectEqualStrings(with_own, try dedupe(a, with_own));
+    const here = "It gets that type from here:\n\n";
+    try std.testing.expectEqualStrings("A\n\nOther code\n", try dedupe(a, "A\n\n" ++ here ++ "## Generated by boink from S.boink. Do not edit: edit S.boink.\n^\n\nOther code\n"));
+    try std.testing.expectEqualStrings(here ++ "x = 1\n^\n\n", try dedupe(a, here ++ "x = 1\n^\n\n"));
+}
+
 test "dedupe: equal reports once, the summary recounted at its width" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -4567,12 +6527,18 @@ test "dedupe: equal reports once, the summary recounted at its width" {
 }
 
 test {
+    _ = reachm;
     _ = lex;
     _ = app_pathm;
     _ = plugin_pathm;
+    _ = plugin_diagm;
+    _ = plugin_emitm;
+    _ = made_report;
     _ = roc_targetm;
     _ = @import("devserve.zig");
+    _ = @import("crash.zig");
     _ = @import("near.zig");
+    _ = @import("text.zig");
     _ = @import("imports.zig");
     _ = @import("new.zig");
     _ = parse;
@@ -4583,31 +6549,49 @@ test {
     _ = runnerm;
     _ = routesm;
     _ = @import("scope.zig");
+    _ = @import("sound_tool.zig");
     _ = @import("schema.zig");
+    _ = @import("shortcut.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
+    _ = @import("pkgbundle.zig");
     _ = @import("flavor.zig");
+    _ = @import("held.zig");
     _ = @import("stage.zig");
+    _ = @import("spectest.zig");
+    _ = @import("specrelease.zig");
     _ = @import("static.zig");
     _ = @import("statichtml.zig");
     _ = @import("export.zig");
     _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
+    _ = @import("ports.zig");
+    _ = @import("jsfx.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");
     _ = npmm;
+    _ = @import("project.zig");
+    _ = @import("appserver.zig");
     _ = sortm;
     _ = @import("macosgpu.zig");
-    _ = @import("dvuigpu.zig");
-    _ = noticesm;
-    _ = @import("dvuidev.zig");
-    _ = @import("known.zig");
+    _ = grantsm;
+    _ = @import("media.zig");
     _ = @import("file_hash.zig");
+    _ = limitm;
+    _ = @import("ide.zig");
+    _ = @import("dvuigpu.zig");
+    _ = @import("notices.zig");
+    _ = @import("dvuidev.zig");
+    _ = @import("packlook.zig");
+    _ = @import("known.zig");
+    _ = @import("items.zig");
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = jsstripm;
+    _ = jsfilem;
+    _ = bundlem;
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

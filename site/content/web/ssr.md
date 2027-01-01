@@ -21,6 +21,16 @@ The server also calls `Html.title_of` and `Html.head_of`, for the `<title>` and 
 
 Because the server runs the router, it can also answer with the right status: 404 for the not-found page, and a redirect for a guarded page.
 
+## Start one
+
+```sh
+boink new my-app --ssr
+cd my-app
+boink dev
+```
+
+`--ssr` writes a routed app, a `src/server.roc` on basic-webserver that renders each page with `Ssr` of the `html` package, and a `src/Build.roc` that names the server. `boink dev` runs the client and the server, and `boink build` writes the server to `src/build/server`. See [Your own server](/docs/web/app-server).
+
 ## The example
 
 [examples/ssr](https://github.com/Karakatiza666/roc-boink/tree/master/examples/ssr) is a routed app with a [basic-webserver](https://github.com/roc-lang/basic-webserver) server. In a checkout of roc-boink:

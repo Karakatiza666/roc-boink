@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 # Check that the search text of every mutant occurs in its file as its harness needs it, without
-# running a harness. Usage: python3 -I scripts/check-mutants.py [ROOT]; exit 1 on a stale mutant.
+# running a harness, and that its edit changes the text. Usage: python3 -I scripts/check-mutants.py [ROOT]; exit 1 on a stale mutant.
 # A harness whose layout this script no longer reads is an error too: update the table here.
 import ast
 import os
 import re
 import sys
+
+# The mutant scripts import tests/mutant.py.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests"))
 
 # Every harness with a list: each must give at least one search text.
 HARNESSES = """scripts/spec-web.sh scripts/spec-driver.sh scripts/spec-parity-mutants.txt scripts/spec-web-gpu.sh
@@ -13,7 +17,7 @@ scripts/gpu-web.sh scripts/worker-web.sh scripts/dev-blitz.sh scripts/spec-macos
 scripts/macos-misplaced-mutant.sh scripts/macos.sh scripts/blitz.sh tests/native/run.sh tests/web/fl1_mutants/mutant.sh
 tests/blitz/fl1_mutants/mutant.sh tests/dvui/fl1_mutants/mutant.sh tests/release/stages_mutants/mutant.sh
 tests/release/dvui_mutants/mutant.sh tests/mobile/mutants.py tests/ios/app_mutants.py tests/ios/core_mutants.py
-tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/macos/frame_write_mutants.py tests/rocco/mutants.py""".split()
+tests/mandelbrot/mutants.py tests/gpu/mutants.py tests/wgsl/mutants.py tests/unit/frame_mutants.py tests/unit/valid_mutants.py tests/macos/loop_mutants.py tests/jobs/mutants.py tests/dvui/gpu/mutant.sh tests/boink/jsstrip_mutants.py tests/boink/devserve_mutants.py tests/boink/dev_start_mutants.py tests/boink/no_node_mutants.py tests/boink/app_path_mutants.py tests/boink/plugin_path_mutants.py tests/boink/roc_target_mutants.py tests/macos/frame_write_mutants.py tests/rocco/mutants.py""".split()
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), ".."))
 bad = []
 counts = {}
@@ -31,13 +35,15 @@ def fail(script, name, why):
     bad.append(f"{script}: {name}: {why}")
 
 
-def check(script, name, path, old, once=True, text=None):
-    """OLD must be in PATH (once, unless `once` is off)."""
+def check(script, name, path, old, once=True, text=None, new=None):
+    """OLD must be in PATH (once, unless `once` is off), and NEW must be another text."""
     counts[script] = counts.get(script, 0) + 1
     try:
         n = (read(path) if text is None else text).count(old)
     except OSError:
         return fail(script, name, f"no file {path}")
+    if new == old:
+        fail(script, name, f"the edit changes nothing: {old!r}")
     if n == 0 or (once and n != 1):
         fail(script, name, f"found {n} times in {path}: {old!r}")
 
@@ -177,14 +183,14 @@ def spec_web():
     s = "scripts/spec-web.sh"
     for _, f, w in calls(s, ["mutant", "served_mutant"], {}):
         if f == "mutant":
-            check(s, w[0], w[1], w[2])
+            check(s, w[0], w[1], w[2], new=w[3])
             continue
-        what, spec, _, path, old = w[:5]
+        what, spec, _, path, old, new = w[:6]
         if spec == "$spec":
             continue  # the loop over spec-parity-mutants.txt
         # A module that boink generates exists only in the stage.
         if "/.boink/" not in path:
-            check(s, what, path, old)
+            check(s, what, path, old, new=new)
     for m in re.finditer(r'(?m)^\t+old = (".*")$', read(s)):
         check(s, "a changed line of runtime.js", "platforms/web/www/runtime.js", ast.literal_eval(m.group(1)))
 
@@ -234,30 +240,32 @@ def spec_driver():
 
 def arrays():
     s = "scripts/spec-web-gpu.sh"
-    for name, _, old, _ in array_after(s, 0, 4):
-        check(s, name, "platforms/web/www/gpu.js", old, once=False)
-    for name, _, f, old, _ in array_after(s, 1, 5):
-        check(s, name, "platforms/web/www/" + f, old)
-    for name, _, f, old, _ in array_after(s, 2, 5):
-        check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _ in array_after(s, 3, 4):
-        check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _ in array_after(s, 4, 4):
-        check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _ in array_after(s, 5, 4):
-        check(s, name, "platforms/web/www/" + f, old)
-    for name, f, old, _, aim in array_after(s, 6, 5):
-        check(s, name, "examples/mandelbrot/" + f, old, once=False)
+    for name, _, old, new in array_after(s, 0, 4):
+        check(s, name, "platforms/web/www/gpu.js", old, new=new, once=False)
+    for name, _, f, old, new in array_after(s, 1, 5):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, _, f, old, new in array_after(s, 2, 5):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, f, old, new in array_after(s, 3, 4):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, f, old, new in array_after(s, 4, 4):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, f, old, new in array_after(s, 5, 4):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, f, old, new in array_after(s, 6, 4):
+        check(s, name, "platforms/web/www/" + f, old, new=new)
+    for name, f, old, new, aim in array_after(s, 7, 5):
+        check(s, name, "examples/mandelbrot/" + f, old, new=new, once=False)
         # Each literal part of the texts of the checks that the mutant is aimed at.
         for part in re.split(r"\.\*|\|", aim):
             check(s, name, "tests/e2e/mandelbrot_web.mjs", part.strip("^").strip(), once=False)
     s = "scripts/gpu-web.sh"
-    for name, f, old, _ in array_after(s, 0, 4):
-        check(s, name, "platforms/web/www/" + f, old, once=False)
+    for name, f, old, new in array_after(s, 0, 4):
+        check(s, name, "platforms/web/www/" + f, old, new=new, once=False)
     s = "scripts/worker-web.sh"
     for k in (0, 1):
-        for name, old, _ in array_after(s, k, 3):
-            check(s, name, "platforms/web/www/jobs.js", old, once=False)
+        for name, old, new in array_after(s, k, 3):
+            check(s, name, "platforms/web/www/jobs.js", old, new=new, once=False)
 
 
 # The harnesses whose text is a literal in the script: (script, pattern of the literal, file).
@@ -317,7 +325,7 @@ def edits():
             text = arms.get((arm, path))
             if text is None:
                 text = read(path)
-            check(s, arm, path, old, text=text)
+            check(s, arm, path, old, text=text, new=new)
             arms[(arm, path)] = text.replace(old, new)
 
 
@@ -355,35 +363,39 @@ def python_lists():
         apply(s, name, "platforms/ios/host/Core/", parts, once=False)
     for s, base in [("tests/mandelbrot/mutants.py", ""), ("tests/wgsl/mutants.py", "packages/"), ("tests/wgsl/gpu/mutants.py", ""),
                     ("tests/unit/frame_mutants.py", "packages/core/"), ("tests/rocco/mutants.py", "packages/rocco/")]:
-        for name, f, old, _ in module(s)["muts"]:
-            check(s, name, base + f, old)
+        for name, f, old, new in module(s)["muts"]:
+            check(s, name, base + f, old, new=new)
     s = "tests/gpu/mutants.py"
-    for name, f, old, _, _ in module(s)["muts"]:
-        check(s, name, "hostlib/gpu/" + f, old)
+    for name, f, old, new, _ in module(s)["muts"]:
+        check(s, name, "hostlib/gpu/" + f, old, new=new)
     s = "tests/boink/devserve_mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "zig/boink/src/devserve.zig", old)
+    for name, old, new in module(s)["muts"]:
+        check(s, name, "zig/boink/src/devserve.zig", old, new=new)
     s = "tests/boink/dev_start_mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "zig/boink/src/dev.zig", old)
+    for name, old, new in module(s)["muts"]:
+        check(s, name, "zig/boink/src/dev.zig", old, new=new)
     s = "tests/macos/loop_mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "platforms/macos/engine/frame.zig", old)
+    for name, f, old, new in module(s)["muts"]:
+        check(s, name, f if "/" in f else "hostlib/frame/" + f, old, new=new)
     s = "tests/macos/frame_write_mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "platforms/macos/engine/frame_loop.zig", old)
+    for name, old, new, *_ in module(s)["muts"]:
+        check(s, name, "platforms/macos/engine/frame_loop.zig", old, new=new)
     s = "tests/jobs/mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "hostlib/jobs/jobs.zig", old)
+    for name, old, new in module(s)["muts"]:
+        check(s, name, "hostlib/jobs/jobs.zig", old, new=new)
+    for unit in ("app_path", "plugin_path", "roc_target"):
+        s = f"tests/boink/{unit}_mutants.py"
+        for name, old, _ in module(s)["muts"]:
+            check(s, name, f"zig/boink/src/{unit}.zig", old)
     s = "tests/boink/no_node_mutants.py"
-    for name, f, old, _, _ in module(s)["muts"]:
-        check(s, name, "zig/boink/src/" + f, old)
+    for name, f, old, new, _ in module(s)["muts"]:
+        check(s, name, "zig/boink/src/" + f, old, new=new)
     s = "tests/boink/jsstrip_mutants.py"
-    for name, old, _ in module(s)["muts"]:
-        check(s, name, "zig/boink/src/jsstrip.zig", old)
+    for name, old, new in module(s)["muts"]:
+        check(s, name, "zig/boink/src/jsstrip.zig", old, new=new)
     s = "tests/unit/valid_mutants.py"
-    for name, f, old, _ in module(s)["muts"]:
-        check(s, name, f, old, once=False)
+    for name, f, old, new in module(s)["muts"]:
+        check(s, name, f, old, once=False, new=new)
 
 
 def apply(script, name, base, parts, once=True):
@@ -391,7 +403,7 @@ def apply(script, name, base, parts, once=True):
     for f, old, new in parts:
         path = base + f
         text = texts[path] if path in texts else read(path)
-        check(script, name, path, old, once=once, text=text)
+        check(script, name, path, old, once=once, text=text, new=new)
         texts[path] = text.replace(old, new)
 
 

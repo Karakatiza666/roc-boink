@@ -1,0 +1,20 @@
+test "Windows: a quit and a close wait for a sheet"
+ok 1 fill label "Note" "Milk"
+ok 2 click role button "Details"
+ok 3 click role button "New contact"
+ok 4 press focused "Escape"
+ok 5 expect-count role sheet "New contact" 0
+ok 6 expect-count role popover "Note details" 1
+ok 7 press focused "Escape"
+ok 8 expect-count role popover "Note details" 0
+ok 9 click role button "New contact"
+ok 10 close-window
+ok 11 expect-held "close"
+ok 12 expect-visible text "Close requests: 0, quit requests: 0"
+ok 13 quit
+ok 14 expect-quit waiting
+ok 15 expect-visible text "Close requests: 0, quit requests: 1"
+ok 16 click role button "Cancel"
+ok 17 expect-quit canceled
+ok 18 expect-law
+passed 18 of 18

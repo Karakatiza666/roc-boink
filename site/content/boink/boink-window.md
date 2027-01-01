@@ -48,7 +48,10 @@ For the modifier keys, or for the events of one element, use a handler on the el
 | Web | Any event that reaches the browser's `window` |
 | Blitz | Events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` |
 | DVUI | Only the five events below |
-| macOS, Android, iOS | None, and the element is the error `SUBSCRIPTION` |
+| macOS | `reopen` |
+| Android, iOS | None, and the element is the error `SUBSCRIPTION` |
+
+On macOS, `reopen` is a click on the Dock icon, or a second open of the running app. `e` is `"reopen"`. See [menu bar apps](/docs/macos/menu-bar-apps).
 
 On DVUI the events are these:
 
@@ -60,6 +63,6 @@ On DVUI the events are these:
 | `files` | The paths of files dropped on the window, one on each line |
 | `quit` | `"window"` or `"system"`, when the app is about to end |
 
-For keys on DVUI, use [`<boink:key>`](/docs/dvui/keys). For the color scheme on every platform, use [`<boink:media>`](/docs/boink/boink-media).
+For keys and shortcuts, use `<boink:key>` ([web](/docs/web/events), [DVUI](/docs/dvui/keys), [macOS](/docs/macos/events)). For the color scheme on every platform, use [`<boink:media>`](/docs/boink/boink-media).
 
 A server render and a static export listen to nothing.

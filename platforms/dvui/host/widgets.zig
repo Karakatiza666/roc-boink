@@ -48,6 +48,7 @@ const picture = @import("picture.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
 const tasks = @import("tasks.zig");
+const platform = @import("platform.zig");
 const controls = @import("controls.zig");
 const navhost = @import("nav.zig");
 
@@ -832,7 +833,9 @@ pub fn parseSpec(s: []const u8) ?Spec {
             break;
         }
         const eq = std.mem.eql;
-        if (eq(u8, part, "ctrl")) out.ctrl = true else if (eq(u8, part, "shift")) out.shift = true else if (eq(u8, part, "alt")) out.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) out.cmd = true else return null;
+        if (eq(u8, part, "mod")) {
+            if (platform.mod_is_command) out.cmd = true else out.ctrl = true;
+        } else if (eq(u8, part, "ctrl")) out.ctrl = true else if (eq(u8, part, "shift")) out.shift = true else if (eq(u8, part, "alt")) out.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) out.cmd = true else return null;
     }
     out.key = keyOf(last) orelse return null;
     return out;
@@ -1358,7 +1361,7 @@ fn gpuCanvas(name: []const u8, rs: dvui.RectScale) void {
     const pw: u32 = @intFromFloat(@max(@round(rs.r.w), 1));
     const ph: u32 = @intFromFloat(@max(@round(rs.r.h), 1));
     if (tasks.gameSurface()) |s| if (std.mem.eql(u8, s, name)) {
-        controls.surface = .{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h };
+        controls.setSurface(.{ .x = rs.r.x, .y = rs.r.y, .w = rs.r.w, .h = rs.r.h });
     };
     if (tasks.gpuKnownSize(name)) |k| {
         if (k[0] != pw or k[1] != ph) tasks.gpuSurface(name, pw, ph, 1);
@@ -1679,6 +1682,8 @@ test "shortcut specs" {
     try std.testing.expect(sp.ctrl and sp.shift and !sp.alt and sp.key == .s);
     try std.testing.expectEqual(dvui.enums.Key.escape, parseSpec("escape").?.key);
     try std.testing.expectEqual(dvui.enums.Key.one, parseSpec("ctrl+1").?.key);
+    const mod = parseSpec("mod+k").?;
+    try std.testing.expect(mod.cmd == platform.mod_is_command and mod.ctrl != platform.mod_is_command);
     try std.testing.expect(parseSpec("hyper+s") == null);
     try std.testing.expect(parseSpec("ctrl+nokey") == null);
     try std.testing.expect(iconBytes("check") != null and iconBytes("add-user") != null and iconBytes("nope") == null);

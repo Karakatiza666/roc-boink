@@ -2,7 +2,11 @@
 # the boink-test step (build.zig). The commands' use of the file is tests/boink/plugin_path.
 #
 #   python3 -I tests/boink/plugin_path_mutants.py tools/zig/zig
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 muts = [
     ("resolve: the real path is not checked", "if (!allowed(at, try roots(a, top))) return", "if (false) return"),
@@ -63,33 +67,15 @@ def main():
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
 
-    def run(text):
+    def test(m, _):
         with open(os.path.join(d, "plugin_path.zig"), "w", encoding="utf-8") as h:
-            h.write(text)
+            h.write(mutant.edited(src, m[1], m[2], "plugin_path.zig") if m else src)
         # The tests make their files below the working directory (.zig-cache/tmp).
-        r = subprocess.run([zig, "test", "plugin_path.zig"], cwd=d, capture_output=True, text=True, timeout=120)
-        return r.returncode == 0, r.stdout + r.stderr
+        return mutant.zig_test([zig, "test", "plugin_path.zig"], 120, cwd=d)
 
-    ok, out = run(src)
-    if not ok:
-        print("the unit tests fail with no mutant:\n" + out[-3000:])
-        return 1
-    killed = 0
-    for what, old, new in muts:
-        if src.count(old) != 1:
-            print("NOT APPLIED -", what)
-            continue
-        passed, out = run(src.replace(old, new))
-        # A kill is a failed test, not a mutant that does not compile.
-        failed = [l for l in out.splitlines() if "FAIL" in l or "failed:" in l]
-        if not passed and failed:
-            killed += 1
-            print("killed -", what, "|", failed[0][:160])
-        else:
-            print("SURVIVED -" if passed else "NOT KILLED BY A TEST -", what, "|", out[-600:])
+    code = mutant.check("plugin_path.zig", muts, test)
     shutil.rmtree(d)
-    print(f"plugin_path_mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

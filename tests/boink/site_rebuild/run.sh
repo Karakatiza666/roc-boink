@@ -18,7 +18,7 @@ cat > "$work/bin/roc" <<'SH'
 case $1 in version) echo "Roc compiler version nightly-test"; exit 0 ;; esac
 [ -n "${ROC_FAIL:-}" ] && { echo "── ✗ stand-in failure ──"; exit 1; }
 for a in "$@"; do case $a in --output=*) printf '%s' "$WASM" > "${a#--output=}" ;; esac; done
-exit 0
+echo "0 errors and 0 warnings found in 1 ms"
 SH
 chmod +x "$work/bin/roc"
 roc=$work/bin/roc

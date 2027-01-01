@@ -949,10 +949,16 @@ pub fn next_leave_guard() -> Option<Instant> {
 
 // ---------------------------------------------------------------- media
 
-/// The keyword of a `media` subscription now, from its window document's viewport, so
-/// that Roc reads what CSS reads (docs/COLOR_SCHEME_DESIGN.md 6.3); the default (the last
-/// keyword) for a feature the host has no source for, or a keyword not in the list.
-fn media_now(m: &view::Media, vp: &blitz_traits::shell::Viewport) -> String {
+/// The value of a `media` or `status` subscription now, from its window. `status`: `true` or
+/// `false`. `media`: the keyword from the document's viewport, so that Roc reads what CSS
+/// reads (docs/COLOR_SCHEME_DESIGN.md 6.3); the default (the last keyword) for a feature the
+/// host has no source for, or a keyword not in the list.
+fn media_now(m: &view::Media, w: &BlitzView) -> String {
+    if m.kind == "status" {
+        let on = if m.feature == "focused" { w.focused } else { w.visible };
+        return on.to_string();
+    }
+    let vp = w.doc.viewport();
     let now = match m.feature.as_str() {
         "prefers-color-scheme" => Some(if vp.color_scheme == blitz_traits::shell::ColorScheme::Dark { "dark" } else { "light" }),
         "prefers-reduced-motion" => Some(if vp.reduced_motion { "reduce" } else { "no-preference" }),
@@ -964,25 +970,25 @@ fn media_now(m: &view::Media, vp: &blitz_traits::shell::Viewport) -> String {
     }
 }
 
-/// The `media` fires due now, in op order, each with its window: a mount value for a new
+/// The `media` and `status` fires due now, in op order, each with its window: a mount value for a new
 /// subscription, else a change. Only a keyword that differs from the last one sent to
 /// that subscription is sent (and noted as sent).
 pub fn media_fires() -> Vec<(usize, Pending)> {
     view::flush();
     let v = view::v();
     let Some(b) = v.blitz.as_ref() else { return Vec::new() };
-    let mut due: Vec<(u64, usize, (u64, u32), String)> = Vec::new();
+    let mut due: Vec<(u64, usize, (u64, u32), &str, String)> = Vec::new();
     for (&(blk, i), m) in v.media.iter_mut() {
         let k = block_window(b, blk);
         let Some(doc) = b.wins.get(k).and_then(|w| w.as_ref()) else { continue };
-        let now = media_now(m, doc.doc.viewport());
+        let now = media_now(m, doc);
         if m.sent.as_deref() != Some(now.as_str()) {
             m.sent = Some(now.clone());
-            due.push((m.seq, k, (blk, i), now));
+            due.push((m.seq, k, (blk, i), m.kind, now));
         }
     }
     due.sort();
-    due.into_iter().map(|(_, k, (block, sub), data)| (k, Pending::Fire { kind: "media".into(), block, sub, data })).collect()
+    due.into_iter().map(|(_, k, (block, sub), kind, data)| (k, Pending::Fire { kind: kind.into(), block, sub, data })).collect()
 }
 
 /// Send the `media` values due now (`media_fires`) and run them, until none is due (a
@@ -1108,7 +1114,11 @@ pub fn write_png(path: &str, buf: &[u8], w: u32, h: u32) -> Result<(), String> {
         let _ = std::fs::create_dir_all(dir);
     }
     let f = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    png_to(std::io::BufWriter::new(f), buf, w, h)
+}
+
+pub fn png_to(to: impl std::io::Write, buf: &[u8], w: u32, h: u32) -> Result<(), String> {
+    let mut enc = png::Encoder::new(to, w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;

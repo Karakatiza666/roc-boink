@@ -10,7 +10,7 @@
 import os, re, shutil, subprocess, sys, time, urllib.request
 
 boink, roc, work = map(os.path.abspath, sys.argv[1:])
-FILES = ["Words.roc", "Page.up", "plugins/upper/Upper.roc", "Build.roc"]
+FILES = ["Words.roc", "Level.rocl", "Page.up", "plugins/upper/Upper.roc", "Build.roc", "assets/note.txt"]
 APP = """app [Model, main] {
 	core: "%(up)s/packages/core/main.roc",
 	html: "%(up)s/packages/html/main.roc",
@@ -21,6 +21,7 @@ import core.App
 import core.Ctx
 import core.View
 import html.Html exposing [el, text]
+import Level
 import Page
 import Words
 
@@ -32,7 +33,7 @@ init! : Str, Ctx(Model) => Model
 init! = |flags, ctx| Page.init!(flags, ctx)
 
 view : View(Model)
-view = el("div", [], [Page.view, text(Words.words)])
+view = el("div", [], [Page.view, text(Words.words), text(Level.words)])
 """
 WORDS = "words : Str\nwords = \"the text of the file %s is 0001\"\n"
 
@@ -91,6 +92,7 @@ fails = 0
 shutil.copytree("examples/plugin/plugins", os.path.join(app, "plugins"))
 write("app.roc", APP % {"up": up})
 write("Words.roc", "Words :: [].{\n\t" + WORDS.replace("\n", "\n\t", 1) % "Words.roc" + "}\n")
+write("Level.rocl", WORDS % "Level.rocl")
 with open("examples/plugin/Page.up", encoding="utf-8") as f:
     write("Page.up", f.read().replace("<main>", f"<main title=\"{number('Page.up', 1)}\"><i>OF_THE_PLUGIN</i>"))
 main_file = "plugins/upper/main.roc"
@@ -101,7 +103,9 @@ line = 'text: "<!-- ${opts.prefix.with_ascii_uppercased()} -->\\n${input.text}"'
 assert line in text
 write(upper, text.replace(line, f'text: Str.join_with(input.text.split_on("OF_THE_PLUGIN"), "{number(upper, 1)}, ${{opts.prefix}}")'))
 build = read("examples/plugin/Build.roc").decode().replace("../..", up).replace("made by upper", number("Build.roc", 1))
+build = build.replace('\tupper: "', f'\trocl: "{up}/plugins/rocl/main.roc",\n\tupper: "', 1).replace("import upper.Upper", "import rocl.Rocl\nimport upper.Upper").replace("\tplugins: [\n", "\tplugins: [\n\t\tBoinkPlugin.use(Rocl.plugin, {}),\n")
 write("Build.roc", build)
+write("assets/note.txt", number("assets/note.txt", 1))
 
 said = ""
 
@@ -118,10 +122,10 @@ def one_build(good):
 
 
 program = lambda: read(f"{work}/out.wasm")
-check(one_build(lambda: all(number(f, 1).encode() in program() for f in FILES)), "the first build", log())
+check(one_build(lambda: all(number(f, 1).encode() in program() for f in FILES[:-1])), "the first build", log())
 if fails:
     sys.exit(f"{said}\nsame_size: no first build")
-saves("build", FILES, one_build, program)
+saves("build", FILES[:-1], one_build, program)
 
 with open(f"{work}/dev.log", "w", encoding="utf-8") as out:
     dev = subprocess.Popen([boink, "dev", f"--roc={roc}", "--port=0", "--max-seconds=600", "app.roc"], cwd=app, stdout=out, stderr=out)
@@ -147,7 +151,12 @@ try:
         base = re.search(r"http://127\.0\.0\.1:\d+", read(f"{work}/dev.log").decode())[0]
     check(base != "", "dev: the first build", log())
     if base:
-        saves("dev", FILES, until, lambda: get("/_boink/app.wasm"))
+        saves("dev", FILES[:-1], until, lambda: get("/_boink/app.wasm"))
+        # The server reads an asset for each request, so the log tells whether boink saw the save.
+        for n, how in enumerate(["twice", "old time"], 2):
+            seen = log().count("assets with no build")
+            save(FILES[-1], n, how)
+            check(until(lambda: log().count("assets with no build") > seen and number(FILES[-1], n).encode() in get("/" + FILES[-1])), f"dev: {FILES[-1]}, {how}", log())
 finally:
     dev.terminate()
     dev.wait()

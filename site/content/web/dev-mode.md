@@ -31,7 +31,7 @@ Press Ctrl-C to stop. For the flags of the command, see [The boink command](/doc
 
 A path without a file extension is served the app's page, so [routes](/docs/web/routing) keep working after a reload. The server answers byte range requests for `www/` files and the compiled app, so a `<video>` can seek.
 
-An app with [static export](/docs/web/static-export) behaves differently: each URL gets its own HTML file, and static text follows its own rules.
+An app whose `Build.roc` names a server runs it behind the dev server: see [Your own server](/docs/web/app-server#in-dev-mode). An app with [static export](/docs/web/static-export) behaves differently: each URL gets its own HTML file, and static text follows its own rules.
 
 ## How the model is kept
 

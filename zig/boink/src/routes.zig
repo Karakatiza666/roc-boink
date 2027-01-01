@@ -748,7 +748,7 @@ pub fn scan(a: Allocator, entries: []const Entry, opts: Options) !Tree {
         break;
     };
     if (s.errors > 0) return s.done(&.{}, "", "");
-    std.mem.sort(Variant, variants.items, {}, variantLess);
+    std.sort.heap(Variant, variants.items, {}, variantLess);
     // The pages in priority order (each by its first variant): the order of `Route`'s tags
     // and of every list made from the pages.
     {
@@ -1206,6 +1206,44 @@ const Gen = struct {
 
     // ---- Route.roc ----
 
+    /// The codec of `Route`, through a second nominal type with the same tags. With `encoder_for : _` in `Route`, roc
+    /// crashes on a model that has the record of a tag in another place too (roc-lang/roc#14511), as the state of a
+    /// page does. It can go when Roc is repaired.
+    const codec_methods = "\tis_eq : _\n\n" ++
+        "\tencoder_for = |format| {\n\t\tShape : BoinkKept\n\t\tencode = Shape.encoder_for(format)\n" ++
+        "\t\t|r, state| encode(boink_plain(r), state)\n\t}\n\n" ++
+        "\tparser_for = |format| {\n\t\tShape : BoinkKept\n\t\tparse_kept = Shape.parser_for(format)\n" ++
+        "\t\t|state|\n\t\t\tmatch parse_kept(state) {\n" ++
+        "\t\t\t\tOk({ value, rest }) => Ok({ value: boink_routed(value), rest })\n\t\t\t\tErr(e) => Err(e)\n\t\t\t}\n\t}\n\n";
+
+    /// One tag per page, with its parameters as a record.
+    fn tagUnion(g: *const Gen) ![]const u8 {
+        const a = g.s.a;
+        var o: std.ArrayList(u8) = .empty;
+        for (g.pages, 0..) |p, k| {
+            if (k > 0) try o.appendSlice(a, ", ");
+            try o.appendSlice(a, p.tag);
+            if (p.params.len > 0) try o.print(a, "({s})", .{try paramsType(a, p.params)});
+        }
+        if (g.not_found) try o.print(a, "{s}NotFound(Str)", .{if (g.pages.len > 0) ", " else ""});
+        return o.items;
+    }
+
+    /// `BoinkKept` of `codec_methods`, and a function for each way.
+    fn keptType(g: *const Gen, o: *std.ArrayList(u8)) !void {
+        const a = g.s.a;
+        try o.print(a, "\n# The tags of `Route` for its codec (roc-lang/roc#14511).\nBoinkKept := [{s}].{{\n\tencoder_for : _\n\tparser_for : _\n}}\n", .{try g.tagUnion()});
+        for ([_][3][]const u8{ .{ "boink_plain", "Route", "BoinkKept" }, .{ "boink_routed", "BoinkKept", "Route" } }) |f| {
+            try o.print(a, "\n{s} : {s} -> {s}\n{s} = |r|\n\tmatch r {{\n", .{ f[0], f[1], f[2], f[0] });
+            for (g.pages) |p| {
+                const q = if (p.params.len > 0) "(q)" else "";
+                try o.print(a, "\t\t{s}{s} => {s}{s}\n", .{ p.tag, q, p.tag, q });
+            }
+            if (g.not_found) try o.appendSlice(a, "\t\tNotFound(path) => NotFound(path)\n");
+            try o.appendSlice(a, "\t}\n");
+        }
+    }
+
     fn routeRoc(g: *Gen) ![]const u8 {
         const a = g.s.a;
         var o: std.ArrayList(u8) = .empty;
@@ -1215,13 +1253,8 @@ const Gen = struct {
         for (g.pages) |p| try appTypes(a, p.params, &types);
         for (types.items) |t| try o.print(a, "import {s}\n", .{t});
         try o.appendSlice(a, "\n## Where the app is: one tag per page, its parameters as a record.\nRoute := [");
-        for (g.pages, 0..) |p, k| {
-            if (k > 0) try o.appendSlice(a, ", ");
-            try o.appendSlice(a, p.tag);
-            if (p.params.len > 0) try o.print(a, "({s})", .{try paramsType(a, p.params)});
-        }
-        if (g.not_found) try o.print(a, "{s}NotFound(Str)", .{if (g.pages.len > 0) ", " else ""});
-        try o.appendSlice(a, "].{\n\tis_eq : _\n\tencoder_for : _\n\tparser_for : _\n\n");
+        try o.appendSlice(a, try g.tagUnion());
+        try o.appendSlice(a, "].{\n" ++ codec_methods);
         // href
         try o.print(a, "\t## The URL of a route: {s}its segments, each percent-encoded, with no trailing `/`.\n", .{if (pre.len == 0) "" else try std.fmt.allocPrint(a, "`{s}`, then ", .{pre})});
         try o.appendSlice(a, "\thref : Route -> Str\n\thref = |r|\n\t\tmatch r {\n");
@@ -1243,6 +1276,7 @@ const Gen = struct {
         } else {
             try o.print(a, "\tparse = |url| parse_0(Router.segments({s}))\n}}\n", .{url});
         }
+        try g.keptType(&o);
         // at
         try o.appendSlice(a, "\n# The URL of the segments.\nat : List(Str) -> Str\n");
         if (pre.len == 0 or std.mem.eql(u8, pre, "#")) {

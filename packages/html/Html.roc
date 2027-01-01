@@ -535,6 +535,14 @@ Html :: [].{
 		}
 	}
 
+	## The size of the event data of `onsize` (web-apis 3.6): "WIDTH HEIGHT", the border box
+	## in CSS px. A part that does not read is 0.
+	size_data : Str -> Input.Size
+	size_data = |ev| {
+		parts = ev.split_on(" ")
+		{ width: F64.from_str(parts.get(0) ?? "") ?? 0, height: F64.from_str(parts.get(1) ?? "") ?? 0 }
+	}
+
 	## A file the user picked in a file input (`Ctx.FileInfo`). Effects refer to it by `id`.
 	FileInfo : Ctx.FileInfo
 
@@ -958,6 +966,10 @@ expect {
 		.fire_on("#d", 0, "wheel", "0 0 0 150")
 	h.html() == "<div id=\"d\">14 2 in</div>"
 }
+
+# `size_data` reads the "WIDTH HEIGHT" of `onsize`; bad text is 0.
+expect Html.size_data("320.5 200") == { width: 320.5, height: 200 }
+expect Html.size_data("") == { width: 0, height: 0 }
 
 # `on_pointer_down` sets the mode bits of its modifiers: 128 `|capture`, 256 samples, 512
 # `|lock` (`n` 16, 32 and 64 of the op).

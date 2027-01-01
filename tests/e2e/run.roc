@@ -6,7 +6,7 @@
 # BOINK_E2E_ONLY (newline-separated paths, one part of tests/e2e/parts.txt) runs only those.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
-	spec: "https://github.com/niclas-ahden/roc-spec/releases/download/0.7.1/GXr8UJ7VDaJ8HYykmVYtTjLs7X4bZeE9YDTzAHoVXFJ9.tar.zst",
+	spec: "https://github.com/niclas-ahden/roc-spec/releases/download/0.7.2/232wxwwGKs7acLevHX4N1WSz3j18wUnYC2VL5PSJNi6A.tar.zst",
 }
 
 import pf.Cmd
@@ -45,10 +45,7 @@ shown = |only, name|
 	}
 
 config = {
-	# WORKAROUND: roc-lang/roc#11442. With a warm module cache, `--opt=speed`
-	# builds fail to link with `undefined symbol: roc__static_const_N`. Drop
-	# `--no-cache` when fixed.
-	test_command: ["roc", "--opt=speed", "--no-cache"],
+	test_command: ["roc", "--opt=speed"],
 	# Each test runs its own browser; two in flight keeps memory sane.
 	max_workers: 2,
 	worker_envs: |_index| [],

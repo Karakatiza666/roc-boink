@@ -215,7 +215,8 @@ stream! = |io| {
 		}
 	}
 	last = if ($rest == "") [] else [$rest]
-	io.write!(|m| { ..m, lines: m.lines.concat(last), stream: if ($failure == "") "stream done" else "stream failed: ${$failure}" })
+	stream = if ($failure == "") "stream done" else "stream failed: ${$failure}"
+	io.write!(|m| { ..m, lines: m.lines.concat(last), stream })
 	Ok({})
 }
 

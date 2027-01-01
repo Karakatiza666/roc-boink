@@ -7,10 +7,12 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [Install](#install)
 - [Editors](#editors)
 - [Script blocks: what is public](#script-blocks-what-is-public)
+- [One folder for several platforms](#one-folder-for-several-platforms)
 - [Imports by path](#imports-by-path)
 - [Shared state](#shared-state)
 - [Tasks](#tasks)
 - [Effects: `<boink:effect>`](#effects-boinkeffect)
+- [JS effects](#js-effects)
 - [GPU compute and workers](#gpu-compute-and-workers)
 - [The licenses of an app](#the-licenses-of-an-app)
 - [Games with rocconstein](#games-with-rocconstein)
@@ -33,18 +35,24 @@ The features of Boink beyond the first app, one section each: shared state, task
 - [A tree that changes](#a-tree-that-changes)
 - [Component children: slots](#component-children-slots)
 - [JavaScript components](#javascript-components)
+- [Share components in a package](#share-components-in-a-package)
 - [A view built from data: `{@render e}`](#a-view-built-from-data-render-e)
 - [Share, copy, haptics and the app state on a phone](#share-copy-haptics-and-the-app-state-on-a-phone)
 - [Launch screen and icon of a phone app](#launch-screen-and-icon-of-a-phone-app)
+- [The limits of memory and time](#the-limits-of-memory-and-time)
 - [Run a web app in dev mode](#run-a-web-app-in-dev-mode)
+- [Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)
+- [Many apps in one project](#many-apps-in-one-project)
 - [Run a DVUI app in dev mode](#run-a-dvui-app-in-dev-mode)
 - [Run a phone app in dev mode](#run-a-phone-app-in-dev-mode)
+- [Test an app](#test-an-app)
 - [A macOS app bundle](#a-macos-app-bundle)
 - [An iOS app](#an-ios-app)
 - [Ship a phone app to a store](#ship-a-phone-app-to-a-store)
 - [Limits of the engine: rows and block handles](#limits-of-the-engine-rows-and-block-handles)
 - [The markdown package](#the-markdown-package)
 - [Plugins](#plugins)
+  - [Files and modules from bytes](#files-and-modules-from-bytes)
   - [The markdown plugin](#the-markdown-plugin)
 
 ## Install
@@ -130,7 +138,7 @@ In its own file, each block and the markup use the names of the other block with
 | A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
 | Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
-A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-16, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-28, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 
@@ -176,6 +184,20 @@ boink migrate --library  # for a package of components: keep every type alias pu
 ```
 
 It changes the word, moves the known names into the `<script>`, and moves each type alias that another file names into `<script public>`. Give it all the directories that share a template in one run: `boink migrate app1 app2`. A package whose users are outside these directories needs `--library`.
+
+## One folder for several platforms
+
+A folder can have a program for each platform, and each program its own pages:
+
+```text
+app.roc       imports Page     the browser
+android.roc   imports Phone    a phone
+Page.boink    <main>...
+Phone.boink   <column>...
+Game.roc      both programs import it
+```
+
+`boink build android.roc` leaves `Page.boink` out, because only `app.roc` leads to it. So a page can use elements that another platform does not have. A program leads to the modules and components that it names, and to those that they name. boink compiles a page that no program names too, and tells its mistakes. In a folder with `routes/`, each program has all pages.
 
 ## Imports by path
 
@@ -346,6 +368,8 @@ Task.scope!(io, |s| {
 
 `spawn!`/`await!`, `all!`, `race!`, `timeout!` and `scope!` run children as JSPI tasks owned by the current scope: a scope ends by canceling the children that still run, waiting for them, closing its WebSockets and applying its defers. `fut.cancel!()` cancels one child (and the tasks it started) and leaves its siblings running; its `await!` then gives `Err(Canceled)`, and nothing happens to a child that ended. The browser's WebSocket has no Ping or Pong (`ping!`/`pong!` give `Network(...)`), accepts only close codes 1000 and 3000 to 4999 (a scope end closes with 1000 "scope ended"), sends no extra headers, and resolves a relative URL against the page. Examples: `examples/structured_l3/app.roc`, `examples/sockets_l3/app.roc`, `examples/chat_l3/app.roc` (the task code of `examples/dvui/chat_l3/chat.roc`, unchanged).
 
+On Android and iOS `pf.WebSocket` is the same too, and there is no `pf.Task`: a connection belongs to the task that opened it, and closes with 1001 when the task ends. It sends extra headers, and has no Ping or Pong. `wss:` takes the certificates that the system trusts. `ws:` reaches any address from Android, and only the local network from iOS, after the system asked the user. An app that opens no connection does not have the client. The system stops a hidden app after a while, and its connections break then.
+
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
 ## Effects: `<boink:effect>`
@@ -364,6 +388,7 @@ Use an effect only when nothing else fits:
 | A timer, a window event | `<boink:every>`, `<boink:window>` |
 | The window title | `<boink:title>` |
 | `<meta>` and `<link>` of a rendered page | `<boink:head>` |
+| A third-party JS SDK or library | [A JS effect module](#js-effects) |
 | A socket, a stream, a loop, a system outside the model | `<boink:effect run>` |
 | Tell the outside about a change (focus, port, analytics) | `<boink:effect do>` |
 
@@ -515,6 +540,10 @@ A bind and a prop can be one place in the parent (`bind:result={x} query={x}`). 
 | The value of a `run` | It is the value at the start of the task. A later write starts a new task, or read it through a writer |
 | Removing its own block | An effect in `{#if phase == Checking}` that writes `phase` removes itself: that write lands, and the task is canceled there. Make such a write the last step |
 
+## JS effects
+
+A JS effect is a Roc module that declares typed endpoints (`Js.call("Pdf.text")`, `Js.events`), and a `.js` file with the same name beside it that implements them. Roc asks, and the JS answers with a typed value or a typed error. It runs on the web only: a build for another platform of an app that imports such a module stops with `JS EFFECT PLATFORM`. Use the built-in form for HTTP, storage, timers, the clipboard and media. The page [JavaScript effects](../site/content/web/javascript-effects.md) has the API, the types, the build check and the tests.
+
 ## GPU compute and workers
 
 `core` has two parts that run work off the UI thread:
@@ -531,14 +560,14 @@ The kernels of `GpuDevice` and `Gpu` can be written as Roc functions, which the 
 
 ### Which hosts answer
 
-| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | Other GPU kinds (132 to 139, 143 to 149) |
+| Host | `GpuDevice` (kinds 120 to 131) | `Worker` (kinds 140 to 142) | `Worker` services (kinds 150 to 152) | `core.Render`, `sampler!`, `target!`, command lists, limits and the frame loop of `game` (kinds 132 to 138) |
 |---|---|---|---|---|
-| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game` run. The others: `Unsupported` |
-| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| iOS | `Unsupported` | Yes | Yes: a thread for each service | `Unsupported` |
-| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | `core.Render`, `sampler!` and `target!` (kinds 132 to 135), command lists and limits (136, 137) and the frame loop of `game`, in a window app with the GPU host and in a `--headless` tool. The others: `Unsupported` |
+| Web | Yes, in a browser with WebGPU. No WebGPU: `Unsupported`. No adapter: `NoGpu` | Yes: a dedicated worker with its own wasm instance for each job, from the add-on `jobs.js` | Yes: a dedicated worker that keeps one wasm instance for each service. A frame loop also posts to a service | Yes, in a browser with WebGPU |
+| Blitz (Linux, macOS, Windows) | Yes, on the device of the window. A run with no window (a spec, `--boink-run`) makes a device of its own. No adapter: `NoGpu` | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes |
+| macOS | Yes, when the app has `libboink_gpu.dylib` beside it. No Metal device: `NoGpu`. No library: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app has `libboink_gpu.dylib` |
+| Android | Yes, when the app is built with the GPU library (it calls `GpuDevice.open!`). No Vulkan adapter: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is built with the GPU library |
+| iOS | Yes, when the app is linked with the GPU library (`ios.sh link` adds it to an app that calls `GpuDevice.open!`). No Metal device: `NoGpu`. Built without it: `Unsupported` | Yes | Yes: a thread for each service | Yes, when the app is linked with the GPU library |
+| DVUI (Linux, macOS, Windows) | Yes, in a window app that `boink build` or `boink dev` builds (the app calls `GpuDevice.open!`, so it gets the GPU host). wgpu-native must be beside the program. A `--headless` tool: yes, with `libboink_gpu` and wgpu-native beside it. A window app built by plain `roc build` has no GPU host: `Unsupported`. No adapter: the app does not open (see "GPU in a DVUI window") | Yes | Yes: a thread for each service. A frame loop also posts to a service | Yes, in a window app with the GPU host and in a `--headless` tool |
 
 `Unsupported` is status 3, and its text says what is missing: `no WebGPU`, `not on blitz`, `not on macos`, `not on android`, `not on ios`, `not on dvui`, or the name of the library. `NoGpu` is status 6.
 
@@ -687,7 +716,7 @@ A job that crashes, or that overflows its stack, answers `Lost` and loses only t
 | Web | Nothing for the GPU. WebGPU is in the browser | Not needed |
 | macOS | `libboink_gpu.dylib` and `libwgpu_native.dylib`, beside the program or in the app's `Frameworks` folder, and `licenses/wgpu-native.md` | `boink build` puts them beside an app that calls `GpuDevice.open!`. `boink bundle` does it for [a bundle](#a-macos-app-bundle) |
 | Android | `libwgpu_native.so` for each ABI, and `assets/licenses/wgpu-native.md` in the APK | `apk.sh`, for an app that calls `GpuDevice.open!`. An app with no GPU call has neither file |
-| iOS | Nothing. It has no GPU path | Not needed |
+| iOS | wgpu-native in the program, and `licenses/wgpu-native.md` in the app | `ios.sh link`, for an app that calls `GpuDevice.open!`. The first such link downloads wgpu-native (22 MB, checked by its hash) into `~/.cache/boink`. Without a network, set `IOS_WGPU_LIB` to a copy of `libwgpu_native.a` |
 | Blitz | Nothing extra. The GPU code is in the Blitz host, and `licenses/boink.md` has its licenses | `boink build` |
 | DVUI | For a window app that calls `GpuDevice.open!`: wgpu-native (`libwgpu_native.so`, `wgpu_native.dll` or `libwgpu_native.dylib`) beside the program, and `licenses/wgpu-native.md`. A `--headless` tool that uses `GpuDevice` also needs `libboink_gpu`. An app that does not call `GpuDevice.open!` needs none of these files | `boink build` and `boink dev` put them beside the program. From a checkout, `zig build -Ddvui -Dgpu dvui-release` fills `zig-out/dvui-release/window-gpu/`, and `zig build -Dgpu dvui-gpu` builds `libboink_gpu` for a headless tool |
 
@@ -737,7 +766,7 @@ Both name released bundles in their headers. The package `mandelbrot` (the orbit
 
 ## The licenses of an app
 
-An app has code of Boink and of other projects in it, such as Zig and Joy. Their licenses ask you to give their texts to each person who gets a copy of the app. Each build puts the texts into a folder `licenses/`:
+An app has code of Boink and of other projects in it, such as Zig, Joy and libopus. Their licenses ask you to give their texts to each person who gets a copy of the app. Each build puts the texts into a folder `licenses/`:
 
 | Platform | Where the folder is |
 |---|---|
@@ -749,6 +778,9 @@ An app has code of Boink and of other projects in it, such as Zig and Joy. Their
 | File | When | What it covers |
 |---|---|---|
 | `boink.md` | Always | Boink, and all that the platform links into each app. For Blitz and DVUI also the crates and libraries of the window |
+| `boink-packs.md` | The app has the native decoders of pictures (`Asset.open!`) | stb_image |
+| `boink-audio.md` | The app plays sounds (`Audio.open!`) | stb_vorbis, dr_mp3, dr_wav and miniaudio |
+| `boink-opus.md` | The assets have Opus sounds | libopus |
 | `wgpu-native.md` | The app has wgpu-native | wgpu-native and its crates |
 
 What you do with the folder:
@@ -757,7 +789,7 @@ What you do with the folder:
 - **Desktop:** put `licenses/` into the archive or the installer with the program.
 - **Phones and `boink bundle`:** nothing, because the folder is in the app.
 
-Add the licenses of your own art, fonts and Roc packages yourself, for example as `www/credits.txt`. The licenses of npm packages are in [`npm-licenses.txt`](#packages-in-a-component-file).
+Add the licenses of your own art, fonts, sounds and Roc packages yourself, for example as `www/credits.txt`. The licenses of npm packages are in [`npm-licenses.txt`](#packages-in-a-component-file).
 
 Three builds do not have the whole folder:
 
@@ -797,6 +829,8 @@ The `urls.txt` of each release gives the URLs, and its `header.roc` the Roc nigh
 All rocconstein URLs of an app must be of one rocconstein release, the one that `rocco` names. Roc takes two URLs of one package as two packages with two sets of types, and the compiler refuses the mix. Roc-boink 0.0.9 names rocconstein 0.1.0.
 
 The [rocconstein README](https://github.com/Karakatiza666/rocconstein#readme) describes the packages and their examples.
+
+A turn of a game must change its lists in place. [Change lists in place](https://github.com/Karakatiza666/rocconstein#change-lists-in-place) in that README says how to write such a change and how to find a copy.
 
 ## HTTP
 
@@ -1423,7 +1457,7 @@ guard = |_params, layouts| if (layouts.root.user == "") Redirect(Login) else Sho
 | Closing the window, quitting (Blitz) | A "Discard unsaved changes?" dialog with Discard and Cancel, once for each guarded window. A window with an `on_close` handler runs the handler instead: the app decides there |
 | Closing the window (DVUI) | A "Discard unsaved changes?" box over the main window with Discard and Cancel (Escape is Cancel); Discard ends the app. A window with an `onclose` handler runs the handler instead. On macOS, Cmd+Q asks too. A signal (`SIGTERM`, `SIGINT`) ends the app |
 
-`holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. On DVUI the guard holds the router's moves (`Router.push!`, `replace!`, `go!`, `reset!`, Back and Forward) and the close of the window. `<boink:leave>` is not on macOS in this release: a template that uses it is the error SUBSCRIPTION with that reason, and an L3 `View.leave` does nothing there.
+`holds` is the finest part of the URL whose change counts: `Path` (the default: only the path, so search as you type and query tabs are never held), `Query` (path or query) or `Fragment` (any change). Use `Query` only when a query change discards work. On DVUI the guard holds the router's moves (`Router.push!`, `replace!`, `go!`, `reset!`, Back and Forward) and the close of the window. On macOS (MS-L1) the guard holds the router's moves, shows the edited dot of the main window, and makes the close of the main window and Quit ask "Discard unsaved changes?" first (`platforms/macos/engine/lifecycle.zig`).
 
 ### Routes in a DVUI window
 
@@ -1758,6 +1792,18 @@ A handler is `on<event>={...}` in a template, or `Html.on_pointer(kind, k)` and 
 
 `Input.PointerEvent` has `x`, `y`, `local` (the point and the box of the element whose handler runs), `movement`, `button`, `buttons`, `mods`, `kind` (`Mouse`, `Pen`, `Touch`, `Keyboard`), `id`, `is_primary`, `clicks`, `time`, `pressure`, `tangential_pressure`, `tilt`, `twist`, `contact`, `samples` and `predicted`. `dblclick` is `click` with `e.clicks == 2`. `mouse*` and `touch*` names are errors with the pointer event as the fix: on a touch screen a handler of both would run twice. `Input.Pointers` keeps the fingers that are down and gives pinch, rotation and pan in plain Roc.
 
+`core.Input` also has types for parameters that are not about a pointer. All platforms share them.
+
+| Type or function | Value |
+|---|---|
+| `Input.SortEvent` | `{ column : U64, direction : [Asc, Desc] }`, a click on a column header. `Dvui.SortEvent` is the same type |
+| `Input.Reorder` | `{ from : List(U64), to : U64 }`, a drag of rows: the places dragged, and the place before which they go, both before the move. `Dvui.reorder_data(text)` gives it for a DVUI `<reorder>` |
+| `Input.apply_reorder(list, r)` | the list after the drag |
+| `Input.Size` | `{ width : F64, height : F64 }`, the size of an element |
+| `Input.TextSelection` | `{ start : U64, end : U64 }`, in Unicode scalar values |
+| `Input.Places` | `List(U64)`, the places of selected rows, from 0 |
+| `Lazy.pick(list, places)` | the items at those places, also of rows that a lazy list did not mount |
+
 | Modifier | On | Meaning |
 |---|---|---|
 | `\|prevent`, `\|stop` | any handler | Prevent the default action; stop the event from reaching handlers above. `onwheel\|prevent` stops the scroll, and `oncontextmenu\|prevent` hides the menu |
@@ -1822,7 +1868,7 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 
 | Host | `event` | `e` |
 |---|---|---|
-| Web | Any event that reaches the browser's `window` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent |
+| Web | Any event that reaches the browser's `window`. `visibilitychange`, `selectionchange`, `readystatechange`, `pointerlockchange` and `fullscreenchange` are taken on `document` | For a key event the name of the key, such as `"Enter"` or `"a"`. For every other event `""`. A key press of an input method's composition is not sent. With a path (`on\|data.text`), that part of the event |
 | Blitz | The events of the elements, such as keys, clicks and input. There is no `resize`, `focus` or `online` | As on the web |
 | DVUI | `focus` | `"true"` or `"false"`: the OS window has the keyboard focus or not. At the mount and on each change |
 | DVUI | `scheme` | `"dark"` or `"light"`, at the mount and on each change |
@@ -1830,7 +1876,39 @@ Not provided: `Touch.rotationAngle` and the Safari `gesture*` events (use `Input
 | DVUI | `files` | The paths of files dropped on the window that no element with `on_files` or `on_picked` took, one on each line |
 | DVUI | `quit` | `"system"` (an OS quit, such as SIGTERM or logout) or `"window"` (the main window was closed and has no `on_close`), when the app is about to end |
 
+On the web, a path after `on|` reads a part of the event and decodes it to the type that the handler uses: `<boink:window event="message" on|data.text={|t| text = t} />`. A value that does not decode runs no handler, and the console says so.
+
+Other ways to take a fact or a press of the whole page:
+
+| Form | What `on` gets | Targets |
+|---|---|---|
+| `<boink:status of="online" on={...} />` (also `visible`, `focused`) | `Bool`, at mount and on each change | Web. Blitz: `focused`, `visible`. DVUI: `focused` |
+| `<boink:match query="(min-width: 40rem)" on={...} />` | `Bool`: true while the media query holds | Web |
+| `onpointerdown\|outside={...}`, `onclick\|outside={...}` on an element | The event of a press or click that is not on the element or in it | Web, Blitz |
+
+A leaving block gets no `|outside` event, and a press in a leaving block runs no `|outside` handler.
+
 macOS, Android and iOS have no window events: the element is the error `SUBSCRIPTION`. In L3 on DVUI, `Dvui.on_window_focus`, `Dvui.on_appearance`, `Dvui.on_quit` and `Dvui.on_files_dropped` give typed values, and `Dvui.on_resize` gives the size of the window, which has no template form.
+
+### Keys
+
+`<boink:key>` takes the keys of the whole page (web, Blitz) or of the window (DVUI), whatever has the focus. It is mounted and unmounted with its block. On macOS it takes shortcuts only (`event="shortcut"`) and lowers to `<shortcut>`, so it belongs to the window that holds it.
+
+| Form | Web, Blitz | DVUI |
+|---|---|---|
+| `event="keydown"` | `on` gets an `Html.KeyEvent`, as `Html.on_key_down` | `on` gets a `Dvui.KeyEvent` |
+| `event="keyup"` | `on` gets an `Html.KeyEvent` | no |
+| `event="shortcut" keys="mod+k, mod+shift+p"` | A list of shortcuts, with `repeat` for key repeats. `on` gets the shortcut | One shortcut. `on` gets the keys text |
+
+A shortcut is modifiers (`mod`, `ctrl`, `cmd`, `alt`, `shift`) and one key, with `+` between them. `mod` is Command on Apple and Control elsewhere. On the web:
+
+| Point | Rule |
+|---|---|
+| Match | The modifiers must be exactly those of the shortcut. A letter is the letter that the key types (the US letter on a non-Latin layout). A digit or punctuation key is the physical key, so it works on every layout |
+| Browser | The default action of a match is prevented |
+| Text fields | A shortcut with no `mod`, `ctrl`, `cmd` or `alt` does not fire while a text field, a text area or an editable element has the focus |
+
+The site docs have the list of keys: [web events](../site/content/web/events.md).
 
 ### Keys on DVUI
 
@@ -2463,6 +2541,7 @@ A lazy list mounts only the rows in view of its scroll box, plus a few rows past
 |---|---|
 | `lazy` | The bare word: every option has its default. It is an option of the `{#each}` header, after the key. With `select=` and `onrange=`, the options are in any order, each at most once |
 | `lazy={{ initial: 100, overscan: 8, stripe: 6 }}` | The options, each optional, whole numbers. `initial` (50): the rows that are mounted before the host knows the layout, and on a host with no layout. `overscan` (4): the rows that are mounted past each edge of the view. `stripe` (2): the host keeps `:nth-child(An+B)` true for each `A` that divides `stripe` (`odd`, `even`, Tailwind `odd:`) |
+| `lazy={{ count: total, offset: first, placeholder: blank }}` | A paged list: see "Paged lists" below |
 | `onrange={\|r\| shown = r}` | The handler of the rows in view. `r : Lazy.Shown` is `{ start, end, len, pinned }`: places `start` to `end` (exclusive) of `len`, and the place of the row that has the focus. It runs after the range settles, once for each frame at most, and only when one of the four values changed. No handler, no event. `import core.Lazy` for the type |
 | Scroll box | On the web and Blitz: the nearest ancestor with `overflow-y` of `auto` or `scroll`, else the document. Give the box a height. Siblings before and after the each are allowed |
 | Rows | A row may have any height and more than one root node. The host measures the rows. The rows that it has not measured count with the mean of the measured rows |
@@ -2487,12 +2566,52 @@ Scroll from code with `ctx.scroll_to!(selector, target, align)`. `selector` is a
 
 | Error | When |
 |---|---|
-| `LAZY OPTION` | a field of `lazy={{...}}` that is not `initial`, `overscan` or `stripe`, a field two times, or a value that is not a whole number |
+| `LAZY OPTION` | a field of `lazy={{...}}` that is not `initial`, `overscan`, `stripe`, `count`, `offset` or `placeholder`, a field two times, a value of the first three that is not a whole number, `offset` or `placeholder` with no `count`, `count` with no `placeholder`, a `placeholder` that is not the name of a constant, or `count` with `keep_if` or an index |
 | `LAZY PLACE` | macOS and Android: the each is not the only child of a `list`. DVUI: the each is not in a `scroll`, `column` or `row`, or its `column` or `row` is not the only child of a `scroll` |
 | `LAZY TARGET` | the target has no lazy list (iOS) |
 | `EACH` | `onrange=` with no `lazy`, or a second `lazy` or `onrange=` |
 | `LAZY HANDLER` | the `onrange` handler writes a model field past the 28th: its write set does not fit the op of the handler |
 | `WINDOW GONE` | `window=`: the windowed list was replaced by `lazy` |
+
+### Paged lists
+
+A paged list has more places than the model holds: the app holds one page of rows and loads the page of the places in view. Declare the load in the script on a `Loaded` cache, keyed by the page. The template only mounts it (`{@load page}`) and shows the page:
+
+```
+<script lang="roc">
+Person : { id : U64, name : Str }
+
+Model : { first : U64, people : Loaded(U64, List(Person), [Canceled, Failed(Str)]) }
+
+nobody : Person
+nobody = { id: 0, name: "Loading" }
+
+held : Loaded(U64, List(Person), e), U64 -> List(Person)
+held = |cache, at| cache.at(at // 100).ready() ?? []
+
+page = people.at(first // 100).from(load_people!)
+</script>
+
+{@load page}
+<list id="people">
+	{#each held(people, first) as p (p.id) lazy={{ count: 1_000_000, offset: first // 100 * 100, placeholder: nobody }} onrange={|r| first = r.start}}
+		<row><text>{p.name}</text></row>
+	{/each}
+</list>
+```
+
+| Part | Rule |
+|---|---|
+| `count` | The number of places of the list (a Roc expression, it may read the model). `onrange` gets it as `len` |
+| `offset` | The place of the first item of the each's list (default 0). Place `p` shows item `p - offset` when the list has it |
+| `placeholder` | The name of a constant of the script (or `Module.name`): the item of a row at a place that the list does not have. An item write or `drop` from that row does nothing |
+| Loads | `onrange` writes the first place in view; the load of its page starts because its key changed. A page that lands replaces the placeholder rows (they mount again, with no animation) |
+| Selection | `onselectionchange` gives places of `[0, count)`. `Lazy.pick_paged(list, offset, places)` gives the items of the page at those places |
+| Sort | Put the sort in the key of the load (`(sort, page)`): the source gives the sorted page |
+| `scroll_to!` | `Key(k)` finds a row of the page only. `Index(i)` works for every place |
+| Render law | `expect-law` renders every place: do not use it with a large `count` |
+| L3 | `Lift.each_paged(lens, key, placeholder, Lazy.{ count: \|m\| m.total, offset: \|m\| m.first }, item)` |
+| Hosts | The engine and every host see a lazy list of `count` places: no host has its own code for it |
 
 From a windowed list (before 0.0.5):
 
@@ -2614,6 +2733,44 @@ A `column` does not scroll: what is past the end of the screen is cut off. Use `
 | `autofill` | `Username`, `Password`, `NewPassword`, `OneTimeCode`, `Email`, `Name`, `Phone` | What the system can fill in (a saved password, a one-time code) |
 
 `ctx.scroll_to!` also scrolls a `<scroll>`. The selector names the `<scroll>` or an element around it. `Key(id)` brings the element with that `id` into view, and `Index(i)` the child element `i` of the `<scroll>`. In Roc code without a template, the builders are `Mobile.scroll`, `Mobile.switch` and `Mobile.slider`, and the props `Mobile.secure`, `Mobile.keyboard`, `Mobile.lines`, `Mobile.autofill`, `Mobile.step`, `Mobile.number_of` and `Mobile.on_number`. `examples/android/controls` has each of them.
+
+## Phone elements: `<overlay>`, controls over a picture
+
+The first child of an `<overlay>` fills it. Each other child lies on it at its `anchor`, and a later one is on top of an earlier one. This is the layout of a game: the picture, and its controls on the picture.
+
+```html
+<overlay width={Fill} height={Fill} padding={All(12)}>
+	<gpu-surface name="game" />
+	<row anchor={Top} fill={Rgba(28, 26, 23, 184)} radius={12} padding={All(8)} spacing={8}>
+		<text color={Hex(0xffffff)}>{score}</text>
+		<button onclick={|_, ctx| Frame.tell!(ctx, "pause")}>Pause</button>
+	</row>
+	<button anchor={BottomEnd} data-control={3}>Jump</button>
+</overlay>
+```
+
+| Part | Rule |
+|---|---|
+| Size | With no `width` or `height` the overlay is as large as its first child |
+| `anchor` | On a child: `TopStart` (default), `Top`, `TopEnd`, `Start`, `Center`, `End`, `BottomStart`, `Bottom`, `BottomEnd`. It has no meaning in another parent. A bar along an edge has `width={Fill}` also |
+| Blocks | A branch of an `{#if}` has one root, so each child that comes and goes has its own `{#if}` |
+| `padding` | On the overlay: the space between its edges and the children on the picture. The first child has no such space |
+| `fill`, `radius` | On `column`, `row`, `form` and `scroll`: the background and its round corners. `Rgba(r, g, b, a)` with an `a` under 255 lets the picture through |
+| Safe area | The children are in the safe area. In a full screen game only the `<gpu-surface>` goes on to the edges of the screen |
+| Touch | A finger on a control, on a `scroll` or on an element with `fill` stays there. A finger on another place, also on a `text` or between the children of a `column`, is on the first child. Each finger is on its own: one can hold a button while another moves in the game |
+
+The same layout on the other targets:
+
+| Target | The layer | The place | A translucent panel |
+|---|---|---|---|
+| Android, iOS | `<overlay>` | `anchor={BottomEnd}` | `fill={Rgba(0, 0, 0, 160)}` |
+| macOS | `<overlay>` | `anchor={BottomTrailing}`, or `horizontal` and `vertical` of the overlay for all | `<box fill={Rgba(0, 0, 0, 160)}>` |
+| DVUI | `Dvui.stack`, with a canvas of `width(Fill)` and `height(Fill)` first | `Dvui.anchor(BottomRight)` | `background: rgba(0, 0, 0, 0.6)` |
+| Web, Blitz | An element with `position: absolute; inset: 0; pointer-events: none` beside the canvas | CSS | CSS, with `pointer-events: auto` on each panel and control |
+
+On macOS a click obeys the rule of a touch: a `text`, an `image` or a container with no `fill`, no handler and no `data-control` lets it through.
+
+In Roc code without a template, the builders are `Mobile.overlay`, `Mobile.anchor`, `Mobile.fill` and `Mobile.radius`.
 
 ## Lists of any value: `{#each}` over `iter`
 
@@ -2988,7 +3145,7 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 | `name="text"` | A field of `props` | An attribute of the element |
 | `bind:name={path}` | A field of `props`, and `send({ name: value })` writes it | The property, in and out |
 | `id`, `class`, `style`, `data-*`, `aria-*` | On the element around `node` | On the element |
-| `on<event>={...}` | An error: use `send` and `bind:` | The events of the element |
+| `on<name>={...}` | Runs when `send({ name: value })` is called | The events of the element |
 | Content between the tags | The page shows it until the function has started, and after an error | The content of the element |
 
 ### A function
@@ -2997,7 +3154,8 @@ Model : { points : List({ x : I64, y : F64 }), picked : [None, Point(U64)], dark
 |---|---|
 | `node` | An empty `<div>` that only your code changes |
 | `props` | An object with the props and the binds. Each `update` gets a new one, and a change that you make to it does not change the model |
-| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. A name that the use does not bind does nothing |
+| `send({ picked: v, zoom: 2 })` | Writes the binds that it names, in one change of the model. Then runs the handlers `on<name>` of the other names. A name with no bind and no handler does nothing |
+| `on<name>={\|v\| ...}`, `{\|v, ctx\| ...}` | For something that happens, not for state. The name has small letters, digits and `_`. The value has the type that the handler uses; a value of another type runs no handler, and the console says so. A name has a bind or a handler, not both (COMPONENT EVENT) |
 | `update(props)` | Runs one time after a handler that changes a value in the props, and after `send` has returned. It also gets the values that you sent, so compare before you draw again if that costs much |
 | `destroy()` | Runs when the element goes. A move in a keyed `{#each}` keeps the instance |
 | An error | The console names the file. Boink calls `destroy` and shows the content between the tags |
@@ -3031,7 +3189,7 @@ The type of the bind decides what `send` can write. A value of another type chan
 - `boink dev` builds again and reloads the page when you save the file.
 - In a static export the page has the content between the tags of a function component. The function starts in the browser.
 - Only the web runs JavaScript. Blitz, DVUI, macOS and the phones show the content between the tags, with the warning JS PLATFORM. Without content it is an error.
-- A component file of a package does not work yet (JS PACKAGE). Put the file into the app.
+- A component file of a package works as one of the app: see [Share components in a package](#share-components-in-a-package).
 
 ### Packages in a component file
 
@@ -3076,8 +3234,100 @@ export default (node, { data }) => {
 | NPM LICENSE (warning) | A package in the bundle has no licence file |
 | JS DEFAULT | No default export, or one that is no function and no name of a web component |
 | JS TAG (console) | Nothing defines the element that the file names, 5 seconds after the page has loaded |
-| JS EVENT, JS PROP | An `on<event>` on a function component. A prop that is no field name, or a name that is there two times |
+| JS EVENT, JS PROP | An `on<name>` on a function component whose name `send` cannot give, or with a path. A prop that is no field name, or a name that is there two times |
+| COMPONENT EVENT | On a function component: a bind and a handler of one name, or a handler two times |
 | JS UNUSED (warning) | An `import` whose tag the file does not use |
+| JS MISSING | A template of a package imports a module, and the package has no file of it |
+| NPM DEP | A component file of a package imports an npm package that the app did not install |
+
+## The stylesheet of a component
+
+A file `Card.css` beside `Card.boink` is the stylesheet of the component. You write no import and no link. It works for a component of the app and of a package, on the web.
+
+```
+Card.boink
+Card.css          .card { border: 1px solid #ccc }
+```
+
+| Rule | Detail |
+|---|---|
+| When it is linked | The app uses the component. A component that nothing uses adds no file |
+| Order in the page | The stylesheets of packages, then those of the app, then your own (`www/*.css`, or the stylesheets of `www/index.html`). At equal specificity the later one wins |
+| Scope | None: the rules apply to the whole page. boink puts `data-css="boink:css/Card.css"` on the outer elements of the component, and `[data-css="boink:css/Card.css"] p` limits a rule to it |
+| No element of its own | A component that is only another component gets no link, and the warning CSS UNUSED. Put an element around it |
+| `url(...)` and `@import` | The browser reads them as they are written, from `_boink/`. Write the path of a `www/` file from the root: `url(/logo.png)` |
+| `boink build` | `_boink/Card.<hash>.css`, of a package `_boink/charts-Card.<hash>.css` |
+| `Web.single` | The text is in the `<style>` of the file |
+| `boink dev` | A saved stylesheet applies with no build and no reload. A new or removed file is a build |
+| Route files | `routes/.../Page.css` and `Layout.css` are not stylesheets of this kind |
+| Blitz, DVUI, macOS and phones | boink does not use the file |
+
+## Share components in a package
+
+A Roc package can hold `.boink` templates. boink compiles them for the app's target at each build. One package serves every platform. A package can also hold [JS effects](#js-effects), which run on the web only.
+
+```
+charts/
+  main.roc          package [Chart] { core: "<roc-boink-core URL>", html: "<roc-boink-html URL>" }
+  Chart.boink       a component
+  package.toml      optional: boink = "0.0.10"
+```
+
+The app names the package in its header, and a script imports the module:
+
+```roc
+charts: "https://example.com/charts/1.2.0/HASH.tar.zst",   # or "../charts/main.roc"
+```
+
+```html
+<script lang="roc">
+import charts.Chart
+</script>
+
+<Chart title="Sales" />
+```
+
+| Rule | Detail |
+|---|---|
+| Files | In the root of the package, beside `main.roc`, or in directories below it, which a template or a module [imports by path](#imports-by-path) |
+| Where boink copies it | `.boink/<app>/_pkg/<key>/`. `<key>` is the name in the header |
+| URL package | boink reads it from roc's package cache. When it is not there, boink runs `roc deps` |
+| Core | The package and the app must name the same `core`. Else the build stops with CORE MISMATCH |
+| Newer boink | With `boink = "<version>"` in `package.toml`, an older boink warns PACKAGE BOINK |
+| JavaScript components | A `.js` or `.ts` file beside the templates of the package. See the table below |
+| Stylesheets | `Chart.css` beside `Chart.boink`: [The stylesheet of a component](#the-stylesheet-of-a-component) |
+| Missing file | A template of the package imports `X`, and the package has no `X.boink`, `X.roc`, `X.js` or `X.ts`: JS MISSING at the import line |
+
+A component file of a package works as one of the app ([JavaScript components](#javascript-components)). boink copies the `.js`, `.ts` and `.css` files of the package into its copy, and the site gets each file in use.
+
+| Part | The app | The package `charts` |
+|---|---|---|
+| The file | `Chart.js` | `Chart.js` in the package. Two packages can each have a `Chart.js` |
+| In the site of `boink build` | `_boink/Chart.<hash>.js` | `_boink/_pkg-charts-Chart.<hash>.js`. A package of a package: `_boink/_pkg-charts-_pkg-ui-Chart.<hash>.js` |
+| In `boink dev` | `_boink/js/Chart.js` | `_boink/js/_pkg-charts-Chart.js` |
+| npm packages | The app installs them | The app installs them too. A package's file that imports one the app does not have gives NPM DEP, with the line to add |
+
+A package can also hold a [JS effect](#js-effects) module: `Maps.roc` with `Js.call("Maps.geocode")`, and `Maps.js` beside it. boink copies a package with effect declarations too, with or without templates. In the copy, it puts the key of the package before each name. The source does not change.
+
+| Part | The app | The package `maps` |
+|---|---|---|
+| The name in the source | `Maps.geocode` | `Maps.geocode`. Two packages and the app can each have a `Maps` |
+| The name in the copy, in a spec and in a message of the running app | `Maps.geocode` | `maps/Maps.geocode`. A package of a package: `maps/ui/Maps.geocode` |
+| In the site of `boink build` | `_boink/fx/Maps.<hash>.js` | `_boink/fx/maps-Maps.<hash>.js` |
+| Build check | `JS EFFECT FILE`, `EXPORT` and the others | The same, with the path of the package |
+| npm packages | The app installs them | The app installs them too (NPM DEP) |
+
+To make a release, run `boink bundle` in the package folder, or `boink bundle charts` from outside it. Put the archive that it writes on a web server: its URL is the package's version.
+
+| `boink bundle` | Detail |
+|---|---|
+| Check first | `boink check` of the package, for the html target or for `--target=<name>`. An error stops it |
+| Files of the archive | Each `.roc`, `.boink`, `.js`, `.ts`, `.css` file and `package.toml` in the root of the package, and the files below it that an import by path names. Not `Build.roc` |
+| Compiled templates | `roc bundle` needs a `.roc` file for each exposed module, so the archive holds the compiled `Chart.roc` of each `Chart.boink`. boink compiles the templates again for each app. You do not write these files |
+| Dependencies | Name `core`, `html` and other packages by URL: `roc bundle` refuses a path out of the package |
+| Output | The archive in the working folder, or in `--output-dir=DIR`. boink prints its path |
+
+`boink bundle` of a macOS app is [another command](#a-macos-app-bundle). boink packs a package when you give a folder or a `.roc` file with a `package` header, or when the working folder has no `app.roc` and its `main.roc` is a package.
 
 ## A view built from data (`{@render e}`)
 
@@ -3172,6 +3422,41 @@ Model : { link : Str, state : Str }
 
 The system can show no feedback: the user can set haptics off, and a tablet often has no motor. The web targets have no `Mobile` module.
 
+### A game on Android
+
+A game with `main.game` runs in the same APK as any other Android app. `apk.sh` takes four more variables:
+
+| Variable | Value | Default |
+|---|---|---|
+| `ASSETS` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `ORIENTATION` | A value of `android:screenOrientation`, such as `sensorLandscape` | `unspecified` |
+| `FULLSCREEN` | `1` hides the bars of the system, and the game is drawn under the camera too. A swipe from the edge shows the bars for a moment | The bars show |
+| `FRAME_TIMES` | `1` writes the times of the frames to the log, also in a release APK | No report |
+
+```sh
+boink build --target=arm64glibc --opt=speed --output=game.a app.roc
+ASSETS=.boink/app/assets ORIENTATION=sensorLandscape FULLSCREEN=1 sh <platform>/android/apk.sh apk out arm64-v8a=game.a
+```
+
+An app that reads assets, plays sounds, keeps saves or draws text into images gets the code for this (about 200 KB on arm64). An app that calls `Asset.open!` also gets the decoders of packs, PNG and JPEG (about 230 KB). An app that calls `Audio.open!` also gets the mixer and the decoders of sounds (about 250 KB). Their licenses go to `assets/licenses/` ([The licenses of an app](#the-licenses-of-an-app)). An `<img>` needs none of them. Another app gets nothing of this.
+
+With `FULLSCREEN=1`, a `<gpu-surface>` at the edge of the safe area goes on to the edge of the screen. The other elements of the page stay in the safe area, so no button is under the camera. [`<overlay>`](#phone-elements-overlay-controls-over-a-picture) puts them on the picture. The space around the page has the `palette` of its root element. What the game draws at the edge of its surface can be under the camera or cut by a round corner: put important text in the page, or away from the edge.
+
+With `FRAME_TIMES=1`, `adb logcat -s BoinkTimes` shows a line every 2 seconds. It has the turns for each second and the refreshes of the display that ran no turn because the GPU thread was behind. Each part has three times in ms: the median, the 90th percentile and the longest.
+
+| Part | What it is |
+|---|---|
+| `turn` | The Roc code of a turn: the steps, the view and the command list |
+| `encode`, `write`, `submit` | The GPU thread with the command list: the commands, the copies of the data, the call of the driver |
+| `acquire` | The wait for the next image of the window. It is long when the GPU is behind |
+| `present` | The copy of the picture to the window |
+| `gpu` | The GPU, from the start of the first pass to the end of the last |
+| `0: 2048x2048 depth` | The GPU, for each render pass in the order of the list. The passes of a phone overlap, so their sum can be more than `gpu` |
+
+A device without GPU timestamps gives no times of the GPU. The report itself costs one query for each pass. An app without `FRAME_TIMES` has no report.
+
+A finger on the `<gpu-surface>` of the game is a touch in `Frame.Input.controls`, and the first finger is the pointer too. `data-control="N"` on an element of the page makes it the virtual button N. When the app goes to the background, the frame loop and the sound stop, and the saves are on the disk before the system can end the app. When the app comes back, the loop goes on with the same surface, also when the screen has another size. A phone call stops the sound until it ends.
+
 ## Launch screen and icon of a phone app
 
 An Android or iOS app starts with the Boink logo on a white launch screen, and the Boink logo is the app icon. To use your own, give the packaging step a PNG file for each:
@@ -3189,6 +3474,32 @@ sh <platform>/ios/ios.sh link sim app.a Notes.app --icon icon.png --launch-image
 `boink dev` has no option of its own for these. Its Android build reads the two variables from the environment, and its iOS link shows the Boink logo.
 
 The background colors have no option. On Android the theme is `Theme.Boink.Splash` (the system splash screen of Android 12 and later, a window background on Android 10 and 11), and the colors are the resources `color/boink_splash_background` and `color/ic_launcher_background` of the host project. On iOS the color is `LaunchBackground` in `Assets.xcassets` of the host.
+
+## The limits of memory and time
+
+roc computes the constants of your app while it compiles, and it runs each `expect` of a test. One with a loop that does not end takes more and more memory, or runs for ever. boink then stops roc with the message ROC LIMIT:
+
+```
+`roc check` took more than 8.0 GB of memory, so boink stopped it. A constant or an `expect` can have a loop with no end. BOINK_ROC_MEMORY_MB sets another limit.
+```
+
+| Limit | Variable | Without the variable |
+|---|---|---|
+| The memory of roc and its child processes, in MB | `BOINK_ROC_MEMORY_MB` | 8 GB or three quarters of the RAM, whichever is less, but not below 3 GB |
+| The time of one run of roc in `boink check`, `build` and `test`, in seconds | `BOINK_ROC_SECONDS` | 1200 |
+| The time of one build of `boink dev`, in seconds | `BOINK_DEV_SECONDS` | 300 |
+
+The message names the app, a `.rocl` file, or `Build.roc` with its plugins. roc does not tell which constant it was at. `boink dev` adds the files that changed since the last good build, keeps the running app, and builds again after the next save.
+
+`boink roc` runs roc with the arguments that you give, in the same limits. It is for a program that starts roc. The output and the exit code are those of roc. At a limit the exit code is 1, and the message is on standard error. `--seconds` gives roc less time than `BOINK_ROC_SECONDS`, not more:
+
+```sh
+boink roc --seconds=180 check app.roc
+```
+
+The app that `boink run` starts has no limit. The limits of a plugin are in [Files and modules from bytes](#files-and-modules-from-bytes).
+
+When boink ends, also after Ctrl+C, it stops roc, the plugins and their child processes. On Linux and macOS they go on when boink itself is killed with SIGKILL, so a program that starts boink ends it with SIGTERM.
 
 ## Run a web app in dev mode
 
@@ -3231,6 +3542,7 @@ The port is 8788 unless you give `--port=N`.
 | Change the code | boink builds the app, and the page loads again. The model is kept when the new build can read the saved model |
 | Change, add or delete a `.roc` file or a template of a local package or platform | boink builds the app, also for a package of a package |
 | Change a file in `www/` | The page loads again. No build runs |
+| Change the stylesheet of a component | The page gets the new styles. No build runs and the page does not load again |
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |
 
@@ -3244,7 +3556,7 @@ Theme := [Light, System, Dark].{
 }
 ```
 
-With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page. The page state stays only for the same route.
+With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. Roc can also crash on the model: when a type with `encoder_for : _` and another place of the model have the same record, such as `{ id : U64 }` ([roc#14511](https://github.com/roc-lang/roc/issues/14511)). Then the app starts fresh too, and the line names that issue. In a routed app, the page is the one of the browser's address, also when the kept model was on another page. The page state stays only for the same route.
 
 | In the model | After a build |
 |---|---|
@@ -3262,7 +3574,151 @@ Files in `www/` and `app.wasm` answer one byte range (`Range: bytes=...`, status
 
 boink's dev server sends no `Cross-Origin-Opener-Policy` and no `Cross-Origin-Embedder-Policy` header. No file of the web platform uses `SharedArrayBuffer`, so the page does not need cross-origin isolation. The `Cross-Origin-Embedder-Policy` header would also block cross-origin images and fonts that the page loads. An app that needs `SharedArrayBuffer` needs these headers, and the dev server does not add them.
 
-`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles.
+`--server=PATH` is gone. `boink dev` exits with code 2 and a message when it is given. The 0.0.9 web bundle has no `dev.mjs`, so use boink 0.0.9 with the 0.0.9 bundles. To run the app's own server, name it in `Build.roc` ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)).
+
+## Run a full-stack app in dev mode
+
+### Start a server-rendered app
+
+```sh
+boink new my-app --ssr
+cd my-app
+boink dev
+```
+
+`--ssr` writes a web app whose pages a server renders (`--platform=web` only; it includes `--routes`):
+
+| File | What it is |
+|---|---|
+| `src/app.roc` | The browser half. It takes over the nodes that the server sent |
+| `src/server.roc` | The server, on basic-webserver. It renders each page with `Ssr` of the `html` package, and answers 404 for the not-found page |
+| `src/Build.roc` | Names `server.roc`, so `boink dev` runs it and `boink build` writes it to `src/build/server` |
+| `src/routes/` | The pages and the layout |
+| `src/lib/` | Components, functions, types and services |
+| `src/specs/home.scm` | A spec of the routes. It runs on the native host with no server |
+
+For production, run `boink build`, then `BOINK_WWW=src/dist src/build/server`. The server reads `HOST`, `PORT` and `BOINK_WWW`. It serves `_boink/`, `favicon.svg` and `favicon.ico`: add the other files of `www/` to `site_files` in `server.roc`.
+
+### The server of an app
+
+An app can have its own server program: a Roc app file in the app directory, on any platform (basic-webserver, basic-cli or your own). Name it in `Build.roc` with the field `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
+
+```roc
+build : Build
+build = Build.{
+	server: Server.roc("server.roc").answers(Paths(["/api"])).env([("GREETS_DB", "greets.db")]),
+}
+```
+
+`boink dev` then builds the server with `boink build`, starts it and sends requests to it. boink's dev server stays in front, on the same port as before:
+
+| Request | `answers(All)` (the default) | `answers(Paths([...]))` |
+|---|---|---|
+| `/__boink/*` (events, the dev client) | boink | boink |
+| `<base>/_boink/*` (runtime, boot, wasm) | boink, from the dev build | boink |
+| A path under one of the prefixes | the server | the server |
+| Any other path | the server | boink, as without a server |
+
+The server gets these environment variables, and no others:
+
+| Variable | Value |
+|---|---|
+| `PATH`, `HOME`, `TMPDIR` | boink's own |
+| `HOST` | `127.0.0.1` |
+| `PORT` | a free port that the system gives. Listen on it: the dev server sends requests there |
+| `BOINK_WWW` | the dev site, `<app dir>/.boink/<app>/web/site`: the shell `index.html` and `_boink/` |
+| `BOINK_DEV` | `1` |
+| The pairs of `.env` | as `Build.roc` gives them. A name that is empty or has `=` stops the start of the server with a message |
+
+The server runs in the app directory. A file that it writes in the app directory itself, in `routes/` or in `www/` is a change that starts a new build. Put its data (a database, uploads) in another subdirectory or outside the app directory. Each line that it writes to stdout or stderr comes to the terminal of `boink dev` with the prefix `server: `.
+
+| What you do | What happens |
+|---|---|
+| Change the markup | The page gets the new markup with no build, as without a server. boink builds the server again and starts the new one, and the page does not load again |
+| Change code that the client and the server use | boink builds both. The page loads again when the new server accepts connections |
+| Change a file that only the server uses (`server.roc`, its modules) | boink builds the server again and starts it. The page loads again, and the model is kept |
+| Change a file in `www/` | With `answers(All)` the server starts again, because it reads the shell at its start. Then the page loads again |
+| Make an error in the server | The panel over the page shows the report, which starts with `server:`. The last good server runs on |
+| The server stops by itself | boink prints the exit code and the last 40 lines of the server. The panel shows "the server stopped". The next change starts the server again |
+
+One round of a change: build the client, build the server, stop the old server (SIGTERM, then SIGKILL after 3 s), start the new one, wait until its port accepts a connection (at most 30 s), then load the page again. The builds run one after the other. While the server stops or starts, a request to it waits for at most 20 s; then it gets a page that loads again when the server is ready.
+
+An HTML answer of the server gets the dev client before `</head>`. A compressed HTML answer gets no dev client: do not compress when `BOINK_DEV` is set. When `boink dev` ends, it stops the server.
+
+## Many apps in one project
+
+A project is one site with many bundles, each a web app under a base of its own (`/` for the shop, `/admin` for the admin pages). It is not many apps on one page. The project directory has a `Build.roc` with `apps`, and no `app.roc` of its own (an `app.roc` beside it can be one of the apps):
+
+```roc
+build : Build
+build = Build.{
+	apps: ["shop/app.roc", "admin/app.roc"],
+	server: Server.roc("server/main.roc").answers(Paths(["/api"])),
+	web: Web.site("dist"),
+}
+```
+
+```
+project/
+  Build.roc            apps, server, web (the site of all apps)
+  shared/main.roc      a local Boink package: components, Roc modules, CSS
+  shared/Card.boink
+  www/                 files at the root of the site (favicon, robots.txt)
+  shop/app.roc         base /
+  shop/routes/
+  admin/app.roc        base /admin
+  admin/Build.roc      Build.{ web: Web.site("dist").base("/admin") }
+  server/main.roc
+```
+
+| Rule | Detail |
+|---|---|
+| An app | A normal app directory with its own `routes/`, `www/` and optional `Build.roc` (plugins, npm, the base). It builds alone too: `boink build shop/app.roc` writes its own `Web.site` directory |
+| The base | From the app's own `Web.site(...).base(...)`. In a project the app's own site directory is not used: the app goes to `<project site>/<base>/` |
+| Bases | Each app has its own base. One app can be at `/`; no other base is inside the base of an app that is not at `/` (`/admin` and `/admin/x`): `PROJECT BASE` |
+| Apps | Each entry of `apps` is a web app with `Web.site`, a `.roc` app file inside the project and not in `.boink`: `PROJECT APP` otherwise |
+| Shared code | A local Boink package that each app header names (`shared: "../shared/main.roc"`) ([Share components in a package](#share-components-in-a-package)) |
+| Server and root `www/` | Only in the project `Build.roc`. An app `Build.roc` with `server` in a project is `PROJECT SERVER`. A `Paths` prefix of the server must not start with the `_boink` path of any base (`SERVER PATH`) |
+
+| Command in the project directory | What it does |
+|---|---|
+| `boink build` (or `boink build Build.roc`) | Builds each app in the order of `apps`, one at a time, and writes one site into the `Web.site` directory of the project: each app under its base, the project `www/` at the root. One line for each app (`app: admin/app.roc at /admin (index.html, 404.html)`), then the line of the site and its host configs. Then the server ([The site of a web build](#the-site-of-a-web-build)) |
+| `boink check` | Checks each app, then the server |
+| `boink build shop/app.roc` | One app alone, as before |
+| `boink dev` (or `boink dev Build.roc`) | One dev server for all apps, on one port ([below](#boink-dev-and-boink-test-of-a-project)) |
+| `boink dev admin/app.roc` | One app alone, as before |
+| `boink test` (or `boink test Build.roc`) | The `expect`s and the specs of each app |
+
+The options of roc go to the build of each app. `--output`, `--headless` and `--export` are for one app, so a project refuses them (exit 2).
+
+The site of the project:
+
+| Path | What it is |
+|---|---|
+| `<base>/...` | The files of the app, as its own site has them: shells, `404.html`, `_boink/` (each app has its own boot, runtime and wasm), its `www/` |
+| `www/` of the project | At the root, as it is. Its `index.html` is a page like any other file (no app shell). A path that two writers have (an app's static route `/admin` and the app at `/admin`, or a project file and an app file) is `WEB CLASH` |
+| `404.html` | That of the app at `/`; your `www/404.html` when no app is at `/`; else a plain page of boink's |
+| `_redirects`, `_headers`, `staticwebapp.config.json`, `.nojekyll` | At the root only: the rules of each app, the longer bases first, so that a rule of the app at `/` never answers a URL of `/admin` that has a rule of its own. Azure gets one `404`, `/404.html`. The project's `www/hosts/` rules come first |
+| `.htaccess` | At the root, that of the app at `/` (or only the 404 page). The `.htaccess` of another app stays in the directory of its base: Apache reads the file of each directory |
+| `.boink/project/hosts/` | `vercel.json` and `firebase.json` with the rules of all apps; `nginx.conf` and `Caddyfile` with a block for each app below `/`, which has its own 404 page |
+
+The paths of the last build are in `.boink/project/site-manifest`. Each app keeps its own storage prefix (`<base>:`).
+
+### `boink dev` and `boink test` of a project
+
+`boink dev` in the project directory serves each app under its base (`http://127.0.0.1:8788/`, `http://127.0.0.1:8788/admin/`). It is for web apps: `--host=web` only.
+
+| What | Detail |
+|---|---|
+| Builds | Each app has its own build directory (`<app dir>/.boink/<app>/`) and its own build number. A change builds the apps whose files changed, one after the other. A change in a shared package builds each app that names it. A line about a build starts with the path of the app (`shop/app.roc: build 2 ok`) |
+| Pages | A page hears only of its app: a reload, a markup change or a build report of `admin` does not touch a page of `shop`. Each app keeps its own model over a reload |
+| Server | The `server` of the project `Build.roc` runs behind the dev server, as for one app ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)). A `Paths` prefix is from the root of the site. It starts again after a build of an app, and after a change in the directory of the server file or in a local package that it names; then the pages of all apps load again. `BOINK_WWW` is the dev site of the app at `/`, else of the first app |
+| Files | `www/` of the project is at the root, beside `www/` of the app at `/`. A change there loads the pages again |
+| Restart | After a change of `apps` or of a base, stop `boink dev` and start it again |
+
+`boink test` runs, for each app in the order of `apps`, its `expect`s and then the specs of its `specs/`, under a line `app: shop/app.roc`. Each app uses the default host of its platform unless `--host` names one. `--spec=GLOB` picks specs from all apps: an app with no match runs only its `expect`s, and no match in any app is exit 2. Then boink checks the server file (not with `--specs-only`). All apps run; the exit code is the worst one. `--host=web` starts the server of the project for each app.
+
+Limit: Netlify and Cloudflare Pages apply a rule only where no file matches. A URL of `/admin` that no route of the admin app has (`/admin/nothing`) can get the rewrite of a route of the app at `/` whose first segment is a parameter (`[lang]/[page]` matches `/admin/nothing`), so the root app shows its not-found page with status 200. nginx and Caddy keep each base apart.
 
 ## Run a DVUI app in dev mode
 
@@ -3296,6 +3752,7 @@ boink dev --host=ios        # the iOS simulator, on a Mac with Xcode
 |---|---|
 | Start the command | boink picks the device, installs the debug host when it is missing or changed, builds the app and starts it |
 | Change the markup | The app shows the new markup. No build runs |
+| Change a value of a `.rocl` file that the game takes with `live` | The running game has the new value. No build runs. A wrong value shows its line in the banner, and the game keeps the last good one |
 | Change the code | boink builds the app. The app restarts and keeps its model |
 | Make a compile error | The report shows in a banner at the bottom of the screen. The app keeps running its last good build |
 | Fix the error | The next good build removes the banner |
@@ -3328,6 +3785,143 @@ boink finds `adb` in `ANDROID_HOME/platform-tools`, else on the `PATH`. It runs 
 
 The simulator app has the bundle id `dev.boink.host`.
 
+## Test an app
+
+`boink test` runs the tests of an app in two parts:
+
+1. The `expect`s of the app, with `roc test`. When `Build.roc` names a server, `boink check` of the server file follows.
+2. Each spec in the `specs/` directory of the app, on one host. A spec is a `.scm` file: the steps of a user and the checks after them ([BOINK_SPECS](BOINK_SPECS.md)).
+
+```sh
+boink test                       # the expects, then the specs on the host of the app's platform
+boink test --spec='counter*'     # only the specs whose file name matches
+boink test --specs-only --bless  # write the golden NAME.verdict beside each spec
+```
+
+| Option | Meaning |
+|---|---|
+| `--host=H` | The host of the specs. Without it, the host of the app's platform: `native` for a web app (TestHost, with no browser), `blitz`, `dvui`, `macos` or `android`. `web` runs a web app in headless Chromium; `blitz` and `dvui` run the app on the spec driver of that platform, with no window; `macos` and `android` run it on the test host of that platform. `ios` comes in a later version |
+| `--flavor=F` | `web` only: the build that the specs run on. `check` (the default: `expect-law` and the other check steps work) or `release` |
+| `--install-browser` | `web` only: download the browser of the web specs into the cache of boink, then stop |
+| `--spec=GLOB` | Only the specs whose file name matches. `*` is any text, `?` is one character |
+| `--no-specs` | Only the `expect`s |
+| `--specs-only` | Only the specs |
+| `--bless` | Write the golden of each spec from the lines of the run |
+| other options | Options of `roc test`, as `--roc=PATH` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All `expect`s and all specs pass. 2 when `roc test` only warned |
+| 1 | An `expect`, the server check or a spec fails. A failed `roc test` or server check stops the command before the specs |
+| 2 | A bad command line, a host that cannot run here, or no spec that matches `--spec` |
+
+Every template of `boink new` has a spec in `src/specs/`, beside `app.roc`: the counter has `counter.scm`, the routed templates (`--routes`) have `routes.scm`, and the server-rendered one (`--ssr`) has `home.scm`. `boink test` runs it on the host of the app's platform (the native host for a web app), so a new web, Blitz, DVUI, macOS or Android app passes at once. iOS has no spec host yet: use `--no-specs`. Its spec names no app: the app is the one of the app directory.
+
+A spec, `specs/counter.scm`, for the counter of `boink new`:
+
+```scheme
+(test "counter goes up and down"
+  (setup)
+  (steps
+    (click (role button :name "+"))
+    (click (role button :name "+"))
+    (expect-text (css "b") "2")
+    (click (role button :name "-"))
+    (expect-text (css "b") "1")))
+```
+
+```
+$ boink test
+specs (native): counter.scm  passed 5 of 5
+specs (native): 1 of 1 passed
+```
+
+### The rules of a spec in an app
+
+| Rule | Detail |
+|---|---|
+| The app | A spec with no `(app ...)` tests the app under test. `(app "PATH")` is a path from the app directory. `(app "dvui.roc" dvui)`, `(app "x.roc" macos)` and `(app "y.roc" android)` name the app of the DVUI, macOS and Android hosts. Each host takes the `(app ...)` of its own kind, else the app under test |
+| Goldens | Optional. When `NAME.verdict` is beside `NAME.scm`, the lines of the run must be equal to it (the reason after ` # ` and the `react` lines are not compared). Without a golden, the spec passes when all its steps pass |
+| A host golden | A host that refuses a step, or that has other steps in an `(only ...)` block, has its golden in `NAME.<host>.verdict`. `--bless` writes it there |
+| No silent skip | A host that cannot run a step of the spec gives one `error` line for the whole spec, and the spec fails (unless its golden holds that line). A spec whose `(hosts ...)` does not name the host gives one `skip` line and passes |
+
+### The native host
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | An app on the web platform of a Boink checkout (`platforms/web`), or on the release URL of `roc-boink-web` |
+| The spec platform | Of a checkout: `platforms/spec`, and boink builds its host. Of a release: the bundle `roc-boink-spec-platform` of the same release, with its built host. boink reads its URL from `urls.txt` beside the web bundle (downloaded once into `~/.cache/boink/spec/release/`), and Roc downloads the bundle |
+| What it needs | zig, to link the spec host: `ZIG`, else `tools/zig/zig` of the checkout, else `zig` on the `PATH`. For a release: curl, for `urls.txt` |
+| Its files | `.boink/test/native/` in the app directory: the host object (of a checkout) and one program for each app |
+| Time limit | 60 s for each spec |
+| What it does not run | Real time (`wait`, `until`), layout and style checks, allocation counts, checks of a served page. Use `role`, `label` and `text` locators for specs that must run on all hosts |
+
+### The Blitz and DVUI hosts
+
+| Item | `--host=blitz` | `--host=dvui` |
+|---|---|---|
+| Where it runs | x86_64 Linux | x86_64 Linux |
+| Which apps | Apps on the web or Blitz platform of a Boink checkout, or on the release URL of `roc-boink-web` or `roc-boink-blitz` | Apps on the DVUI platform of a Boink checkout, or on the release URL of `roc-boink-dvui-platform` |
+| What it needs | Of a checkout: `cargo` (`scripts/blitz.sh spec-host` builds the host; the first build takes long). Of a release: curl | zig (of a checkout, `zig build spec-dvui-host` builds the host; a release has it built), and for a release curl |
+| Its files | `.boink/test/blitz/` in the app directory | `.boink/test/dvui/` in the app directory |
+| Time limit | 60 s for each spec | 60 s for each spec |
+
+### The macOS host
+
+| Item | On x86_64 Linux | On an arm64 Mac |
+|---|---|---|
+| What runs the spec | The Linux test host: the engine of the macOS platform with a recording sink, no AppKit | The Swift test host, on AppKit views |
+| Which apps | Apps on the macOS platform of a Boink checkout, or on the release URL of `roc-boink-macos` | Apps on the macOS platform of a Boink checkout |
+| What it needs | zig (of a checkout, `zig build macos-linux` builds the host; a release has it built), and for a release curl | zig and Xcode (`scripts/macos.sh host test` builds the host), and a window server |
+| Its files | `.boink/test/macos/` in the app directory | The same |
+| Time limit | 60 s for each spec | 120 s for each spec |
+| What it does not run | `test-id` locators, checks of a served page, `wait` and `until`, `expect-react` | The same |
+
+On a Mac the test host replaces the host library of the checkout's macOS platform. Run `scripts/macos.sh host` before you build the app for use.
+
+### The Android host
+
+`boink test --host=android` builds the app for x64glibc and links it with the Linux test host of the Android platform: the engine of the Android platform with the recording sink of the macOS Linux test host. There is no device, no emulator and no Kotlin host.
+
+| Item | Detail |
+|---|---|
+| Where it runs | x86_64 Linux |
+| Which apps | Apps on the Android platform of a Boink checkout, or on the release URL of `roc-boink-android` |
+| What it needs | zig (of a checkout, `zig build android-linux` builds the host; a release has it built), and for a release curl |
+| Its files | `.boink/test/android/` in the app directory |
+| Time limit | 60 s for each spec |
+| What it does not run | The steps that the macOS host does not run (`test-id` locators, checks of a served page, `wait` and `until`, `expect-react`), `:kind touch` and `long-press` (its pointer is a mouse or a pen), `expect-appkit` |
+
+Use `(only android ...)` for steps that only this host runs.
+
+For an app on a release URL, the Blitz, DVUI, macOS and Android hosts come from the same release, beside the platform bundle: the archive `boink-spec-HOST-x86_64-linux.tar.gz` (the platform to build the app on, and the built host) and the emit tool of `boink-spec-web-x86_64-linux.tar.gz`. boink checks each archive against the release's `SHA256SUMS` and unpacks it into `~/.cache/boink/spec/tools/SHA256/`. These archives are for x86_64 Linux only. On a Mac, the macOS host of a release URL refuses: the Swift test host is in a checkout only.
+
+### The web host
+
+`boink test --host=web` builds the app for the web, serves it with the dev server of boink in test mode, and runs each spec in headless Chromium.
+
+```sh
+boink test --host=web --install-browser   # once: the driver and the browser into the cache of boink
+boink test --host=web                     # the expects, then the specs in the browser
+boink test --host=web --flavor=release    # the specs on the release build
+```
+
+| Item | Detail |
+|---|---|
+| Where it runs | Linux and macOS |
+| Which apps | Apps on the web platform of a Boink checkout, or on the release URL of `roc-boink-web` |
+| What it needs | The Playwright driver: `BOINK_SPEC_DRIVER_DIR` (a directory with a `playwright` command), else the driver of the checkout (`tools/playwright`, from `scripts/fetch-tools.sh`), else the driver that `--install-browser` puts into the cache of boink. The browser: `BOINK_SPEC_BROWSER_DIR` (a Playwright browsers directory, such as `tools/ms-playwright` of the checkout), else the cache of boink (`~/.cache/boink/spec/VERSION/ms-playwright`, or under `XDG_CACHE_HOME`), which `--install-browser` fills |
+| `--install-browser` | Downloads Node 26.15.1, the npm package playwright-core 1.64.0 (the driver) and chromium-headless-shell 156.0.8078.4 (Playwright's revision 1248) into `~/.cache/boink/spec/VERSION/`. boink checks the SHA-256 of each file against its own pins (`zig/boink/src/specrelease.zig`) and does not use a file that differs. It needs curl, tar and unzip. x86_64 Linux and arm64 macOS only |
+| The runner of a release | The archive `boink-spec-web-SYSTEM.tar.gz` of the same release (the runner, the emit tool and the test scripts of the page), beside the web bundle. boink checks it against the release's `SHA256SUMS` and unpacks it into `~/.cache/boink/spec/tools/SHA256/`. The page's other scripts are the bundle's `dev/www/` |
+| The page | The app is at the root of the test server (or at its base path). The page has no dev client, and it gets the test clock and the other test scripts that a spec needs. A spec needs no `(app ...)` |
+| The app server | When `Build.roc` names a server, boink builds it and starts it behind the test server, as in `boink dev` (`BOINK_DEV=1`, `BOINK_WWW` is the test site). A spec with `(setup (page "/PATH"))` opens the page of the server, from the base path of the app. The lines of the server go to `.boink/<app>/test/server.log` |
+| Its files | `.boink/test/web/` in the app directory: the runner (tests/spec/web.roc of the checkout, built once; none for a release) and one build for each app |
+| Time limit | 180 s for each spec, the browser start included |
+| What it does not run | Allocation counts, `expect-tasks` |
+
+A handler that takes a `Ctx` cannot run in an `expect`: an `expect` is pure, and the handler is an effect. A spec on the native host runs it, with the effects recorded ([RECIPES 8](RECIPES.md#8-tests-testhost-and-specs)).
+
 ## A macOS app bundle
 
 `boink build` writes one program. `boink bundle` builds an app on the macOS platform and writes it as `NAME.app` in the working directory, which you can open from Finder. It runs on macOS only, because it uses `codesign`, `sips` and `iconutil`.
@@ -3348,7 +3942,7 @@ boink bundle --id=com.example.notes --version=1.0 --opt=size
 
 The other options are those of `boink build`, without `--output`: the output is always `NAME.app`.
 
-The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks`. The [licenses](#the-licenses-of-an-app) of the code in the bundle are in `Contents/Resources/licenses`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
+The bundle holds the program, `Info.plist`, the icon and a copy of the app's `assets/`. An app that calls `GpuDevice.open!` also gets the two GPU libraries in `Contents/Frameworks`. The [licenses](#the-licenses-of-an-app) of the code in the bundle are in `Contents/Resources/licenses`. An app that uses `Asset`, `TextRaster`, `Audio` or `Saves` gets `libboink_media.dylib` in the same way. One that calls `Asset.open!` also gets `libboink_packs.dylib`, and one that calls `Audio.open!` gets `libboink_audio.dylib`. A second run replaces `NAME.app`. A directory or file of that name that `boink bundle` did not make stays, and the command fails.
 
 ### Sign and notarize
 
@@ -3361,7 +3955,7 @@ xcrun notarytool submit Notes.zip --keychain-profile PROFILE --wait
 xcrun stapler staple Notes.app
 ```
 
-`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. CI runs `boink bundle` on a Mac, but these notarization steps have not been run yet.
+`xcrun notarytool store-credentials PROFILE` stores your Apple account under the name `PROFILE` once. `stapler` attaches Apple's ticket to the app, so make the archive that you give to others after that step. CI builds the bundle on a Mac. The signing with a Developer ID and the notarization have not been run.
 
 ## An iOS app
 
@@ -3386,6 +3980,18 @@ sh <roc cache>/<hash>/ios/ios.sh link device app.a Notes.app --sign "Apple Devel
 `<roc cache>/<hash>` is the directory of the unpacked `roc-boink-ios` bundle in the Roc cache. The hash is in the platform URL of `app.roc`. `ios.sh` finds `boink` on the `PATH`, or at the path in `BOINK`.
 
 A device app is signed with the identity that you pass with `--sign`. Xcode makes that identity from your Apple ID, and it makes the provisioning profile that a device needs. The link does not add a profile. Without `--sign`, the device app is not signed. The other options of `link` (`--bundle-id`, `--name`, `--version`, `--build`, `--scheme`) are in the iOS part of [Ship a phone app to a store](#ios).
+
+A game also has these options of `link`:
+
+| Option | Sets | Without it |
+|---|---|---|
+| `--assets DIR` | The folder of the files that `Asset.open!` reads. For an app file `app.roc` with plugins this is `.boink/app/assets` after `boink build` | No files |
+| `--orientation landscape`, `portrait` or `all` | The sides of the phone that can be up | `all`, but not upside down |
+| `--fullscreen` | No status bar and no home indicator, and the game is drawn under the camera too | The bars of the system |
+
+An app that calls `GpuDevice.open!`, or that uses `Asset`, `TextRaster`, `Audio` or `Saves`, gets the libraries for them. Another app gets none. The licenses of the code in the app are in its folder [`licenses/`](#the-licenses-of-an-app).
+
+Fingers, `data-control`, the full screen and the pause in the background work as in [a game on Android](#a-game-on-android). In low power mode iOS gives 30 frames each second.
 
 The release bundle holds:
 
@@ -3565,7 +4171,7 @@ A template shows a `Md.parse` tree with the same form: write the recursive rende
 
 ## Plugins
 
-A plugin lets an app use a source format that boink does not read itself (markdown, a data file), or make a module that has no file (a route table). The plugin gives boink template text, and boink compiles it as a `.boink` file. Errors in that text, and roc's errors in its holes, are told at the plugin's source file and line.
+A plugin lets an app use a source format that boink does not read itself (markdown, a data file), or make a module that has no file (a route table). The plugin gives boink template text, and boink compiles it as a `.boink` file, or it gives the text of a Roc module. A plugin can also make asset files and Roc modules from the bytes of files, such as the models and images of a game ([below](#files-and-modules-from-bytes)). Errors in that text, and roc's errors in its holes, are told at the plugin's source file and line.
 
 An app declares its plugins in `Build.roc`, next to `app.roc`. It is a small Roc app on the boink plugin platform, so roc checks the options of each plugin:
 
@@ -3589,9 +4195,29 @@ build = Build.{
 }
 ```
 
-`Build` has two optional fields: `plugins` (none by default) and `web`, what a web build writes (below).
+Each field of `Build` is optional:
 
-`Build.roc` can also name the plugin platform and the `BoinkPlugin` package by their release URLs, `roc-boink-plugin` and `roc-boink-plugin-api` in the release's `urls.txt`. A plugin package then names the same `roc-boink-plugin-api` URL.
+| Field | What it is | Default |
+|---|---|---|
+| `plugins` | The plugins of the app | none |
+| `npm` | The npm packages of the app and the program that installs them ([Files of npm packages](#files-of-npm-packages)) | none |
+| `web` | What a web build writes ([below](#what-a-web-build-writes)) | `Web.site("dist")` |
+| `server` | The server program of the app ([below](#the-server-and-the-apps-of-a-project)) | none |
+| `apps` | The app files of a project ([below](#the-server-and-the-apps-of-a-project)) | none |
+| `macos` | The data of the `.app` of a macOS app (`plugin.MacBundle`, [Bundle data](/docs/macos/bundle)) | `MacBundle.none` |
+
+An app with no checkout of roc-boink names these packages by their release URLs. Copy `header-build.roc` of the release after 0.0.9 to `Build.roc`, remove the plugins that the app does not use, and write `build` below it:
+
+| Alias | Bundle | Plugin |
+|---|---|---|
+| `pf`, `plugin` | `roc-boink-plugin`, `roc-boink-plugin-api` | The plugin platform and the package `BoinkPlugin` |
+| `markdown` | `plugin-markdown` | `Markdown.plugin`: [`.md` files as pages](#the-markdown-plugin) |
+| `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
+| `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
+| `lint` | `plugin-lint` | `Lint.plugin`: warnings about code that copies the lists of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/lint) |
+| `scenes` | `plugin-scenery` | `Scenes.plugin`: the light, the air and the quality of the picture of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/scenery) |
+
+A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 
 An app with a `Build.roc` builds on these systems. boink picks the target of the system that it runs on, and roc links the plugin runner from a host with no C library. No SDK and no C compiler is necessary.
 
@@ -3607,7 +4233,7 @@ On Windows, a plugin that is an `Exe` must be a program. Windows cannot start a 
 
 | Kind | What it is | What it can do |
 |---|---|---|
-| Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load` and `update` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs |
+| Roc plugin (`BoinkPlugin.use`) | A Roc package that exports a `Plugin(opts, st)` record: `configure`, and the optional hooks `transform`, `load`, `update`, `needs`, `emit` and `join` | Only compute. Its hooks are pure, so it cannot read files, use the network or start processes. boink gives it the bytes it needs, and runs for it the programs that `Build.roc` pins |
 | Exe plugin (`Exe`) | Any program of the project that reads and writes one JSON object per line | What the user can do. boink runs it only when its file has the pinned `sha256`, in `.boink/<app>/`, with only `PATH` and `BOINK_*` in its environment. An Exe plugin has the trust of a build dependency |
 
 A path that a plugin names must be inside the app directory, also after boink follows each link. boink does not read a file through a path that breaks this rule. The rule holds for Roc plugins and Exe plugins.
@@ -3616,7 +4242,8 @@ A path that a plugin names must be inside the app directory, also after boink fo
 |---|---|
 | A dependency (`deps`) of `transform` or `load` | PLUGIN PATH: it names the plugin, the file and the path |
 | An `import "file"` in the text that the plugin gives | PLUGIN PATH |
-| A file that the plugin claims | An error that names the file |
+| A file that the plugin claims, or a file of its `sources` | An error that names the file |
+| The path of an asset that `emit` or `join` gives. The root is the asset directory | PLUGIN PATH |
 | An `import "file"` in a module of a plugin package. The root is the package directory, not the app directory | PLUGIN PATH, before boink builds the plugin runner |
 | A package that a URL package names: a URL, or a path inside the URL package | PLUGIN PATH, before boink builds the plugin runner |
 
@@ -3629,8 +4256,8 @@ A plugin cannot name a hidden file or directory: a name that starts with a dot, 
 | Command | Effect |
 |---|---|
 | `boink build` (also `check`, `test`, `run`, `dev`) | Builds the plugin runner from `Build.roc` when it changed, then runs the plugins before the templates. Outputs are cached under `.boink/<app>/plugins/` |
-| `boink plugin pin` | Writes the `sha256` of each Exe plugin's file into `Build.roc` |
-| `boink build --no-plugins` | Runs no plugin; a file that a plugin claims is an error |
+| `boink plugin pin` | Writes the `sha256` of each Exe plugin and each tool into `Build.roc` |
+| `boink build --no-plugins` | Runs no plugin; a file that a plugin claims is an error, and so is a directory that a plugin makes modules and assets from |
 | `boink build --verify-plugins` | Runs each plugin two times and fails when the outputs differ |
 | `boink explain --app=src/app.roc src/Post.md` (also `emit`) | The explain report (or the module) of a file that a plugin claims, each row at its line in `Post.md` |
 
@@ -3655,21 +4282,55 @@ build = Build.{ web: Web.site("dist").base("/docs") }
 
 An output path outside the app directory, the app directory itself, or inside `.boink`, `www` or `routes` is `WEB PATH`. An app with no `Build.roc` gets `Web.site("dist")` at base `/`. boink asks the runner of `Build.roc` for the value (the request `web`, after `configure`); the other platforms (Blitz, DVUI, macOS) build bundles and ignore `web`.
 
+### The server and the apps of a project
+
+`Build.roc` can name a server program of the app (`server`, the module `plugin.Server`) and the app files of a project of many apps (`apps`). `boink dev` builds and runs the server ([Run a full-stack app in dev mode](#run-a-full-stack-app-in-dev-mode)), and `boink build` and `boink check` build and check it ([The site of a web build](#the-site-of-a-web-build)). `boink build` of a project writes its apps as one site ([Many apps in one project](#many-apps-in-one-project)).
+
+```roc
+build : Build
+build = Build.{
+	server: Server.roc("server.roc").answers(Paths(["/api"])).env([("GREETS_DB", ":memory:")]),
+	apps: ["shop/app.roc", "admin/app.roc"],
+}
+```
+
+| Call | Meaning |
+|---|---|
+| `Server.roc(file)` | The server: a Roc app file inside the app directory, on any platform (`SERVER FILE`) |
+| `.answers(All)` | The server answers every path but those of boink. The default |
+| `.answers(Paths(["/api"]))` | The server answers only these prefixes. A prefix starts with `/`, does not end with `/`, and does not start with `/__boink` or `<base>/_boink` (`SERVER PATH`) |
+| `.env([(name, value)])` | More environment variables of the server |
+| `.output(path)` | Where the server program is written, `"build/server"` by default. It is inside the app directory, not in `www`, `routes` or `.boink`, and does not cross the output of `Web` (`SERVER PATH`) |
+
+Each entry of `apps` is a Roc app file inside the directory of `Build.roc`, not in `.boink` (`PROJECT APP`). The other rules of a project: [Many apps in one project](#many-apps-in-one-project).
+
 ### The site of a web build
 
-`boink build` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it. The table is a build without export; what `.export` changes: [Static export](#static-export).
+`boink build` of a web app (without `--output`) builds the wasm (`--target=wasm32`, `--wasm-stack-size=1048576` and `--opt=size` unless you give them) and writes a site into the directory of `Web.site`, with one summary line (`site: dist/ (index.html, 3 static pages, 404.html)`). Any static host serves it.
+
+When `Build.roc` names a `server` ([The server and the apps of a project](#the-server-and-the-apps-of-a-project)):
+
+| Command | What it does with the server |
+|---|---|
+| `boink build` that writes a site | After the site, builds the server with `boink build` into the file of `.output` and adds the line `server: build/server (server.roc)` |
+| `boink check` | After the check of the app, checks the server file too |
+
+The server build has `--opt=speed`. Each `--server-opt=<roc option>` goes to the server build only, for example `--server-opt=--target=x64musl`, or `--server-opt=--opt=size` to replace `--opt=speed`. Of the other options, the server takes `--roc=`, `--no-cache` and `-j`. With `--output`, `boink build` writes only the program of the app, not the server.
+
+The table is a build without export; what `.export` changes: [Static export](#static-export).
 
 | File | What it is |
 |---|---|
 | `index.html`, `404.html` | The shell: your `www/index.html` (boink adds its tags before `</head>`; it needs one `id="app"` element and no script of its own: WEB SHELL otherwise; what the element holds, such as `Loading`, shows until the app starts), or boink's own with `<title>` the app name and a link for each top-level `www/*.css`. `404.html` has the same bytes, for a URL that no file has |
 | `about.html` and `about/index.html` | The same shell, once for each static route of `routes/` (`about/`, `(auth)/login/`, `[[lang]]/docs/` without its value, `posts/[...rest]/` without a rest), so a host that serves `/about` from `about.html` and one that serves it from `about/index.html` both find it. A route with a parameter has no file: its URLs are answered by the host's fallback (`404.html`), and the router shows the page. With `.urls(Hash)` there is only `index.html` |
 | `_boink/boot.js` | The boot boink writes, the one stable name: it mounts the app and names the hashed files (the flags are the URL less the base, and the history index; an `id="boink-flags"` element of a server-rendered page wins and hydrates) |
+| `_boink/Card.<hash>.css` | The [stylesheet of a component](#the-stylesheet-of-a-component) that the app uses |
 | `_boink/runtime.<hash>.js`, `app.<hash>.wasm`, `router.<hash>.js` | The runtime, the wasm and the add-ons. The name has the first 8 hex digits of the SHA-256 of the content, so a deploy never mixes an old runtime with a new wasm: serve `_boink/*` as immutable and the rest with revalidation |
 | everything in `www/` | Copied as it is, subdirectories included; dot files are not copied. A file that has a shell's path (`www/about.html`, `www/404.html`) is WEB CLASH, and `www/_boink/` is WEB PATH |
 
 A site with no icon of its own gets the Boink logo as its favicon: boink writes `favicon.svg` and `favicon.ico` at the root and adds two `<link rel="icon">` tags to the shell (a new project from `boink new` has no `www/`, so it gets the logo). An app that has its own keeps it, and boink adds no file and no tag: a `<link rel="icon">` (or `shortcut icon`) in your `www/index.html`, or a `www/favicon.ico` or `www/favicon.svg`. A `Web.single` file gets no default icon. The files are same-origin, so the shell's CSP allows them.
 
-The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. When the output path changes, the old output stays, and the build names it in a note. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
+The shells carry `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; ...">` (not when your `www/index.html` has its own; an app with `core.Worker` jobs also gets `worker-src blob:`), and preload the runtime and the wasm. The page of a game (an app with a frame loop and no `routes/`) also preloads the add-ons that its load asks for and the index of its asset packs. An app with no `routes/` at base `/` has relative URLs (`_boink/boot.js`), so the site works under any path; a routed app, or a base, has absolute URLs with the base, because one shell answers `/docs/posts/7` and `/docs/about`. The storage prefix is `<base>:`, the same for every build. The paths of the last build are in `.boink/<app>/site-manifest`: the next build removes exactly those, and no file of yours in the directory. When the output path changes, the old output stays, and the build names it in a note. `boink site --wasm=app.wasm app.roc` writes the site of a wasm that was built already (`boink build --output=x.wasm` writes the wasm only, as before).
 
 #### Host configs
 
@@ -3914,9 +4575,49 @@ A file that prints a view itself (`Html.render`, `view.render`) needs all of the
 | STATIC SCRIPT (warning) | A `<script>` element in static text | Use a custom element, or put it in `www/index.html` |
 | HEAD ELEMENT | `<boink:head>` has something other than `<meta>` and `<link>` with text and holes. Also without export | Put a script in `www/index.html` |
 
+### Files and modules from bytes
+
+A Roc plugin or an Exe plugin with the hook `emit` gets files as bytes and gives assets and Roc modules. The plugin names the directories and the extensions in `sources`, and boink calls `emit` for one batch of these files at a time:
+
+A source directory is a directory of the app, or `.`, the app directory itself, for a plugin that reads the `.roc` files of an app. In `.`, boink follows no link and reads no name that starts with a dot. `boink dev` takes these files as the code that they are: a change of a module runs the plugin with its build, one time. A change of a template that needs no build does not run it. A plugin that has values for a running app (`values`) names the directory of their files too, as `scenery` beside `.`: a change there runs the plugin alone.
+
+| Step | What happens |
+|---|---|
+| Batches | `split` of the plugin says what a batch is: all files, each directory of a source directory, or each file |
+| A change of a file | Only its batch runs again. A build with no change reads no source file and calls no hook |
+| `needs` (optional) | The plugin names runs of tools, such as an encoder. boink runs them in parallel and keeps each result |
+| `emit` | The plugin gets the batch and the results, and gives assets, Roc modules and warnings |
+| `join` (optional) | The plugin gets a text from each batch and gives more modules, such as an index |
+
+boink writes the assets to `.boink/<app>/assets/`. The web build of an app that reads assets (core `Asset`) puts them into `assets/` of its output directory, with the files of the app's own `assets/`.
+
+| Name | Rule |
+|---|---|
+| A Roc module of a plugin | It cannot have the name of a `.roc` file, a template or another plugin's module. The error names both |
+| An asset | Two outputs with one path are the error PLUGIN CLASH, and so is a file of the app's `assets/` with that path. Large and small letters are the same here |
+
+A tool is a program with a path and a `sha256` in the options of the plugin. boink runs it only when its file has that hash and `Build.roc` has the hash in its text; else the error is PLUGIN PIN. So a plugin cannot choose by itself what runs on your system. A tool has the trust of a build dependency, as an Exe plugin has.
+
+| Limit | Value |
+|---|---|
+| Time of `emit`, `needs` and `join`, and of one run of a tool | 120 s. `BOINK_PLUGIN_TIMEOUT_MS` sets another limit for the hooks |
+| Output of one call | 512 MiB |
+| Memory of all Roc plugins of an app together | 1 GiB. Split a large source into batches |
+
+In `boink dev`, a change in a source directory runs only the plugins, and a build follows when a module of theirs changed:
+
+| Host | A changed asset | A source that the plugin refuses |
+|---|---|---|
+| Web, DVUI, Android, iOS simulator | The running app gets the new files (`Asset.changed!`). A native app with no task that waits for them starts again | The app shows the report and goes on with the old files. The next good save needs no build |
+| Blitz, macOS | A build, and the app starts again | The build fails, and the app goes on |
+
+On a phone and in the simulator, `boink dev` sends the files of `assets/` before the first start, and after that only the files that changed, also in the next session. The report on the screen names a file of the asset packs that is not there, and the terminal names each other missing file. An APK gets the files with `ASSETS` of `apk.sh`, and an iOS app with `--assets` of `ios.sh link`.
+
+How to write such a plugin: [docs/RECIPES.md](RECIPES.md#a-plugin-for-assets).
+
 ### The markdown plugin
 
-The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc`:
+The markdown plugin (`plugins/markdown`, a Roc plugin) makes each `.md` file beside `app.roc` a template, and those of a folder with the option `folder` (below), except `README.md`. Add it to `Build.roc` (or [by its URL](#plugins)):
 
 ```roc
 md: "../../plugins/markdown/main.roc",
@@ -4086,7 +4787,7 @@ figure.mermaid {
 The package [mermaid-diagram](https://github.com/Karakatiza666/mermaid-diagram) gives the same drawing as data (`Diagram.draw : Str -> Try(Svg, List(Str))`: the elements and attributes of the SVG), for a view that an app builds with `Html.el`. An element with a color of the theme also has a `style` attribute with its `var()`, and `Diagram.theme_names` lists the names. An app names the package by its URL:
 
 ```roc
-mermaid_diagram: "https://github.com/Karakatiza666/mermaid-diagram/releases/download/0.1.0/4RQWjKSuKd72zm5oDcRgzjdtP1n1aZjM5f6ggGHtQVj9.tar.zst",
+mermaid_diagram: "https://github.com/Karakatiza666/mermaid-diagram/releases/download/0.1.1/6ECd6oDrN6nNiTLEPtS8dDX96FprFeYtpaHZ4MS6M9Qr.tar.zst",
 ```
 
 It adds about 2.4 MB (900 KB gzip) to a web app, measured with the five diagrams without the charts. Known fault: with the pinned compiler, an app built with `--opt=speed` or `--opt=size` that calls `Diagram.draw` can crash on a flowchart that joins the same nodes more than once. The plugin does not have this fault. Do not use `Diagram.draw` on text from strangers: the crash ends the program, and in a flowchart or one of the four other diagrams of roc-graph-layout a very long word or deep `loop` blocks take much time or memory.

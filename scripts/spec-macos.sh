@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.13, step M3): every spec of
-# examples/macos/*/specs/*.scm (and the hidden-item specs, match.scm, slots.scm and the worker and service specs and top.scm of tests/spec/specs, which the web,
+# examples/macos/*/specs/*.scm (and the hidden-item specs, match.scm, slots.scm and the worker and service specs, top.scm, when_wake.scm and host_steps.scm of tests/spec/specs, which the web,
 # Blitz and native runners share) goes through tests/spec/emit.roc (`--host macos --driver`: the
 # canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
 # is built for x64glibc with boink and linked with the Linux test host
@@ -27,7 +27,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-macos
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/await_delay.scm tests/spec/specs/slots.scm tests/spec/specs/gpu_unsupported.scm tests/spec/specs/worker.scm tests/spec/specs/worker_stop.scm tests/spec/specs/service.scm tests/spec/specs/service_fork.scm tests/spec/specs/service_fork_one.scm tests/spec/specs/top.scm tests/spec/specs/top_at.scm tests/spec/specs/loads.scm)
+specs=(examples/macos/*/specs/*.scm tests/spec/specs/hidden_acts.scm tests/spec/specs/hidden_tasks.scm tests/spec/specs/match.scm tests/spec/specs/await_delay.scm tests/spec/specs/slots.scm tests/spec/specs/gpu_unsupported.scm tests/spec/specs/worker.scm tests/spec/specs/worker_stop.scm tests/spec/specs/worker_stream.scm tests/spec/specs/worker_memory.scm tests/spec/specs/service.scm tests/spec/specs/service_fork.scm tests/spec/specs/service_fork_one.scm tests/spec/specs/top.scm tests/spec/specs/when_wake.scm tests/spec/specs/top_at.scm tests/spec/specs/loads.scm tests/spec/specs/host_steps.scm tests/spec/specs/not_here.scm)
 # SPEC_ONLY=REGEX: only the specs whose path matches (no mutants: they need every app built).
 if [ -n "${SPEC_ONLY:-}" ]; then
 	mapfile -t specs < <(printf '%s\n' "${specs[@]}" | grep -E "$SPEC_ONLY")
@@ -37,6 +37,15 @@ fi
 "$roc" build $ROC_LOWER --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }
 "$work/emit" --host macos --driver --out "$work/lines" "${specs[@]}" || { echo "spec-macos: emit failed" >&2; exit 1; }
+# emit names its files by the spec's file name, so two specs of one name (windows/specs/quit.scm and
+# workers/specs/quit.scm) write the same file. Each such spec is emitted again into its own folder.
+dups=" $(printf '%s\n' "${specs[@]}" | xargs -n1 basename | sort | uniq -d | tr '\n' ' ')"
+for s in "${specs[@]}"; do
+	case $dups in *" $(basename "$s") "*) ;; *) continue ;; esac
+	key=$(echo "${s%.scm}" | tr / _)
+	mkdir -p "$work/lines/one/$key"
+	"$work/emit" --host macos --driver --out "$work/lines/one/$key" "$s" || { echo "spec-macos: emit failed" >&2; exit 1; }
+done
 
 # build_app DIR APP EXE: APP (a path from DIR) built for x64glibc and linked with the test host.
 build_app() {
@@ -61,6 +70,11 @@ for s in "${specs[@]}"; do
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$name
 	got=$work/out/$name.macos
+	case $dups in *" $name.scm "*)
+		key=$(echo "${s%.scm}" | tr / _)
+		lines=$work/lines/one/$key/$name
+		got=$work/out/$key.macos
+	esac
 	if [ -f "$lines.refused" ]; then
 		cp "$lines.refused" "$got"
 	else
@@ -83,6 +97,33 @@ for s in "${specs[@]}"; do
 		bad=1
 	fi
 done
+# The grants example without `Grant.files` (nofiles.roc) must stop at the mount of its file
+# button: the runner's line is `fatal:` and it exits 3, which no spec golden can hold.
+case " ${specs[*]} " in *examples/macos/grants/*)
+	if build_app "$root" examples/macos/grants/nofiles.roc "$work/bin/grants-nofiles"; then
+		timeout 60 "$work/bin/grants-nofiles" "$work/lines/grants.txt" >"$work/out/grants.nofiles" 2>&1
+		rc=$?
+		if [ $rc = 3 ] && grep -q '^fatal: <file-button> needs Grant.files in the grants of the app$' "$work/out/grants.nofiles"; then
+			echo "spec-macos: examples/macos/grants/nofiles.roc stops at the file button"
+		else
+			cat "$work/out/grants.nofiles" >&2
+			echo "spec-macos: examples/macos/grants/nofiles.roc did not stop at the file button (exit $rc)" >&2
+			bad=1
+		fi
+		# `boink build` finds the grants of an app by their marks (core Grant): each one must be
+		# a byte run in the built program.
+		app_exe=$work/bin/$(echo examples/macos/grants/app.roc | tr / _ | sed 's/\.roc$//')
+		for name in sealed http files paths clipboard notifications open_urls open_files processes tcp sqlite env print microphone camera js; do
+			grep -aqF "boink:core.Grant.$name.mark" "$app_exe.a" "$work/bin/grants-nofiles.a" || {
+				echo "spec-macos: the grants example does not hold the mark of Grant.$name" >&2
+				bad=1
+			}
+		done
+	else
+		bad=1
+	fi
+	;;
+esac
 [ $bad = 0 ] || { echo "spec-macos: FAIL" >&2; exit 1; }
 
 if [ $mutant = 1 ]; then
@@ -169,6 +210,18 @@ if [ $mutant = 1 ]; then
 	echo "spec-macos: mutant play-reduce (K5) killed: $(grep -m1 '^fail ' "$work/out/pulse.play-reduce" | sed 's/ # .*//')"
 fi
 if [ $mutant = 1 ]; then
+	# The menu-keys mutant (MS-M2): a key that no `shortcut` takes runs no menu item
+	# (BOINK_LINUX_MUTANT=menu-keys). keys.scm of examples/macos/menus must fail at its first check.
+	exe=$work/bin/$(echo examples/macos/menus/app.roc | tr / _ | sed 's/\.roc$//')
+	BOINK_LINUX_MUTANT=menu-keys run_lines "$exe" "$work/lines/keys.txt" "$work/out/keys.menu-keys" || exit 1
+	if ! grep -Eq '^fail 2 expect-visible text "3 notes, by Date"' "$work/out/keys.menu-keys"; then
+		sed 's/^/  /' "$work/out/keys.menu-keys" | head -20 >&2
+		echo "spec-macos: the menu-keys mutant (MS-M2) was not killed at expect-visible text \"3 notes, by Date\"" >&2
+		exit 1
+	fi
+	echo "spec-macos: mutant menu-keys (MS-M2) killed: $(grep -m1 '^fail ' "$work/out/keys.menu-keys" | sed 's/ # .*//')"
+fi
+if [ $mutant = 1 ]; then
 	# The lazy-rows mutant (WN, M11): the table of a lazy list has a row for each row mounted, not for
 	# each place (`numberOfRows` is `len`; BOINK_LINUX_MUTANT=lazy-rows). The contacts spec's
 	# `expect-rows` must fail, at its first one.
@@ -200,8 +253,12 @@ if [ $mutant = 1 ]; then
 	# The router and form mutants (RT6, FM11), in the test host, each must fail its spec:
 	# `route-dropped` (the host's own Back, Forward and push reach no engine: a route change is
 	# lost), `focus-last` (a failed submit focuses the last invalid field, not the first) and
-	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched).
-	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid; do
+	# `blur-silent` (a field that stops editing sends no `blur`, so it is never touched), and the
+	# input method mutant (MC-S9) `preedit-input` (a preedit sends `input`, so the model has it) and
+	# the recovery sheet mutant (MC-S10) `lost-silent` (a removed composing field loses its text), and
+	# the table mutants `sort-column` (MC-S18: a header click reports the column after it) and
+	# `places-unsorted` (MC-S19: `selectionchange` gives the places from the last).
+	for pair in route-dropped:nav:history focus-last:form:invalid blur-silent:form:invalid preedit-input:controls:ime lost-silent:controls:ime sort-column:table:sort places-unsorted:table:select; do
 		m=${pair%%:*} rest=${pair#*:}
 		app=examples/macos/${rest%%:*}/app.roc name=${rest#*:}
 		s=examples/macos/${rest%%:*}/specs/$name.scm

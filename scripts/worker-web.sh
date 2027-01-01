@@ -61,6 +61,7 @@ mutants=(
 # mutate PREFIX WASM: each mutant of `mutants` on its copy of www/ must fail `test` on WASM.
 mutate() {
 	local i name from to dir
+	[ $bad = 0 ] || { echo "worker-web: a test fails with no mutant, so no $1 ran" >&2; return; }
 	for ((i = 0; i < ${#mutants[@]}; i += 3)); do
 		name=${mutants[i]} from=${mutants[i + 1]} to=${mutants[i + 2]}
 		dir=$work/$1-$((i / 3 + 1))
@@ -70,6 +71,9 @@ mutate() {
 			{ echo "worker-web: mutant '$name': its text is not in jobs.js" >&2; bad=1; continue; }
 		if FIRST_FAIL=1 run "$dir" "$2" >"$dir/log" 2>&1; then
 			echo "worker-web: mutant '$name' survived (log $dir/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$dir/log"; then
+			echo "worker-web: mutant '$name': no check failed, but the test did not end well (log $dir/log)" >&2
 			bad=1
 		else
 			echo "worker-web: mutant '$name' killed: $(grep -m1 '^FAIL' "$dir/log")"

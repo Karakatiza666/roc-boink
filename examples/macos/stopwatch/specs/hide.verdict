@@ -1,0 +1,15 @@
+test "Stopwatch: close hides the window, reopen shows it"
+ok 1 click role button "Start"
+ok 2 close-window
+ok 3 expect-held "close"
+ok 4 expect-attr role window "Stopwatch" "visible" "false"
+ok 5 expect-running
+ok 6 expect-subs 2
+ok 7 advance 300
+ok 8 reopen
+ok 9 expect-attr role window "Stopwatch" "visible" "true"
+ok 10 expect-subs 1
+ok 11 expect-text css "text" @0 "0:00.30"
+ok 12 expect-running
+ok 13 expect-law
+passed 13 of 13

@@ -4,7 +4,7 @@ import macos.Mac
 # M19: the drawing elements of the macOS schema, `surface` and `overlay`, with every typed
 # attribute (the encoders `Mac.scene_word`, `Mac.space_word`, `Mac.pacing_word`,
 # `Mac.trail_word`, `Mac.params_word`, `Mac.color_word`, `Mac.horizontal_align_word`,
-# `Mac.overlay_vertical_word`), the static words (`pacing="display"`, `space="points"`,
+# `Mac.overlay_vertical_word`, `Mac.anchor_word`), the static words (`pacing="display"`, `space="points"`,
 # `trail="none"`), the shader sources (`Str`) and the `shader` event, whose payload
 # `Mac.shader_status` reads.
 Model : { level : F64, resets : U64, fit : Bool, heard : Str }
@@ -40,6 +40,9 @@ marks = |level| [
 			height={Fixed(120)}
 		/>
 		<text>{heard}</text>
+		<box anchor={BottomTrailing} fill={Rgba(28, 26, 23, 184)}>
+			<text>over it</text>
+		</box>
 	</overlay>
 	<surface aria-label="Static" scene={[]} pacing="on-demand" space="points" trail="none" />
 	<button onclick={|_| resets = resets + 1}>clear</button>

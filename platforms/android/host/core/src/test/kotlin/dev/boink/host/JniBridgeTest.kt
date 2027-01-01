@@ -123,6 +123,24 @@ class JniBridgeTest {
             logs.drop(frameLogs).map { it.substringBefore(" now=") },
         )
 
+        // The parts of the host and the input of a game.
+        val gameLogs = logs.size
+        BoinkEngine.host(null, "/saves".encodeToByteArray(), true)
+        BoinkEngine.socket(3, Sockets.CLOSED, Sockets.CLEAN or 4001, "bye".encodeToByteArray())
+        BoinkEngine.input(BoinkEngine.INPUT_TOUCH, 3, 1f, 2f, 0f, 0f, 77)
+        BoinkEngine.input(BoinkEngine.INPUT_FOCUS, 0, 1f, 0f, 0f, 0f, -1)
+        assertEquals(1, BoinkEngine.surfacePlace("board".encodeToByteArray(), 1f, 2f, 3f, 4f))
+        BoinkEngine.pads(longArrayOf(7, 8, -1, 5L or (2L shl 32) or (1L shl 40)), floatArrayOf(.1f, .2f, .3f, .4f, .5f, .6f), 1)
+        BoinkEngine.keyLabels("29\tA".encodeToByteArray())
+        assertEquals(1, BoinkEngine.app(BoinkEngine.APP_FLUSH, 2000))
+        assertEquals(
+            listOf(
+                "host flags 1 saves /saves opener 0 text 1", "sockets 1", "socket 3 5 69537 bye", "input 7 3 1 2 0 0 77", "input 10 0 1 0 0 0 none", "place board 1 2 3 4",
+                "pad 7 8 none f2 r1 b5 0.1 0.2 0.3 0.4 0.5 0.6", "labels 29\tA", "app 5 2000",
+            ),
+            logs.drop(gameLogs).map { it.substringBefore(" now=") },
+        )
+
         // The dev natives: a name or a signature that is not jni.zig's fails here, not only in `boink dev` (UnsatisfiedLinkError).
         val devLogs = logs.size
         assertEquals(1, BoinkEngine.devOn())

@@ -1,0 +1,5 @@
+<section>
+	<boink:title>Not found</boink:title>
+	<h1>Not found</h1>
+	<p>Nothing at /{Str.join_with(params.path, "/")}</p>
+</section>

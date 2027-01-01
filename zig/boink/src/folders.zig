@@ -34,6 +34,20 @@ pub fn problem(path: []const u8) ?[]const u8 {
     return null;
 }
 
+/// The app directory itself, which only `Config.sources` can name: a plugin that reads the `.roc`
+/// files of an app. No link is followed there, `boink dev` watches its files as the code that
+/// they are, and `--no-plugins` does not count them as files of a plugin.
+pub const app_folder = ".";
+
+pub fn isAppFolder(path: []const u8) bool {
+    return std.mem.eql(u8, path, app_folder);
+}
+
+/// `problem` for a folder of `Config.sources`.
+pub fn sourcesProblem(path: []const u8) ?[]const u8 {
+    return if (isAppFolder(path)) null else problem(path);
+}
+
 /// A folder in the record of the claims (main.zig `writeClaims`): a line `folder .md content`.
 pub const Folder = struct { ext: []const u8, path: []const u8 };
 
@@ -44,6 +58,15 @@ pub fn recorded(line: []const u8) ?Folder {
     // The record may be of an older boink, or changed by hand.
     if (problem(rest[sp + 1 ..]) != null) return null;
     return .{ .ext = rest[0..sp], .path = rest[sp + 1 ..] };
+}
+
+/// The record of a folder of `Config.sources`: a line `sources art`.
+pub const sources_prefix = "sources ";
+
+pub fn recordedSources(line: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, line, sources_prefix)) return null;
+    const path = line[sources_prefix.len..];
+    return if (sourcesProblem(path) == null) path else null;
 }
 
 /// The path of the file `rel` (from the app directory) in `folder`; null when it is not there.
@@ -83,14 +106,15 @@ pub fn recordName(a: std.mem.Allocator, rel: []const u8) ![]const u8 {
 /// directory. With none (boink dev looks for a change), these links are in the list.
 pub fn list(a: std.mem.Allocator, io: Io, err: ?*std.ArrayList(u8), app_dir: []const u8, folder: []const u8, exts: []const []const u8, out: *std.ArrayList([]const u8)) !bool {
     const from = out.items.len;
-    var w: Walk = .{ .a = a, .io = io, .err = err, .app_dir = app_dir, .exts = exts, .out = out };
+    var w: Walk = .{ .a = a, .io = io, .err = err, .app_dir = app_dir, .exts = exts, .out = out, .root = folder };
     const path = try shown(a, app_dir, folder);
     var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch {
         if (err) |e| try e.print(a, "boink: {s} is not a directory, and a plugin of Build.roc reads its files from there\n", .{path});
         return err == null;
     };
     defer dir.close(io);
-    if (err) |e| if (try plugin_pathm.fileProblem(a, io, app_dir, path)) |why| {
+    // The app directory is in itself.
+    if (!isAppFolder(folder)) if (err) |e| if (try plugin_pathm.fileProblem(a, io, app_dir, path)) |why| {
         try e.print(a, "boink: {s} {s}\n", .{ path, linkProblem(why == .hidden) });
         return false;
     };
@@ -101,6 +125,7 @@ pub fn list(a: std.mem.Allocator, io: Io, err: ?*std.ArrayList(u8), app_dir: []c
 
 /// The path of `rel` (from the app directory) as boink's messages have it.
 pub fn shown(a: std.mem.Allocator, app_dir: []const u8, rel: []const u8) ![]const u8 {
+    if (isAppFolder(rel)) return if (app_dir.len == 0) app_folder else app_dir;
     return if (app_dir.len == 0 or std.mem.eql(u8, app_dir, ".")) rel else std.fs.path.join(a, &.{ app_dir, rel });
 }
 
@@ -112,6 +137,18 @@ pub fn linkProblem(hidden: bool) []const u8 {
         "is a link that leaves the app directory. A plugin gets files of the app only";
 }
 
+/// Sorts the paths and takes each one time: a folder of `sources` is also in the app directory, if that is a source too.
+pub fn sortOnce(paths: *std.ArrayList([]const u8)) void {
+    sortm.texts(paths.items);
+    var kept: usize = 0;
+    for (paths.items) |p| {
+        if (kept > 0 and std.mem.eql(u8, paths.items[kept - 1], p)) continue;
+        paths.items[kept] = p;
+        kept += 1;
+    }
+    paths.shrinkRetainingCapacity(kept);
+}
+
 const Walk = struct {
     a: std.mem.Allocator,
     io: Io,
@@ -120,13 +157,15 @@ const Walk = struct {
     exts: []const []const u8,
     out: *std.ArrayList([]const u8),
     failed: bool = false,
+    /// The folder that `list` was asked for.
+    root: []const u8,
 
     fn walk(w: *Walk, dir: Io.Dir, rel: []const u8) !void {
         var it = dir.iterate();
         while (try it.next(w.io)) |e| {
             // A README is about its directory, as beside the app file.
             if (e.name.len == 0 or e.name[0] == '.' or @import("plugin.zig").isReadme(e.name)) continue;
-            const path = try std.fmt.allocPrint(w.a, "{s}/{s}", .{ rel, e.name });
+            const path = if (isAppFolder(rel)) try w.a.dupe(u8, e.name) else try std.fmt.allocPrint(w.a, "{s}/{s}", .{ rel, e.name });
             const claimed = for (w.exts) |x| {
                 if (std.mem.eql(u8, x, std.fs.path.extension(e.name))) break true;
             } else false;
@@ -145,6 +184,7 @@ const Walk = struct {
                 },
                 .file => if (claimed) try w.out.append(w.a, path),
                 .sym_link => {
+                    if (isAppFolder(w.root)) continue;
                     const is_dir = if (dir.openDir(w.io, e.name, .{})) |d| blk: {
                         d.close(w.io);
                         break :blk true;
@@ -200,6 +240,10 @@ test "folders: the path of a folder, a file in it, the name of its records" {
     try std.testing.expectEqualStrings(".md", f.ext);
     try std.testing.expectEqualStrings("my docs", f.path);
     for ([_][]const u8{ ".md markdown", "virtual folder p", "folder .md", "folder .md ../x" }) |bad| try std.testing.expect(recorded(bad) == null);
+    // The app directory is a folder of `sources` only.
+    try std.testing.expect(problem(".") != null and sourcesProblem(".") == null and sourcesProblem("..") != null);
+    try std.testing.expectEqualStrings(".", recordedSources("sources .").?);
+    try std.testing.expect(recorded("folder .md .") == null);
     try std.testing.expectEqualStrings("Post.md", try recordName(a, "Post.md"));
     try std.testing.expectEqualStrings("content%2Fa%25b.md", try recordName(a, "content/a%b.md"));
     const long: [240]u8 = @splat('x');
@@ -255,4 +299,35 @@ test "folders: the files, with links that stay in the app and links that leave i
     out.clearRetainingCapacity();
     try std.testing.expect(try list(a, io, null, app_dir, "content", &.{".md"}, &out));
     try T.want(out.items, &.{ "content/a.md", "content/b/deep/x.md", "content/dir", "content/in.md", "content/out.md" });
+}
+
+test "folders: a file of two source folders counts one time" {
+    var paths: std.ArrayList([]const u8) = .empty;
+    defer paths.deinit(std.testing.allocator);
+    sortOnce(&paths);
+    try std.testing.expectEqual(@as(usize, 0), paths.items.len);
+    try paths.appendSlice(std.testing.allocator, &.{ "scenery/a.toml", "Soil.roc", "scenery/a.toml", "app.roc" });
+    sortOnce(&paths);
+    try std.testing.expectEqualDeep(@as([]const []const u8, &.{ "Soil.roc", "app.roc", "scenery/a.toml" }), paths.items);
+}
+
+test "folders: the app directory as a source folder has plain paths and follows no link" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    for ([_][]const u8{ "app/game", "app/.boink", "other" }) |d| try tmp.dir.createDirPath(io, d);
+    for ([_][]const u8{ "app/app.roc", "app/game/Rules.roc", "app/game/notes.txt", "app/.boink/Made.roc", "other/Far.roc" }) |f| try tmp.dir.writeFile(io, .{ .sub_path = f, .data = "x" });
+    try tmp.dir.symLink(io, "../../other", "app/game/far", .{});
+    try tmp.dir.symLink(io, "../other/Far.roc", "app/Far.roc", .{});
+    var err: std.ArrayList(u8) = .empty;
+    var out: std.ArrayList([]const u8) = .empty;
+    try std.testing.expect(try list(a, io, &err, app_dir, app_folder, &.{".roc"}, &out));
+    try std.testing.expectEqual(@as(usize, 2), out.items.len);
+    try std.testing.expectEqualStrings("app.roc", out.items[0]);
+    try std.testing.expectEqualStrings("game/Rules.roc", out.items[1]);
+    try std.testing.expectEqual(@as(usize, 0), err.items.len);
 }

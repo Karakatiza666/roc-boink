@@ -81,6 +81,10 @@ Encoder :: { bytes : List(U8) }.{
 	new : {} -> Encoder
 	new = |{}| { bytes: [1, 0, 0, 0] }
 
+	## `new` with room for `size` bytes, so that a list that is reset and written again does not grow below that.
+	with_capacity : U64 -> Encoder
+	with_capacity = |size| Encoder.u32({ bytes: List.with_capacity(size) }, 1)
+
 	## The list with the contract word only; it keeps its capacity, so the next frame allocates nothing.
 	reset : Encoder -> Encoder
 	reset = |e| Encoder.u32({ bytes: e.bytes.clear() }, 1)
@@ -111,32 +115,75 @@ Encoder :: { bytes : List(U8) }.{
 		{ bytes: $out }
 	}
 
-	## `BeginPass` (0x0101). The records up to `end_pass` draw into `target`. A depth texture of
-	## another size than the target gives `PassInvalid`, and the pass is skipped.
+	## A render pass. Without `colour` the pass writes depth only. `resolve` is the target with
+	## one sample that gets the samples of `colour` at the end of the pass. `load` is for the
+	## colour, and its `Clear` also clears the depth unless `keep_depth` is true. `drop` names the
+	## contents that nothing reads after the pass, so the GPU does not store them.
+	Pass : { colour ?: Encoder.Target, resolve ?: Encoder.Target, load : Encoder.Load, depth ?: Encoder.Depth, keep_depth ?: Bool, drop ?: [Colour, DepthOnly, Both] }
+
+	## `begin` with one colour target and no resolve. `Keep` keeps the colour and the depth.
 	begin_pass : Encoder, Encoder.Target, Encoder.Load, Encoder.Depth -> Encoder
 	begin_pass = |e, target, load, depth| {
-		id = match target {
-			Screen(s) => s.id
-			Image(t) => t.id
+		keep = match load {
+			Keep => True
+			Clear(_) => False
 		}
-		(keep, r, g, b, a) = match load {
+		e.begin({ colour: target, load, depth, keep_depth: keep })
+	}
+
+	## `BeginPass` (0x0101). The records up to `end_pass` draw into the targets of the pass. A
+	## depth texture of another size than the colour gives `PassInvalid`, and the pass is skipped.
+	## The words after the header:
+	##
+	## | Word | Content |
+	## | --- | --- |
+	## | 0 | colour: a surface or a texture, 0 for none |
+	## | 1 | resolve: a surface or a texture, 0 for none |
+	## | 2 | flags: 1 keep the colour, 2 keep the depth, 4 drop the colour, 8 drop the depth |
+	## | 3 to 6 | clear colour r, g, b, a (F32) |
+	## | 7 | depth texture, 0 for none |
+	## | 8 | clear value of the depth (F32) |
+	begin : Encoder, Encoder.Pass -> Encoder
+	begin = |e, p| {
+		id = |t| match t {
+			Ok(Screen(s)) => s.id.to_u32_wrap()
+			Ok(Image(x)) => x.id.to_u32_wrap()
+			Err(_) => 0
+		}
+		(keep, r, g, b, a) = match p.load {
 			Keep => (1.U32, 0.F32, 0.F32, 0.F32, 0.F32)
 			Clear(c) => (0.U32, c.r, c.g, c.b, c.a)
 		}
-		(texture, clear) = match depth {
-			NoDepth => (0.U64, 0.F32)
-			Depth(t, v) => (t.id, v)
+		(texture, clear) = match p.?depth {
+			Ok(Depth(t, v)) => (t.id.to_u32_wrap(), v)
+			_ => (0.U32, 0.F32)
 		}
-		header(e, 0x0101, 8)
-			.u32(id.to_u32_wrap())
-			.u32(keep)
+		drop = match p.?drop {
+			Ok(Colour) => 4
+			Ok(DepthOnly) => 8
+			Ok(Both) => 12
+			Err(_) => 0
+		}
+		header(e, 0x0101, 9)
+			.u32(id(p.?colour))
+			.u32(id(p.?resolve))
+			.u32(keep + (if (p.?keep_depth ?? False) 2 else 0) + drop)
 			.f32(r)
 			.f32(g)
 			.f32(b)
 			.f32(a)
-			.u32(texture.to_u32_wrap())
+			.u32(texture)
 			.f32(clear)
 	}
+
+	## `TimeSections` (0x0402): the GPU time of each section of this list, as one readback with
+	## this `tag` and `stamp`. A section is a render pass, or a run of dispatches that ends at the
+	## next `mark`, the next render pass or the end of the list. The words after the header are
+	## the tag and the stamp (2 words). The answer has one U64 of nanoseconds for each section, in
+	## list order, and 0 for a pass that the host skipped. A device without timestamps answers
+	## with 0 bytes.
+	time_sections : Encoder, { tag : U32, stamp : U64 } -> Encoder
+	time_sections = |e, r| header(e, 0x0402, 3).u32(r.tag).wide(r.stamp)
 
 	## `EndPass` (0x0102).
 	end_pass : Encoder -> Encoder
@@ -237,12 +284,15 @@ Encoder :: { bytes : List(U8) }.{
 			.u32(args.id.to_u32_wrap())
 			.wide(offset)
 
-	## `WriteTexture` (0x0202): the rows of a part of level 0, `bytes_per_row` bytes apart.
-	## The texture needs the `CopyDst` usage.
-	write_texture : Encoder, GpuDevice.Texture, { x : U32, y : U32, width : U32, height : U32, bytes_per_row : U32 }, List(U8) -> Encoder
+	## `WriteTexture` (0x0202): the rows of a part of one level (default 0) of one layer (default
+	## 0), `bytes_per_row` bytes apart. The texture needs the `CopyDst` usage. For a compressed
+	## format the rect is a multiple of 4 texels, and `bytes_per_row` counts one row of blocks.
+	## The words after the header: texture, x, y, width, height, bytes per row, byte count,
+	## level, layer, then the bytes, padded to a word.
+	write_texture : Encoder, GpuDevice.Texture, { x : U32, y : U32, width : U32, height : U32, bytes_per_row : U32, level ?: U32, layer ?: U32 }, List(U8) -> Encoder
 	write_texture = |e, texture, at, data| {
 		count = data.len().to_u32_wrap()
-		header(e, 0x0202, 7 + words_of(count))
+		header(e, 0x0202, 9 + words_of(count))
 			.u32(texture.id.to_u32_wrap())
 			.u32(at.x)
 			.u32(at.y)
@@ -250,6 +300,8 @@ Encoder :: { bytes : List(U8) }.{
 			.u32(at.height)
 			.u32(at.bytes_per_row)
 			.u32(count)
+			.u32(at.?level ?? 0)
+			.u32(at.?layer ?? 0)
 			.padded(data)
 	}
 
@@ -461,6 +513,8 @@ big = 0x1_0000_0002
 
 expect Encoder.new({}).bytes() == [1, 0, 0, 0]
 
+expect Encoder.with_capacity(64).bytes() == [1, 0, 0, 0]
+
 expect Encoder.new({}).u32(0x04030201).bytes() == [1, 0, 0, 0, 1, 2, 3, 4]
 
 expect Encoder.new({}).u32(0).u32(0xFFFFFFFF).bytes() == [1, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]
@@ -531,9 +585,20 @@ screen = { id: 11, width: 4, height: 4, mode: Target }
 depth_texture : GpuDevice.Texture
 depth_texture = { id: 12, width: 4, height: 4, format: Depth32 }
 
-expect words(Encoder.new({}).begin_pass(Screen(screen), Clear({ r: 1, g: 0.5, b: 0, a: 1 }), Depth(depth_texture, 0.5))) == [0x0009_0101, 11, 0, 0x3F80_0000, 0x3F00_0000, 0, 0x3F80_0000, 12, 0x3F00_0000]
+expect words(Encoder.new({}).begin_pass(Screen(screen), Clear({ r: 1, g: 0.5, b: 0, a: 1 }), Depth(depth_texture, 0.5))) == [0x000A_0101, 11, 0, 0, 0x3F80_0000, 0x3F00_0000, 0, 0x3F80_0000, 12, 0x3F00_0000]
 
-expect words(Encoder.new({}).begin_pass(Image(depth_texture), Keep, NoDepth)) == [0x0009_0101, 12, 1, 0, 0, 0, 0, 0, 0]
+expect words(Encoder.new({}).begin_pass(Image(depth_texture), Keep, NoDepth)) == [0x000A_0101, 12, 0, 3, 0, 0, 0, 0, 0, 0]
+
+expect words(Encoder.new({}).begin({ load: Clear({ r: 0, g: 0, b: 0, a: 0 }), depth: Depth(depth_texture, 1) })) == [0x000A_0101, 0, 0, 0, 0, 0, 0, 0, 12, 0x3F80_0000]
+
+# The depth has its own keep flag.
+expect words(Encoder.new({}).begin({ colour: Screen(screen), load: Clear({ r: 0, g: 0, b: 0, a: 0 }), depth: Depth(depth_texture, 0), keep_depth: Bool.True, drop: DepthOnly })) == [0x000A_0101, 11, 0, 10, 0, 0, 0, 0, 12, 0]
+
+expect words(Encoder.new({}).begin({ colour: Screen(screen), load: Keep, drop: Colour })) == [0x000A_0101, 11, 0, 5, 0, 0, 0, 0, 0, 0]
+
+expect words(Encoder.new({}).time_sections({ tag: 5, stamp: big })) == [0x0004_0402, 5, 2, 1]
+
+expect words(Encoder.new({}).begin({ colour: Image(depth_texture), resolve: Screen(screen), load: Keep, drop: Both })) == [0x000A_0101, 12, 11, 13, 0, 0, 0, 0, 0, 0]
 
 expect words(Encoder.new({}).end_pass()) == [0x0001_0102]
 
@@ -559,7 +624,9 @@ expect words(Encoder.new({}).viewport({ x: 0, y: 0, width: 1, height: 1, min_dep
 
 expect words(Encoder.new({}).scissor({ x: 1, y: 2, width: 3, height: 4 })) == [0x0005_010A, 1, 2, 3, 4]
 
-expect words(Encoder.new({}).write_texture(depth_texture, { x: 1, y: 2, width: 3, height: 4, bytes_per_row: 12 }, [1, 2, 3, 4, 5])) == [0x000A_0202, 12, 1, 2, 3, 4, 12, 5, 0x04030201, 5]
+expect words(Encoder.new({}).write_texture(depth_texture, { x: 1, y: 2, width: 3, height: 4, bytes_per_row: 12 }, [1, 2, 3, 4, 5])) == [0x000C_0202, 12, 1, 2, 3, 4, 12, 5, 0, 0, 0x04030201, 5]
+
+expect words(Encoder.new({}).write_texture(depth_texture, { x: 0, y: 0, width: 4, height: 4, bytes_per_row: 16, level: 1, layer: 2 }, [])) == [0x000A_0202, 12, 0, 0, 4, 4, 16, 0, 1, 2]
 
 expect words(Encoder.new({}).f32s([1, 2])) == [0x3F80_0000, 0x4000_0000]
 

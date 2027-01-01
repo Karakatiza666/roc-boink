@@ -97,10 +97,10 @@ extension StepRun {
             let (n, used) = try locate(w[1...])
             if 1 + used != w.count { throw Stop.bad }
             out.put("value ")
-            out.quoted(try shown(n))
+            out.quoted(masked(n, try shown(n)))
             if let model = n.attrs["value"] {
                 out.put(" model ")
-                out.quoted(model)
+                out.quoted(masked(n, model))
                 out.put("\n")
             } else {
                 out.line(" model none")
@@ -114,7 +114,7 @@ extension StepRun {
     /// The text view that edits node `n`: a text field's field editor (while it edits), or
     /// a text area's own text view.
     private func editorView(_ n: Node) -> NSTextView? {
-        if n.name == Host.elementName("text-field"), let field = n.view as? NSTextField {
+        if Host.textFieldNames.contains(n.name ?? ""), let field = n.control as? NSTextField {
             return field.currentEditor() as? NSTextView
         }
         if n.name == Host.elementName("text-area"), let scroll = n.view as? NSScrollView {
@@ -132,7 +132,7 @@ extension StepRun {
     /// The text node `n`'s control shows.
     private func shown(_ n: Node) throws -> String {
         if let editor = editorView(n) { return editor.string }
-        if let field = n.view as? NSTextField { return field.stringValue }
+        if let field = n.control as? NSTextField { return field.stringValue }
         out.line("FAIL: \(StepRun.tag(n)) (node \(n.id ?? noHandle)) is not a text-field or text-area")
         throw Stop.failed
     }
@@ -140,11 +140,11 @@ extension StepRun {
     /// The text view of the text field or text area `n`, which gets the focus with the caret
     /// at the end of its text unless it has it.
     private func focus(_ n: Node) throws -> NSTextView {
-        let isField = n.name == Host.elementName("text-field")
+        let isField = Host.textFieldNames.contains(n.name ?? "")
         let isArea = n.name == Host.elementName("text-area")
         if let editor = focusedEditor(n) { return editor }
         var target: NSView?
-        if isField, let field = n.view as? NSTextField, field.isEditable { target = field }
+        if isField, let field = n.control as? NSTextField, field.isEditable { target = field }
         if isArea, let editor = editorView(n), editor.isEditable { target = editor }
         guard let view = target else {
             out.line("FAIL: \(StepRun.tag(n)) (node \(n.id ?? noHandle)) is not a text-field or text-area")
@@ -230,11 +230,21 @@ extension StepRun {
     /// an upper case letter (Shift-Command-Z is "Z").
     static func menuKeyEvent(_ word: String, windowNumber: Int) -> NSEvent? {
         guard let base = keyEvent(word, windowNumber: windowNumber), let key = base.charactersIgnoringModifiers else { return nil }
-        let chars = base.modifierFlags.contains(.shift) ? key.uppercased() : key
+        var chars = base.modifierFlags.contains(.shift) ? key.uppercased() : key
+        // A named key's character (the Delete key sends DEL, not the equivalent's backspace).
+        if let special = Menus.keyCharacters[key] { chars = key == "delete" ? "\u{7f}" : special }
         return NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: base.modifierFlags, timestamp: base.timestamp,
             windowNumber: windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
             isARepeat: false, keyCode: letterCodes[key] ?? base.keyCode)
+    }
+
+    /// `event` with backspace as its character, the key equivalent of a Delete key item.
+    static func backspaceEvent(_ event: NSEvent) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, characters: "\u{8}", charactersIgnoringModifiers: "\u{8}",
+            isARepeat: false, keyCode: event.keyCode)
     }
 
     /// `key WORD`: the key equivalent through the main menu.

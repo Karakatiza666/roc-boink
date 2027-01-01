@@ -58,6 +58,14 @@
 //!   The first frame of a window after a swap prints its save-to-paint time: from the
 //!   file's mtime to the end of that frame's render (`painted`).
 //!
+//! - **Assets.** A new first line `assets <seq>` of `dev-assets` next to the state file: the other
+//!   lines are paths of `assets/` that changed. The tasks that watch them hear of it, and
+//!   `<seq> 1`, or `<seq> 0` when no task took them, goes into `dev-assets-taken`.
+//!
+//! - **`boink ask`.** `dev-ask` next to the state file: `ask N WORDS` (zig/boink/src/ask.zig). The answer goes into
+//!   `dev-answer`: `N ok` or `N error`, a line end, and the bytes: a text, or the PNG of the main window, painted on
+//!   the CPU with the pixels of its GPU surfaces.
+//!
 //! The headless harness (`--boink-ui`) runs the same code: the windows are its documents
 //! (sizes only), its `wait` and `until` steps take the signal and the error file.
 
@@ -88,6 +96,8 @@ struct Dev {
     restore: HashMap<String, Geo>,
     /// `dev-specs`: new markup from boink (level 2, the dev host).
     specs: PathBuf,
+    /// `dev-assets`: the changed files of `assets/`.
+    assets: PathBuf,
     /// `BOINK_DEV_BUILD`: the build number boink gave this app (None: any).
     build: Option<String>,
 }
@@ -99,6 +109,19 @@ static TERM: AtomicBool = AtomicBool::new(false);
 static ERROR_CHANGED: AtomicBool = AtomicBool::new(true);
 /// The stamp of `dev-specs` changed since the loop last read it (level 2).
 static SPECS_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The stamp of `dev-assets` changed, or no task took the last paths yet.
+static ASSETS_CHANGED: AtomicBool = AtomicBool::new(false);
+/// The last message of `dev-assets`: its number, when it came, and whether it has its answer.
+static ASSETS: Mutex<Option<(u32, Instant, bool)>> = Mutex::new(None);
+/// How long a message waits for the watch of a task, which an app at its start may not have yet.
+const ASSETS_WAIT: Duration = Duration::from_secs(1);
+/// The last `dev-ask`, until the loop takes it, and the number of the last one it took.
+static ASK: Mutex<Option<String>> = Mutex::new(None);
+static ASKED: Mutex<u32> = Mutex::new(0);
+/// The ask that waits for the frames of a `step`, and when it ends without the rest.
+static STEP: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
+/// `boink ask picture` paints now.
+static PICTURE: AtomicBool = AtomicBool::new(false);
 /// The last swap not painted yet: its seq and the mtime of its `dev-specs` (level 2).
 static SWAPPED: Mutex<Option<(String, std::time::SystemTime)>> = Mutex::new(None);
 /// The quit file was seen: SIGTERM's path runs, and `save` deletes the file.
@@ -184,6 +207,7 @@ pub fn init() -> bool {
     install_term();
     eprintln!("[host] dev: state {} ({} windows), errors from {}, quit file {}", state.display(), restore.len(), error.display(), quit.display());
     let specs = state.parent().unwrap_or(Path::new(".")).join("dev-specs");
+    let assets = state.parent().unwrap_or(Path::new(".")).join("dev-assets");
     let build = std::env::var("BOINK_DEV_BUILD").ok().filter(|v| !v.is_empty());
     eprintln!("[host] dev: markup from {} (build {})", specs.display(), build.as_deref().unwrap_or("any"));
     let _ = DEV.set(Dev {
@@ -194,6 +218,7 @@ pub fn init() -> bool {
         model_len,
         restore,
         specs,
+        assets,
         build,
     });
     true
@@ -233,12 +258,15 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
     let path = d.error.clone();
     let quit = d.quit.clone();
     let specs = d.specs.clone();
+    let assets = d.assets.clone();
     let t = std::thread::Builder::new()
         .name("boink-dev".into())
         .spawn(move || {
             let mut last = stamp_of(&path);
             // None: a file there at the start is read once (its build number decides).
             let mut last_specs = None;
+            let mut last_assets = None;
+            let mut last_ask = String::new();
             loop {
                 let poked = match WAKE.get() {
                     Some(w) => w.wait(POLL_MS),
@@ -264,6 +292,23 @@ pub fn watch(wake: Arc<dyn Fn() + Send + Sync>) {
                         SPECS_CHANGED.store(true, Ordering::SeqCst);
                     }
                     changed || c
+                };
+                let changed = {
+                    let now = specs_key(&assets);
+                    if specs_changed(&last_assets, &now) {
+                        ASSETS_CHANGED.store(true, Ordering::SeqCst);
+                    }
+                    last_assets = now;
+                    changed || ASSETS_CHANGED.load(Ordering::SeqCst)
+                };
+                let changed = {
+                    let now = std::fs::read_to_string(specs.with_file_name("dev-ask")).unwrap_or_default();
+                    let new = now != last_ask && !now.is_empty();
+                    if new {
+                        *ASK.lock().unwrap_or_else(|e| e.into_inner()) = Some(now.clone());
+                    }
+                    last_ask = now;
+                    changed || new || STEP.lock().unwrap_or_else(|e| e.into_inner()).is_some()
                 };
                 // The quit file: as SIGTERM (once).
                 let quit_now = !QUIT.load(Ordering::SeqCst) && quit.exists();
@@ -523,6 +568,121 @@ pub fn apply_specs() -> bool {
     true
 }
 
+/// After a change of `dev-assets`: its paths go to the tasks that watch them, and the answer to boink.
+pub fn apply_assets() {
+    let Some(d) = DEV.get() else { return };
+    if !ASSETS_CHANGED.load(Ordering::SeqCst) {
+        return;
+    }
+    ASSETS_CHANGED.store(false, Ordering::SeqCst);
+    let Ok(text) = std::fs::read_to_string(&d.assets) else { return };
+    let Some((seq, paths)) = parse_assets(&text) else { return };
+    let mut last = ASSETS.lock().unwrap_or_else(|e| e.into_inner());
+    let since = match *last {
+        Some((n, _, true)) if n == seq => return,
+        Some((n, since, false)) if n == seq => since,
+        _ => Instant::now(),
+    };
+    let taken = crate::media::loaded().is_some_and(|m| m.changed(paths));
+    let answered = taken || since.elapsed() >= ASSETS_WAIT;
+    *last = Some((seq, since, answered));
+    if !answered {
+        // The next turn of the watch thread asks again.
+        ASSETS_CHANGED.store(true, Ordering::SeqCst);
+        return;
+    }
+    let to = d.assets.with_file_name("dev-assets-taken");
+    let new = d.assets.with_file_name("dev-assets-taken.tmp");
+    if let Err(e) = std::fs::write(&new, format!("{seq} {}", taken as u8)).and_then(|()| std::fs::rename(&new, &to)) {
+        eprintln!("[host] dev: cannot write {}: {e}", to.display());
+    }
+    eprintln!("[host] dev: changed assets {seq} {}", if taken { "taken" } else { "not taken" });
+}
+
+/// A new ask, and the `step` that waits.
+pub fn apply_ask() {
+    use crate::game::{HELD, RAN, STEPS};
+    let step = *STEP.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((n, until)) = step {
+        if STEPS.load(Ordering::SeqCst) == 0 || Instant::now() >= until {
+            STEPS.store(0, Ordering::SeqCst);
+            answer(n, Ok(format!("{} frames", RAN.load(Ordering::SeqCst)).into_bytes()));
+            *STEP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+    let Some(text) = ASK.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let ["ask", n, what, rest @ ..] = &words[..] else { return };
+    let Ok(n) = n.parse::<u32>() else { return };
+    if std::mem::replace(&mut *ASKED.lock().unwrap_or_else(|e| e.into_inner()), n) == n {
+        return;
+    }
+    let said = |t: &str| Ok(t.as_bytes().to_vec());
+    let has_run = crate::game::has_run();
+    let got = match *what {
+        "state" => Ok(crate::engine::inspect().into_bytes()),
+        "picture" => picture(),
+        "tape" => Err("only the web host records a tape".to_string()),
+        _ if !has_run => Err("the app has drawn no frame of a game".to_string()),
+        "pause" => {
+            HELD.store(true, Ordering::SeqCst);
+            said("the game stands still")
+        }
+        "go" => {
+            HELD.store(false, Ordering::SeqCst);
+            said("the game goes on")
+        }
+        "step" if HELD.load(Ordering::SeqCst) => {
+            let frames = rest.first().and_then(|n| n.parse().ok()).unwrap_or(0);
+            RAN.store(0, Ordering::SeqCst);
+            STEPS.store(frames, Ordering::SeqCst);
+            // Each frame has 20 ms, and a game that waits for input draws none.
+            *STEP.lock().unwrap_or_else(|e| e.into_inner()) = Some((n, Instant::now() + Duration::from_millis(1000 + 20 * u64::from(frames))));
+            return;
+        }
+        _ => Err("the game runs: pause it first".to_string()),
+    };
+    answer(n, got);
+}
+
+fn answer(n: u32, got: Result<Vec<u8>, String>) {
+    let Some(d) = DEV.get() else { return };
+    let (word, bytes) = match got {
+        Ok(b) => ("ok", b),
+        Err(why) => ("error", why.into_bytes()),
+    };
+    let (to, new) = (d.assets.with_file_name("dev-answer"), d.assets.with_file_name("dev-answer.tmp"));
+    let all = [format!("{n} {word}\n").into_bytes(), bytes].concat();
+    if let Err(e) = std::fs::write(&new, all).and_then(|()| std::fs::rename(&new, &to)) {
+        eprintln!("[host] dev: cannot write {}: {e}", to.display());
+    }
+}
+
+/// The main window as a PNG.
+fn picture() -> Result<Vec<u8>, String> {
+    let view = crate::ui::win(0).ok_or("the app has no window")?;
+    PICTURE.store(true, Ordering::SeqCst);
+    let (pixels, w, h) = crate::ui::paint_cpu(view);
+    PICTURE.store(false, Ordering::SeqCst);
+    let mut out = Vec::new();
+    crate::ui::png_to(&mut out, &pixels, w, h)?;
+    Ok(out)
+}
+
+pub fn surface_image(name: &str) -> Option<peniko::ImageData> {
+    if !PICTURE.load(Ordering::SeqCst) {
+        return None;
+    }
+    let (width, height, pixels) = crate::gpu_compute::read_surface(name).ok()?;
+    Some(peniko::ImageData { data: pixels.into(), format: peniko::ImageFormat::Rgba8, alpha_type: peniko::ImageAlphaType::Alpha, width, height })
+}
+
+/// The number and the paths of a `dev-assets` file.
+fn parse_assets(text: &str) -> Option<(u32, &str)> {
+    let (head, paths) = text.split_once('\n')?;
+    Some((head.strip_prefix("assets ")?.parse().ok()?, paths))
+}
+
 /// A window rendered a frame: the first one after a swap prints the save-to-paint time.
 pub fn painted() {
     let Some((seq, m)) = SWAPPED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
@@ -592,6 +752,8 @@ pub fn harness_turn() -> Vec<String> {
     if apply_notice() {
         out.push("  dev: the notice changed".to_string());
     }
+    apply_assets();
+    apply_ask();
     if apply_specs() {
         out.push("  dev: new markup swapped in".to_string());
     }

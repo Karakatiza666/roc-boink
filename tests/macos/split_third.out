@@ -1,0 +1,6 @@
+> start
+= TEMPLATE 2 PROTO 7 HANDLER 1 SLOT 1 CLONE 3 TEXT 2 | views 5 calls 3 blocks 3
+> split
+split 0 axis side-by-side divider thin first auto
+> click button "Add"
+fatal: <split> has 3 children: it takes exactly two (put more in a stack)

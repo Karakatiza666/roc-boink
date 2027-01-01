@@ -2,12 +2,18 @@
 # scripts/jsstrip.test.mjs, run against a small program that is `boink strip-js` over the edited
 # file. Run by zig build strip-js-test, which gives the argument: python3 -I ... ZIG
 # Exits 1 when the unedited file fails, or a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 F = "zig/boink/src/jsstrip.zig"
 muts = [
     ("strip-regex: a / after the ) of if (...) is division", 'oneOf(b.value, &.{ "if", "while", "for", "with" })', "oneOf(b.value, &.{})"),
     ("strip-template: ${ does not nest", "try l.stack.append(l.a, .{ .open = .dollar });", ""),
+    ("strip-indent: the indentation after a line break stays", "start = isLt(c.c);", "start = false;"),
+    ("strip-indent: the blanks in a line go", "        at += value.len;\n        start = false;", "        at += value.len;\n        start = true;"),
     ("strip-keep: /*! is stripped", 'startsWith(u8, s, "/*!") or ', ""),
 ]
 DRIVER = """const std = @import("std");
@@ -36,30 +42,18 @@ def main():
     open(os.path.join(work, "main.zig"), "w", encoding="utf-8").write(DRIVER)
     exe = os.path.join(work, "strip")
 
-    def test(source):
-        """The tests' exit code on `source`; None: it does not compile."""
-        open(os.path.join(work, "jsstrip.zig"), "w", encoding="utf-8").write(source)
-        cmd = [zig, "build-exe", "-OReleaseSafe", "--cache-dir", os.path.join(work, "cache"), "-femit-bin=" + exe, os.path.join(work, "main.zig")]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-        if r.returncode != 0:
-            print(r.stderr[-2000:])
-            return None
-        return subprocess.run(["node", "--test", "scripts/jsstrip.test.mjs"], env={**os.environ, "BOINK": exe}, capture_output=True, text=True, timeout=240).returncode
+    def test(m, _):
+        with open(os.path.join(work, "jsstrip.zig"), "w", encoding="utf-8") as h:
+            h.write(mutant.edited(text, m[1], m[2], F) if m else text)
+        code, out = mutant.run([zig, "build-exe", "-OReleaseSafe", "--cache-dir", os.path.join(work, "cache"), "-femit-bin=" + exe, os.path.join(work, "main.zig")], 240)
+        if code != 0:
+            return mutant.TIMEOUT if code is None else mutant.COMPILE, out
+        code, out = mutant.run(["node", "--test", "scripts/jsstrip.test.mjs"], 240, env={**os.environ, "BOINK": exe})
+        return {None: mutant.TIMEOUT, 0: mutant.PASSED, 1: mutant.FAILED}.get(code, mutant.NO_RESULT), out
 
-    if test(text) != 0:
-        print("jsstrip mutants: the unedited file fails the test")
-        return 1
-    killed = 0
-    for name, old, new in muts:
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            continue
-        code = test(text.replace(old, new))
-        killed += code == 1
-        print("killed  " if code == 1 else "BROKEN  " if code is None else "SURVIVED", name, flush=True)
+    code = mutant.check("jsstrip.zig", muts, test)
     shutil.rmtree(work, ignore_errors=True)
-    print(f"jsstrip mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

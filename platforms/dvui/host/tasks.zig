@@ -70,6 +70,11 @@
 //!   `roc_service` on a thread of their own; `Post` records of a frame list send to them, and
 //!   their answers are `Frame.Raw.mail` (`serviceEvent`).
 //!
+//! - `core.Sqlite` (kinds 220 to 226, hostlib/sqlite), real host only (the simulation
+//!   answers 3): each database has a thread, and belongs to the scope that opened it
+//!   (`sched.addConn`). A canceled or ended task's statement stops and its transaction
+//!   rolls back. `data\tNAME` is the file NAME of the app's data folder.
+//!
 //! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
 //!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
 //!   simulation `advance` ticks them in time order with the timers (a tick before the
@@ -121,15 +126,19 @@ const guard = roc.guard;
 const applog = @import("applog.zig");
 const tree_mod = @import("tree.zig");
 const nav = @import("nav.zig");
+const notify = @import("notify.zig");
 const controls = @import("controls.zig");
+const host_frame = @import("host_frame");
 const engine_mod = @import("engine/engine.zig");
 
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const http_mod = @import("http.zig");
+const platform = @import("platform.zig");
 const stdio_mod = @import("stdio.zig");
 const ws_mod = @import("ws.zig");
+const sqlite = @import("hostsqlite");
 
-const E = engine_mod.Engine(tree_mod.Tree);
+pub const E = engine_mod.Engine(tree_mod.Tree);
 const S = roc.sched.Sched(roc.Glue);
 const jobs = roc.jobs;
 const TaskId = roc.sched.TaskId;
@@ -198,6 +207,8 @@ const Info = struct {
     writes: u64 = std.math.maxInt(u64),
     /// The task of a `Cmd` reply (kind 66): its writes are dropped, with no refresh.
     quiet: bool = false,
+    /// The spec host with a tape: the sheet of the tape for the kind 149 that runs.
+    taped_sheet: []const u8 = "",
 };
 
 /// R15: at most this many live tasks (`max_tasks N` in a script lowers it).
@@ -391,6 +402,46 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         if (got != want) fail("{s}: expected {d}, got {d}", .{ w[1], want, got });
         return true;
     }
+    if (spec_host and eq(u8, cmd, "upload-room") and w.len == 2) {
+        spec_uploads.setRoom(std.fmt.parseInt(i64, w[1], 10) catch return badUsage("upload-room BYTES"));
+        return true;
+    }
+    // A tape of core `Tape` (tape.zig).
+    if (eq(u8, cmd, "tape-play") and w.len == 1) {
+        tapePlay(null);
+        return true;
+    }
+    // `tape-to TURN`: the tape up to that turn. Then the page and the picture stand still.
+    if (eq(u8, cmd, "tape-to") and w.len == 2) {
+        tapePlay(std.fmt.parseInt(usize, w[1], 10) catch return badUsage("tape-to TURN"));
+        return true;
+    }
+    if (eq(u8, cmd, "tape-turns") and w.len == 2) {
+        const want = std.fmt.parseInt(usize, w[1], 10) catch return badUsage("tape-turns N");
+        const p = tape.player() orelse return badUsage("tape-turns N, with a tape in BOINK_TAPE");
+        if (p.why(want)) |why| fail("{s}", .{why});
+        return true;
+    }
+    // The page scripts of tests/spec/specs/asset_files.scm (tests/spec/asset/www/test-page.html).
+    if (eq(u8, cmd, "page-script") and w.len == 2) {
+        pageScript(w[1]);
+        return true;
+    }
+    // `picture-save NAME PATH`: the last picture of the GPU surface NAME as a PPM file.
+    if (eq(u8, cmd, "picture-save") and w.len == 3) {
+        // The turns of a frame loop read no picture back.
+        if (gpu_screen and gpu_svc != null) {
+            gpuShoot(w[1]);
+            // A software GPU first draws the turns of a tape that it has left.
+            awaitAnswers(120_000);
+        }
+        const p = gpuPicture(w[1]) orelse {
+            fail("no picture of {s}", .{w[1]});
+            return true;
+        };
+        savePicture(p, w[2]);
+        return true;
+    }
     // GPU surfaces with no walk: `gpu-surface NAME W H`, `NAME size W H`, `NAME gone`.
     if (eq(u8, cmd, "gpu-surface")) {
         const usage = "gpu-surface NAME W H | NAME size W H | NAME gone";
@@ -505,6 +556,7 @@ pub fn command(t: *tree_mod.Tree, w: []const []const u8) bool {
         return true;
     }
     if (eq(u8, cmd, "advance")) {
+        if (spec_host) spec_uploads.frame();
         if (w.len != 2) return badUsage("advance MS");
         const n = std.fmt.parseInt(u64, w[1], 10) catch return badUsage("advance MS");
         if (!needSim()) return true;
@@ -627,6 +679,8 @@ const Real = struct {
     queue: completion.Queue = undefined,
     http: ?*http_mod.Http = null,
     stdio: ?*stdio_mod.Stdio = null,
+    /// Started at the first open.
+    sqlite: ?*sqlite.Service = null,
     /// Where the trace's times count from.
     t0: u64 = 0,
     /// `BOINK_TRACE=1`: the task trace on standard error.
@@ -646,7 +700,7 @@ var real: Real = .{};
 
 /// A task waiting for an IO completion (at most one wait per task).
 const Pending = struct {
-    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser, store },
+    kind: enum { http, stdin, ws_connect, ws_receive, job, watch, proc_read, proc_wait, chooser, store, sqlite },
     /// The HTTP op (`Http.submit`), to cancel it; the connection of a WebSocket wait.
     op: u64 = 0,
     /// The wait token (`sched.beginWait`).
@@ -733,7 +787,7 @@ pub fn realStats() RealStats {
 pub fn idle() bool {
     if (sched.runnable() > 0 or sched.yielded() > 0) return false;
     if (sched.nextDeadline() != null) return false;
-    if (pending.count() > 0 or jobs.inFlight() or gpuInFlight()) return false;
+    if (pending.count() > 0 or jobs.inFlight() or gpuInFlight() or mediaInFlight()) return false;
     if (real.queue.head.load(.acquire) != null) return false;
     if (tree) |t| if (events_seen < t.task_events.items.len) return false;
     return true;
@@ -749,6 +803,7 @@ pub fn realTurn(max_ns: u64) void {
         if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
         if (realEveryBound()) |b| wait = @min(wait, b);
         if (nextDelay()) |d| wait = @min(wait, d -| sched.clock());
+        if (notifications.next()) |d| wait = @min(wait, d -| sched.clock());
         if (jobs.nextDeadline()) |d| wait = @min(wait, d -| sched.clock());
     }
     if (wait > 0) {
@@ -760,6 +815,7 @@ pub fn realTurn(max_ns: u64) void {
     realStorage();
     realEvery();
     fireDelays(sched.clock());
+    fireNotifications(sched.clock());
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
@@ -788,6 +844,7 @@ pub fn waitBound() ?u64 {
     if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
     var deadline: ?u64 = if (sched.nextDeadline()) |d| @min(d, nextDelay() orelse d) else nextDelay();
     if (jobs.nextDeadline()) |d| deadline = @min(d, deadline orelse d);
+    if (notifications.next()) |d| deadline = @min(d, deadline orelse d);
     const timer: ?u64 = if (deadline) |d| d -| sched.clock() else null;
     const next_tick = realEveryBound();
     if (timer == null) return next_tick;
@@ -812,6 +869,7 @@ fn realSettle() void {
         drain();
         if (sched.runnable() == 0 and sched.yielded() == 0) {
             if (tree) |t| if (events_seen < t.task_events.items.len) continue;
+            if (spec_host and tapeWake()) continue;
             break;
         }
         if (turns >= MAX_TURNS) {
@@ -844,6 +902,16 @@ fn drain() void {
             real.queue.destroy(c);
             jobs.deliver();
             gameArrival();
+            continue;
+        }
+        if (c.waiter.task == MEDIA_TASK) {
+            real.queue.destroy(c);
+            mediaDeliver();
+            continue;
+        }
+        if (c.waiter.task == NOTIFY_TASK) {
+            if (c.status != 200 or c.num != 0) applog.line("a waiting notification was not shown: the notification program failed");
+            real.queue.destroy(c);
             continue;
         }
         if (c.waiter.task == GPU_TASK) {
@@ -948,6 +1016,12 @@ fn shutdownReal() bool {
 fn stopIo() void {
     // The job threads first: none wakes the queue after this.
     stopJobs();
+    // The database threads: each closes its database.
+    if (real.sqlite) |s| {
+        s.deinit();
+        gpa.destroy(s);
+        real.sqlite = null;
+    }
     // The WebSocket IO threads first (they use the HTTP client's `Io`).
     stopWs();
     // Batch 3C: children killed, the job pool and the watch thread joined.
@@ -1068,10 +1142,17 @@ fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
         }
     }
     var hb: [64]http_mod.Header = undefined;
-    const req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
+    var req = http_mod.Request.parse(a.text(), a.body(), timeout_ms, &hb) catch |e| {
         a.release();
         return answer(0, 0, @errorName(e), "");
     };
+    if (req.file) |part| {
+        const f = store.find(part.id) orelse {
+            a.release();
+            return answer(0, 0, "no such file", "");
+        };
+        attachFile(&req, part, f, &hb);
+    }
     const h = httpClient() catch |e| {
         a.release();
         return answer(0, 0, @errorName(e), "");
@@ -1091,6 +1172,23 @@ fn requestReal(i: *Info, timeout_ms: u64, a: *Args) Answer {
     defer real.queue.destroy(c);
     note("t{d} response {d}", .{ i.serial, c.status });
     return answer(c.status, c.num, c.text, c.body);
+}
+
+/// The picked file `f`, or its `part`, as the body of `req`: the bytes of a spec's file, or
+/// the path that the worker reads. A whole file brings its `content-type`, as on the web.
+fn attachFile(req: *http_mod.Request, part: http_mod.FilePart, f: *const Store.File, header_buf: []http_mod.Header) void {
+    const range = part.within(f.size);
+    if (f.bytes) |b| {
+        req.body = b[@intCast(range.start)..][0..@intCast(range.len)];
+    } else {
+        req.body = &.{};
+        req.body_file = .{ .path = f.path, .start = range.start, .len = range.len };
+    }
+    const n = req.headers.len;
+    if (part.len != null or f.mime.len == 0 or n == header_buf.len) return;
+    for (req.headers) |hd| if (std.ascii.eqlIgnoreCase(hd.name, "content-type")) return;
+    header_buf[n] = .{ .name = "content-type", .value = f.mime };
+    req.headers = header_buf[0 .. n + 1];
 }
 
 /// Kind 10 in the real host: the next line of standard input (200), the end (0), or
@@ -1136,6 +1234,17 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
         }
     }
     return answer(0, 0, "unknown digest", "");
+}
+
+/// Kind 4: `num` random bytes (6: more than 65536, or no random source).
+fn randomCall(num: u64) Answer {
+    const bytes = platform.randomBytes(gpa, num) catch |e| switch (e) {
+        error.TooMany => return answer(6, 0, "more than 65536 random bytes", ""),
+        error.NoSource => return answer(6, 0, "no random source", ""),
+        error.OutOfMemory => oom(),
+    };
+    defer gpa.free(bytes);
+    return answer(200, 0, "", bytes);
 }
 
 /// Kind 15 (R17): remember the code, cancel every task (the caller too). The loop
@@ -1207,6 +1316,7 @@ pub fn deinit() void {
     E.on_free = null;
     E.delay_timer = null;
     delays.clearAndFree(gpa);
+    notifications.deinit(gpa);
     stopJobs();
     gpuStop();
     sched.deinit();
@@ -1242,7 +1352,10 @@ fn settle() void {
     while (true) {
         startMounted();
         const due = if (sched.nextDeadline()) |d| d <= vnow else false;
-        if (sched.runnable() == 0 and sched.yielded() == 0 and !due) break;
+        if (sched.runnable() == 0 and sched.yielded() == 0 and !due) {
+            if (spec_host and tapeWake()) continue;
+            break;
+        }
         if (turns >= MAX_TURNS) {
             fail("tasks still runnable after {d} turns", .{MAX_TURNS});
             break;
@@ -1266,13 +1379,15 @@ fn advance(by: u64) void {
         const d_delay = nextDelay();
         const d_job = jobs.nextDeadline();
         const d_frame: ?u64 = if (gameRunning()) game.vsync.following(vnow) else null;
-        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64));
+        const d_notify = notifications.next();
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64), d_delay orelse std.math.maxInt(u64), d_job orelse std.math.maxInt(u64), d_frame orelse std.math.maxInt(u64), d_notify orelse std.math.maxInt(u64));
         if (d > target) break;
         const before = vnow;
         vnow = @max(vnow, d);
         if (d_every == d) tickEvery(before, vnow, vnow / ms);
         if (d_delay == d) fireDelays(vnow);
         if (d_job == d) jobs.expire(vnow);
+        if (d_notify == d) fireNotifications(vnow);
         if (d_frame == d) gameTurn(vnow, false);
         settle();
     }
@@ -1433,6 +1548,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     note("t{d} cancel ({s})", .{ i.serial, why });
     // Its worker jobs go with it (`on_cancel`).
     jobs.askerGone(t.id);
+    sqliteRelease(t.id);
 }
 
 fn findKey(anchor: u64, key: []const u8) ?usize {
@@ -1714,6 +1830,7 @@ fn onEnd(t: *S.Task) void {
     if (json_trace != null) jsonEvent("E", i.serial, "task", 0, if (t.state == .crashed) "crashed" else if (i.canceled) "canceled" else "end");
     counts.ended += 1;
     jobs.askerGone(t.id);
+    sqliteRelease(t.id);
     gpuEndScope(t.id);
     // A task abandoned in an IO wait (a crash of a child, R14): its wait goes.
     if (pending.fetchRemove(t.id)) |kv| {
@@ -1809,6 +1926,10 @@ fn doCommit(ctx: *anyopaque) void {
 /// After each applied write: tasks parked on kind 13 run again (R10).
 fn afterWrite() void {
     woke_epoch = E.epoch();
+    wakeParked();
+}
+
+fn wakeParked() void {
     const ps = parked.toOwnedSlice(gpa) catch oom();
     defer gpa.free(ps);
     for (ps) |p| sched.wakeIf(p.id, p.seq);
@@ -1944,6 +2065,7 @@ fn waitStatus(ok: bool) Answer {
 
 /// `Host.call!` (5.3). Borrows the arguments; a kind that waits releases them first.
 pub fn call(kind: u32, num: u64, a: *Args) Answer {
+    if (spec_host and mode != .record and tape.Player.has(kind)) if (tape.player()) |p| return tapedCall(p, kind, num, a);
     // Batch 3C: a span per wait in the JSON trace.
     if (json_trace != null and waitingKind(kind)) if (currentInfo()) |i| {
         const sn = i.serial;
@@ -1955,18 +2077,92 @@ pub fn call(kind: u32, num: u64, a: *Args) Answer {
     return callInner(kind, num, a);
 }
 
+/// A call of the spec host with a tape: the answer that a replay gives (hostlib/tape), in its order.
+fn tapedCall(p: *tape.Player, kind: u32, num: u64, a: *Args) Answer {
+    const i = currentInfo();
+    const number = p.ask(kind);
+    const form = p.form(number);
+    const path = if (kind == 143) gpa.dupe(u8, a.text()) catch oom() else "";
+    defer gpa.free(path);
+    var own = waitStatus(false);
+    if (form == .taped) a.release() else {
+        if (i) |x| x.taped_sheet = if (kind == 149) p.answer(number).?.body else "";
+        own = callInner(kind, num, a);
+        p.own(number, kind, num, path, own.status, own.num, own.text.asSlice(), own.body.items());
+    }
+    const taped = p.now(number) orelse late: {
+        if (i == null) p.differ("call {d} of the game, of kind {d}, is not at its place on the tape", .{ number, kind });
+        if (i == null or !tapeWait(p, i.?, number)) {
+            p.forget(number);
+            return if (form == .taped) waitStatus(false) else own;
+        }
+        break :late p.answer(number).?;
+    };
+    if (form == .own) return own;
+    if (kind == 137 and !tape.within(taped.text, own.text.asSlice())) {
+        p.note("this GPU has lower limits or fewer formats than that of the recording", .{});
+        return own;
+    }
+    // Its file is of this host, and `textCall` gave it the boxes of the tape.
+    if (kind == 149 and own.status == 200 and taped.status == 200) return own;
+    own.text.decref(&roc.host);
+    own.body.decref(&roc.host);
+    return answer(taped.status, taped.num, taped.text, taped.body);
+}
+
+/// Park until the tape is at the answer to call `number`. False: the task was canceled.
+fn tapeWait(p: *tape.Player, i: *Info, number: u32) bool {
+    const seq = sched.beginWait() orelse return false;
+    p.wait(number, .{ .task = i.id, .seq = seq });
+    return sched.endWait();
+}
+
+/// No task can run: the next answer of the tape goes to its task. False: the tape waits for a turn,
+/// for a call, or for an answer of this host.
+fn tapeWake() bool {
+    const p = tape.player() orelse return false;
+    const w = p.wake() orelse {
+        if (parked.items.len == 0 or !p.looks()) return false;
+        wakeParked();
+        return true;
+    };
+    sched.wakeIf(w.task, w.seq);
+    return true;
+}
+
+/// The flags for `init!` of the page of the recording. Null with no tape.
+pub fn tapeFlags() ?[]const u8 {
+    return if (tape.player()) |p| p.tape.flags else null;
+}
+
+/// `host tape-play`: frames of 16 ms until the tape is at its end, or waits for something that does
+/// not come.
+fn tapePlay(until: ?usize) void {
+    const p = tape.player() orelse return fail("no tape (BOINK_TAPE)", .{});
+    p.until = until;
+    var still: u32 = 0;
+    while (p.differs.len == 0 and still < 100 and failure.items.len == 0 and !p.stands()) {
+        const at = p.next;
+        awaitWork();
+        if (spec_host) spec_uploads.frame();
+        if (mode == .real) runFor(ms) else advance(16 * ms);
+        still = if (p.next == at) still + 1 else 0;
+    }
+    if (until) |turn| if (!p.stands()) fail("tape-to {d}: {s}", .{ turn, p.why(turn) orelse "an answer of the tape has no call" });
+}
+
 /// The kinds `callInner` handles in a task only (the others off a task: print, storage,
 /// assets and the clocks, answered before).
 fn taskKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79 => true,
+        1, 2, 3, 10, 12, 13, 14, 15, 17, 30...41, 45, 46, 50...56, 78, 79, 180...182, 220...226 => true,
         else => false,
     };
 }
 
 fn waitingKind(kind: u32) bool {
     return switch (kind) {
-        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152 => true,
+        1, 2, 3, 10, 13, 30...35, 37, 38, 45, 46, 50, 52, 55, 78, 141, 150, 152, 180, 220...225 => true,
         else => false,
     };
 }
@@ -2015,13 +2211,27 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         nav.core.command(a.text());
         return answer(200, 0, "", "");
     }
+    // `Frame.tell!` (the port `boink.tell`). Any mode.
+    if (kind == 93) {
+        tellGame(a.text());
+        return answer(200, 0, "", "");
+    }
     // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): DVUI has no HTTP transfers
     // yet (0.0.5), so each answers a network error that says so (any mode, on or off a task).
     if (kind >= 105 and kind <= 109) return answer(3, 0, transfers_unsupported, "");
+    // Core `Media` (kinds 160 to 179): DVUI has no microphone, camera or sound (any mode).
+    if (kind >= 160 and kind <= 179) return answer(3, 0, "media: not on DVUI", "");
+    // `Io.random_bytes!`: no wait, on or off a task, real bytes in the simulation too.
+    if (kind == 4) return randomCall(num);
     if (mode == .record) guard.fatal("Host.call! with no scheduler running (a script needs `sim`)");
     // Kind 127, a GPU free: no wait, on or off a task.
     if (kind == 127) {
         gpuFree(num);
+        return answer(200, 0, "", "");
+    }
+    // The posts to `libboink_media` with no answer (147 `close!`, 155, 156): no wait.
+    if (kind == 147 or kind == 155 or kind == 156) {
+        if (media_mod.loaded()) |m| m.table.tell(m.svc, kind, num, a.body().ptr, a.body().len);
         return answer(200, 0, "", "");
     }
     if (kind == 5) return answer(200, if (mode == .real) wallMs() else vnow / ms, "", "");
@@ -2115,6 +2325,8 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
             return answer(200, 0, "", "");
         },
         30...41, 45, 46, 50...56 => return resCall(i, kind, num, a),
+        180...182 => return notifyCall(i, kind, a),
+        220...226 => return sqliteCall(i, kind, num, a),
         17 => {
             if (i.canceled) return answer(200, 0, "", "");
             // `num` 1 (`first!`): a live task that holds the key keeps it; this one gets 7.
@@ -2189,10 +2401,30 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
         136, 137 => return if (gpuMutant("dvui-frame-no-submit")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
         // 138 `Gpu.wait!` of a list that `Gpu.send!` (136 with `num` 1 to 4) sent.
         138 => return if (gpuMutant("dvui-gpu-no-wait")) answer(3, 0, "not on dvui", "") else gpuCall(i, kind, num, a),
-        139, 143...149, 153...159 => return answer(3, 0, "not on dvui", ""),
+        // core `Facts`: what this host can do. A fact that is 0 is left out.
+        158 => {
+            a.release();
+            var buf: [256]u8 = undefined;
+            const cores = std.Thread.getCpuCount() catch 0;
+            // Only a window has a pointer to lock (`oshooks_sdl.zig`) and gamepads.
+            const window = if (with_window) "\npointer-lock 1\npads 1\nrumble 1" else "";
+            const files = if (media_mod.available()) "\nassets 1\naudio 1\nsaves 1" else "";
+            const glyphs = if (media_mod.available() and text_mod.available()) "\ntext-glyphs 1\ntext-shaping 1" else "";
+            return answer(200, 0, std.fmt.bufPrint(&buf, "cores {d}{s}{s}{s}", .{ cores, window, files, glyphs }) catch unreachable, "");
+        },
+        143...146, 153, 154, 159 => return mediaCall(i, kind, num, a),
+        149 => return textCall(i, num, a),
+        157 => {
+            a.release();
+            return answer(200, 0, controls.labels(), "");
+        },
+        139, 148 => return answer(3, 0, "not on dvui", ""),
+        // Core `Print`.
+        186, 187 => return answer(3, 0, "print: not on DVUI", ""),
         else => {
+            // A kind with no service here answers 3 (`NotHere`), never 0.
             note("t{d} kind {d}: unknown", .{ i.serial, kind });
-            return answer(0, 0, "unknown host operation", "");
+            return answer(3, 0, "not on dvui", "");
         },
     }
 }
@@ -2266,6 +2498,14 @@ fn serviceEvent(e: jobs.Event) void {
     }
 }
 
+/// `Frame.tell!` of core: a text of the page is mail of the next turn, and wakes an idle loop.
+fn tellGame(text: []const u8) void {
+    if (game_spec == null or !game_spec.?.present or gpuMutant("dvui-tell-dropped")) return;
+    commands.putReadback(&game.mail, roc_block, page_port, 0, game.frame, 200, text) catch oom();
+    game.idle_epoch = null;
+}
+const page_port = 0x8000_0003;
+
 /// Kind 141: park until job `id` has an answer; a canceled wait cancels the job.
 fn workerWait(i: *Info, id: u64) Answer {
     while (true) {
@@ -2289,31 +2529,46 @@ fn workerWait(i: *Info, id: u64) Answer {
 }
 
 /// `await-work`: deliver job and GPU answers and run the tasks until no job and no GPU
-/// request is in flight.
+/// request is in flight. A wait for another size of a surface (129) has no end of its own, so
+/// it does not count.
 pub fn awaitWork() void {
+    awaitAnswers(20_000);
+}
+
+/// `gpu_ms`: how long one answer of the GPU may take.
+fn awaitAnswers(gpu_ms: u32) void {
     // Mail of the host's own (a post with no services) has no job in flight.
     gameArrival();
-    if (mode == .sim) gpuFlush();
+    if (mode == .sim) gpuFlush(gpu_ms);
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
-        if (gpuInFlight()) {
+        if (mediaInFlight()) {
+            if (!mediaWaitReply(20_000)) return fail("await-work: no answer of libboink_media in 20 s", .{});
+            mediaDeliver();
+            if (mode == .real) realSettle() else settle();
+            continue;
+        }
+        if (gpuAnswerDue()) {
             // GPU answers first; a job in flight is polled between them.
-            const r = gpuWaitReply(if (jobs.inFlight()) 10 else 20_000);
+            const r = gpuWaitReply(if (jobs.inFlight()) 10 else gpu_ms);
             if (r == 1) {
                 gpuDeliver();
                 if (mode == .real) realSettle() else settle();
                 continue;
             }
-            if (!jobs.inFlight()) return fail("await-work: no GPU answer in 20 s", .{});
+            if (!jobs.inFlight()) return fail("await-work: no GPU answer in {d} s", .{gpu_ms / 1000});
         }
-        switch (jobs.waitReply(if (gpuInFlight()) 10 else 20_000)) {
-            0 => if (!gpuInFlight()) return,
+        switch (jobs.waitReply(if (gpuAnswerDue()) 10 else 20_000)) {
+            0 => if (!gpuAnswerDue()) {
+                if (mode != .sim or !gpu_unflushed) return;
+                gpuFlush(gpu_ms);
+            },
             1 => {
                 jobs.deliver();
                 gameArrival();
                 if (mode == .real) realSettle() else settle();
             },
-            else => if (!gpuInFlight()) return fail("await-work: no job answered in 20 s", .{}),
+            else => if (!gpuAnswerDue()) return fail("await-work: no job answered in 20 s", .{}),
         }
     }
     fail("await-work: more than {d} answers", .{MAX_TURNS});
@@ -2338,6 +2593,12 @@ pub fn awaitWork() void {
 // | headless and spec hosts | `libboink_gpu`; after each `frame!` the picture is read back (`screen`) for `expect picture` |
 
 const gpu_api = @import("gpu_api");
+const media_mod = @import("media.zig");
+const text_mod = @import("text.zig");
+const tape = @import("tape.zig");
+const spec_uploads = @import("spec_uploads.zig");
+const media_api = @import("media_api");
+const dl = @import("dl.zig");
 
 /// The completion that the GPU thread posts in real mode: `drain` delivers the GPU answers.
 const GPU_TASK: u64 = std.math.maxInt(u64) - 17;
@@ -2382,26 +2643,6 @@ const gpu_lib_name = switch (builtin.os.tag) {
 /// the same on every OS (the specs check it): no file name.
 const gpu_not_in_app = if (gpu_none) "core GpuDevice: this program has no GPU host (boink build gives it to an app that uses GpuDevice)" else "core GpuDevice: the boink_gpu library is not in this app";
 
-const dl = if (builtin.os.tag == .windows) struct {
-    extern "kernel32" fn LoadLibraryA(path: [*:0]const u8) callconv(.winapi) ?*anyopaque;
-    extern "kernel32" fn GetProcAddress(lib: *anyopaque, name: [*:0]const u8) callconv(.winapi) ?*anyopaque;
-    fn open(path: [*:0]const u8) ?*anyopaque {
-        return LoadLibraryA(path);
-    }
-    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
-        return GetProcAddress(lib, name);
-    }
-} else struct {
-    extern fn dlopen(path: [*:0]const u8, flags: c_int) ?*anyopaque;
-    extern fn dlsym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque;
-    fn open(path: [*:0]const u8) ?*anyopaque {
-        return dlopen(path, 2); // RTLD_NOW
-    }
-    fn sym(lib: *anyopaque, name: [*:0]const u8) ?*anyopaque {
-        return dlsym(lib, name);
-    }
-};
-
 /// `libboink_gpu` from `$BOINK_GPU_LIB`, else beside the program (on macOS also in the bundle's
 /// Frameworks).
 fn gpuOpen() ?*anyopaque {
@@ -2419,11 +2660,13 @@ fn gpuOpen() ?*anyopaque {
     return null;
 }
 
+const with_window = @hasDecl(@import("root"), "has_window") and @import("root").has_window;
+
 /// The DVUI GPU host (`main_dvui_gpu.zig`): gpu.zig is in the program, P draws the windows.
 const gpu_inproc = @hasDecl(@import("root"), "gpu_host");
 
 /// The plain window host (`window`): no GPU code, no `libboink_gpu`.
-const gpu_none = !gpu_inproc and @hasDecl(@import("root"), "has_window") and @import("root").has_window;
+const gpu_none = !gpu_inproc and with_window;
 /// The hosts that read pictures back for display (headless, spec): never the window hosts.
 const gpu_screen = !gpu_inproc and !gpu_none;
 
@@ -2455,14 +2698,28 @@ fn gpuService() ?*anyopaque {
     if (comptime gpu_none) return null;
     if (gpu_svc) |g| return g;
     const t = gpuTable() orelse return null;
+    // The GPU host starts it before `enableReal`.
+    if (comptime gpu_inproc and os.xdg) if (mode != .sim) keepPipelines() catch {};
     gpu_svc = t.start(&gpuWake, null, "dvui", 4);
     // The surfaces laid out before the service started.
     if (gpu_svc) |g| for (gpu_known.items) |k| t.surface(g, k.name.ptr, k.name.len, null, k.w, k.h, 0);
+    if (media_mod.loaded()) |m| if (mediaGpu()) |service| m.table.gpu(m.svc, &service);
     return gpu_svc;
 }
 
+var pipelines_dir: [4096]u8 = undefined;
+
+/// The pipelines of the app in `$XDG_CACHE_HOME/<app>` (or `~/.cache/<app>`), for this build of the program.
+fn keepPipelines() !void {
+    const dir = try userDir(&pipelines_dir, &envValue, "XDG_CACHE_HOME", ".cache");
+    var st: os.Stat = undefined;
+    if (sys.errno(os.statAt(sys.AT.FDCWD, "/proc/self/exe", true, &st)) != .SUCCESS) return error.NoProgram;
+    @import("root").gpu_host.keepPipelines(dir, st.size ^ @as(u64, @truncate(@as(u128, @bitCast(st.mtime_ns)))));
+}
+
 /// The GPU thread: an answer is ready.
-fn gpuWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+fn gpuWake(_: ?*anyopaque, ticket: u64) callconv(.c) void {
+    if (mediaTookGpu(ticket)) return;
     _ = gpu_ready.fetchAdd(1, .release);
     os.futexWake(&gpu_ready.raw, true);
     job_wake.lock.lock();
@@ -2501,6 +2758,7 @@ fn gpuCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
     a.release();
     if (ticket == 0) return answer(8, 0, "out of memory", "");
     gpu_waits.append(gpa, .{ .ticket = ticket, .task = i.id, .kind = kind, .num = num, .name = name }) catch oom();
+    if (kind == 129) gpu_unflushed = true;
     note("t{d} gpu {d}: asked", .{ i.serial, kind });
     while (true) {
         const n = gpuFind(ticket).?;
@@ -2709,6 +2967,7 @@ fn gpuFree(handle: u64) void {
 }
 
 fn gpuStop() void {
+    mediaStop();
     gameStop();
     if (!gpu_none) if (gpu_svc) |g| {
         const t = gpu_table.?;
@@ -2744,12 +3003,19 @@ fn gpuInFlight() bool {
     return gpu_waits.items.len > 0 or gpu_shots.items.len > 0 or game.reads_out > 0;
 }
 
-/// A frame list went to the GPU thread since the last `gpuFlush`.
+/// `gpuInFlight` but for the waits for another size of a surface.
+fn gpuAnswerDue() bool {
+    for (gpu_waits.items) |w| if (w.kind != 129 or w.answer != null) return true;
+    return gpu_shots.items.len > 0 or game.reads_out > 0;
+}
+
+/// A frame list, a wait for a size or a new size went to the GPU thread since the last
+/// `gpuFlush`.
 var gpu_unflushed = false;
 
 /// A list with no read gives no answer, and its reports come when the thread ran it: a request
 /// after it (137) answers then (the thread takes them in order).
-fn gpuFlush() void {
+fn gpuFlush(gpu_ms: u32) void {
     if (!gpu_unflushed) return;
     gpu_unflushed = false;
     const t = gpu_table orelse return;
@@ -2757,9 +3023,9 @@ fn gpuFlush() void {
     const ticket = t.submit(g, 137, 0, "", 0, "", 0, 0);
     if (ticket == 0) return;
     var x: gpu_api.Answer = .{};
-    const end = os.monoNs() + 20 * std.time.ns_per_s;
+    const end = os.monoNs() + @as(u64, gpu_ms) * std.time.ns_per_ms;
     while (t.take(g, ticket, &x) == 0) {
-        if (os.monoNs() >= end) return fail("await-work: no GPU answer in 20 s", .{});
+        if (os.monoNs() >= end) return fail("await-work: no GPU answer in {d} s", .{gpu_ms / 1000});
         _ = gpuWaitReply(10);
     }
     t.drop(g, &x);
@@ -2811,6 +3077,7 @@ pub fn gpuSurface(name: []const u8, w: u32, h: u32, what: u32) void {
     if (comptime gpu_none) return;
     const g = gpu_svc orelse return;
     gpu_table.?.surface(g, name.ptr, name.len, null, w, h, what);
+    gpu_unflushed = true;
 }
 
 /// After a walk: a known surface with no live canvas of its name in `t` goes.
@@ -2830,6 +3097,306 @@ pub fn gpuFrameEnd(t: *tree_mod.Tree) void {
 pub fn gpuKnownSize(name: []const u8) ?[2]u32 {
     for (gpu_known.items) |k| if (std.mem.eql(u8, k.name, name)) return .{ k.w, k.h };
     return null;
+}
+
+// ---------------------------------------------------------------- `libboink_media` (media.zig)
+
+// Files, pictures, uploads, sounds and saves (kinds 143 to 147, 153 to 156, 159) and the text of
+// kind 149. The library and the text thread answer on threads of their own: `mediaWake` posts a
+// completion (real mode) and wakes `await-work` (the simulation), `mediaDeliver` takes the answers.
+
+const MEDIA_TASK: u64 = std.math.maxInt(u64) - 18;
+/// The bit of a connection of a scope (`sched.addConn`) that watches changed files (kind 146).
+const TAG_MEDIA: u64 = 1 << 58;
+
+/// A task that waits: for a ticket of the library, or of the text thread (`text`).
+const MediaWait = struct { ticket: u64, text: bool = false, watch: bool = false, task: TaskId, seq: u32 = 0, done: bool = false, answer: media_mod.Answer = .{}, sheet: ?text_mod.Done = null };
+var media_waits: std.ArrayList(MediaWait) = .empty;
+var media_ready = std.atomic.Value(u32).init(0);
+/// The GPU thread and `mediaStop`. No lock that `submit_owned` takes.
+var media_gpu_lock: completion.Lock = .{};
+
+fn mediaWake(_: ?*anyopaque, _: u64) callconv(.c) void {
+    _ = media_ready.fetchAdd(1, .release);
+    os.futexWake(&media_ready.raw, true);
+    job_wake.lock.lock();
+    defer job_wake.lock.unlock();
+    if (job_wake.queue) |q| q.postOrStatus(.{ .task = MEDIA_TASK, .seq = 0 }, completion.status.ready, 0, "", "");
+}
+
+/// The spec host: a part of an upload waits for `spec_uploads.pump`.
+fn mediaPartQueued() void {
+    mediaWake(null, 0);
+}
+
+/// The GPU service for uploads, or null with none.
+fn mediaGpu() ?media_api.Gpu {
+    if (comptime gpu_none) return null;
+    const t = gpu_table orelse return null;
+    const g = gpu_svc orelse return null;
+    const service: media_api.Gpu = .{ .ctx = g, .submit_owned = @ptrCast(t.submit_owned), .take = @ptrCast(t.take), .drop = @ptrCast(t.drop) };
+    return if (spec_host) spec_uploads.wrap(service, &mediaPartQueued) else service;
+}
+
+/// The GPU thread: true when the ticket was a part of an upload of the library.
+fn mediaTookGpu(ticket: u64) bool {
+    media_gpu_lock.lock();
+    defer media_gpu_lock.unlock();
+    const m = media_mod.loaded() orelse return false;
+    return m.table.gpu_answer(m.svc, if (spec_host) spec_uploads.mine(ticket) else ticket) == 1;
+}
+
+fn mediaStart() ?media_mod.Media {
+    var buf: [4096]u8 = undefined;
+    var saves: [4200]u8 = undefined;
+    const dir = userDataDir(&buf, &processEnv) catch null;
+    return media_mod.get(.{
+        .wake = &mediaWake,
+        .saves = if (dir) |d| std.fmt.bufPrint(&saves, "{s}" ++ os.sep ++ "saves", .{d}) catch null else null,
+        .spec = spec_host,
+        .gpu = mediaGpu(),
+    });
+}
+
+fn mediaStop() void {
+    media_gpu_lock.lock();
+    defer media_gpu_lock.unlock();
+    media_mod.stop();
+    for (media_waits.items) |*w| if (w.sheet) |*d| d.deinit();
+    media_waits.clearAndFree(gpa);
+}
+
+fn mediaFind(ticket: u64, text: bool) usize {
+    for (media_waits.items, 0..) |w, n| if (w.ticket == ticket and w.text == text) return n;
+    guard.fatal("tasks: a wait of libboink_media went missing");
+}
+
+/// A request that an answer is still due for. A watch of changed files has no end of its own.
+fn mediaInFlight() bool {
+    if (media_held or (spec_host and spec_uploads.stalled())) return false;
+    for (media_waits.items) |w| if (!w.done and !w.watch) return true;
+    return false;
+}
+
+/// Wait at most `wait_ms` for an answer that is not yet taken.
+fn mediaWaitReply(wait_ms: u64) bool {
+    const end = os.monoNs() + wait_ms * std.time.ns_per_ms;
+    while (true) {
+        const seen = media_ready.load(.acquire);
+        if (spec_host) spec_uploads.pump();
+        if (mediaPoll() or (spec_host and spec_uploads.stalled())) return true;
+        const now = os.monoNs();
+        if (now >= end) return false;
+        os.futexWait(&media_ready.raw, seen, end - now);
+    }
+}
+
+/// Take the answers that are there. True when a wait has one.
+fn mediaPoll() bool {
+    var found = false;
+    for (media_waits.items) |*w| {
+        if (!w.done) {
+            if (w.text) {
+                if (text_mod.take(w.ticket)) |d| {
+                    w.sheet = d;
+                    w.done = true;
+                }
+            } else if (media_mod.loaded()) |m| w.done = m.table.take(m.svc, w.ticket, &w.answer) == 1;
+        }
+        if (w.done) found = true;
+    }
+    return found;
+}
+
+fn mediaDeliver() void {
+    if (spec_host) spec_uploads.pump();
+    _ = mediaPoll();
+    for (media_waits.items) |w| if (w.done) sched.wakeIf(w.task, w.seq);
+}
+
+/// Park until the wait of `ticket` is done. Null: the task was canceled, and the wait is gone.
+fn mediaPark(ticket: u64, text: bool) ?MediaWait {
+    while (true) {
+        const n = mediaFind(ticket, text);
+        if (media_waits.items[n].done) return media_waits.swapRemove(n);
+        const seq = sched.beginWait();
+        if (seq) |s| media_waits.items[n].seq = s;
+        if (seq == null or !sched.endWait()) {
+            var w = media_waits.swapRemove(mediaFind(ticket, text));
+            if (w.sheet) |*d| d.deinit();
+            if (!text) if (media_mod.loaded()) |m| {
+                m.table.cancel(m.svc, ticket);
+                // The answer (status 2, or the one that was there) frees the request.
+                var x: media_mod.Answer = .{};
+                if (w.done) m.table.drop(m.svc, &w.answer) else if (m.table.take(m.svc, ticket, &x) == 1) m.table.drop(m.svc, &x);
+            };
+            return null;
+        }
+    }
+}
+
+fn mediaMissing() Answer {
+    return answer(3, 0, "no libboink_media beside the program", "");
+}
+
+/// A request of the library: its answer, or status 2 for a canceled task.
+fn mediaAsk(i: *Info, m: media_mod.Media, kind: u32, num: u64, text: []const u8, body: []const u8, scope: u64) Answer {
+    const ticket = m.table.submit(m.svc, kind, num, text.ptr, text.len, body.ptr, body.len, scope);
+    if (ticket == 0) return answer(8, 0, "out of memory", "");
+    media_waits.append(gpa, .{ .ticket = ticket, .watch = kind == 146, .task = i.id }) catch oom();
+    const w = mediaPark(ticket, false) orelse return answer(2, 0, "", "");
+    var x = w.answer;
+    defer m.table.drop(m.svc, &x);
+    return answer(x.status, x.num, if (x.text) |p| p[0..x.text_len] else "", if (x.body) |p| p[0..x.body_len] else "");
+}
+
+/// Kinds 143 to 146, 153, 154 and 159. A canceled task starts nothing, also no write of a save.
+fn mediaCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return answer(2, 0, "", "");
+    }
+    const m = mediaStart() orelse {
+        a.release();
+        return mediaMissing();
+    };
+    // The watch of changed files ends with the scope of the task.
+    var scope: u64 = i.id;
+    if (kind == 146) {
+        scope = TAG_MEDIA | sched.scopeId();
+        sched.addConn(scope);
+    }
+    const text = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(text);
+    const body = gpa.dupe(u8, a.body()) catch oom();
+    defer gpa.free(body);
+    a.release();
+    return mediaAsk(i, m, kind, num, text, body, scope);
+}
+
+/// Kind 149: `num` 0 draws a sheet (`text` "FAMILY TAB WEIGHT PX SPREAD INK TAB MARK[ TAB PAIRS]",
+/// the texts in `body`), 1 gives a font a name ("FAMILY TAB SLICE TAB MARK"). The pixels of a sheet become a
+/// file of the library.
+fn textCall(i: *Info, num: u64, a: *Args) Answer {
+    const text = gpa.dupe(u8, a.text()) catch oom();
+    defer gpa.free(text);
+    const body = gpa.dupe(u8, a.body()) catch oom();
+    defer gpa.free(body);
+    a.release();
+    if (i.canceled) return answer(2, 0, "", "");
+    const m = mediaStart() orelse return mediaMissing();
+    if (!text_mod.available()) return answer(3, 0, "no text engine (FreeType, HarfBuzz and fontconfig)", "");
+    var fields_it = std.mem.splitScalar(u8, text, '\t');
+    const family = fields_it.next() orelse "";
+    const spec = fields_it.next() orelse "";
+    _ = fields_it.next(); // MARK
+    const pairs = fields_it.rest();
+    var font_bytes: []u8 = &.{};
+    defer gpa.free(font_bytes);
+    if (num == 1) {
+        var words = std.mem.splitScalar(u8, spec, ' ');
+        const file = std.fmt.parseInt(u64, words.first(), 10) catch 0;
+        var r = mediaAsk(i, m, 144, file, words.rest(), "", i.id);
+        if (r.status != 200) return r;
+        font_bytes = gpa.dupe(u8, r.body.items()) catch oom();
+        r.text.decref(&roc.host);
+        r.body.decref(&roc.host);
+    }
+    const job = text_mod.Job.parse(num, family, spec, pairs, if (num == 1) font_bytes else body) orelse return answer(9, 0, spec, "");
+    const ticket = text_mod.start(job, &mediaWake) orelse return answer(8, 0, "no thread to draw text", "");
+    media_waits.append(gpa, .{ .ticket = ticket, .text = true, .task = i.id }) catch oom();
+    const w = mediaPark(ticket, true) orelse return answer(2, 0, "", "");
+    var done = w.sheet.?;
+    defer done.deinit();
+    if (done.status != 200 or num == 1) return answer(done.status, 0, done.why, "");
+    var pixels: []const u8 = done.pixels;
+    var sheet: []const u8 = done.sheet;
+    var fitted: ?[]u8 = null;
+    defer if (fitted) |f| gpa.free(f);
+    // A replay: the texts of this host's fonts in the boxes of the tape.
+    if (spec_host and i.taped_sheet.len > 0 and !std.mem.eql(u8, i.taped_sheet, sheet)) {
+        if (tape.player()) |p| p.note("the fonts of this device are not those of the recording", .{});
+        fitted = tape.fit(gpa, sheet, pixels, i.taped_sheet, if (std.mem.endsWith(u8, spec, " colour")) 4 else 1) catch oom();
+        if (fitted) |f| {
+            pixels = f;
+            sheet = i.taped_sheet;
+        }
+    }
+    var file = mediaAsk(i, m, 143, 1, "\tboink:core.TextRaster", pixels, i.id);
+    if (file.status != 200) return file;
+    file.text.decref(&roc.host);
+    return answer(200, file.num, "", sheet);
+}
+
+/// A post to core `Controls.port`: rumble and the menu focus.
+fn devicePosted(data: []const u8) void {
+    host_frame.input.devicePost(data, DeviceSink{});
+}
+
+const DeviceSink = struct {
+    pub fn rumble(_: DeviceSink, pad: u32, low: f32, high: f32, ms_: u32) void {
+        if (controls.rumble_hook) |f| f(pad, low, high, ms_);
+    }
+    pub fn focus(_: DeviceSink, action: host_frame.input.FocusAction) void {
+        if (controls.focus_hook) |f| f(action);
+    }
+};
+
+/// The files at `paths` (one on each line) changed, as `boink dev` says on the web. True: a task
+/// of the app takes them.
+pub fn assetsChanged(paths: []const u8) bool {
+    const m = media_mod.loaded() orelse return false;
+    var taken = m.table.changed(m.svc, paths.ptr, paths.len) != 0;
+    // The simulation does not wait for a watch (`mediaInFlight`), so the library may not have the
+    // one that a task just asked for.
+    const end = os.monoNs() + std.time.ns_per_s;
+    while (!taken and spec_host and watchAsked() and os.monoNs() < end) {
+        os.futexWait(&media_ready.raw, media_ready.load(.acquire), std.time.ns_per_ms);
+        taken = m.table.changed(m.svc, paths.ptr, paths.len) != 0;
+    }
+    mediaDeliver();
+    if (mode == .real) realSettle() else settle();
+    return taken;
+}
+
+fn watchAsked() bool {
+    for (media_waits.items) |w| if (w.watch and !w.done) return true;
+    return false;
+}
+
+/// The spec host: requests of the library wait and do not start, until `held` is false.
+pub fn assetsHold(held: bool) void {
+    const m = mediaStart() orelse return;
+    m.table.hold(m.svc, @intFromBool(held));
+    media_held = held;
+}
+var media_held = false;
+
+fn pageScript(name: []const u8) void {
+    const eq = std.mem.eql;
+    if (eq(u8, name, "hold-files") or eq(u8, name, "release-files")) return assetsHold(eq(u8, name, "hold-files"));
+    const Change = struct { name: []const u8, paths: []const u8, taken: bool };
+    for ([_]Change{
+        .{ .name = "change-one", .paths = "digits.txt", .taken = true },
+        .{ .name = "change-more", .paths = "pics/four.png\ndigits.txt", .taken = true },
+        .{ .name = "change-for-nobody", .paths = "digits.txt", .taken = false },
+    }) |x| if (eq(u8, name, x.name)) {
+        if (assetsChanged(x.paths) != x.taken) fail("the change of {s} is {s}taken", .{ x.paths, if (x.taken) "not " else "" });
+        return;
+    };
+    fail("no page script {s}", .{name});
+}
+
+fn savePicture(p: GpuPicture, path: []const u8) void {
+    const z = gpa.dupeSentinel(u8, path, 0) catch oom();
+    defer gpa.free(z);
+    const file = std.c.fopen(z, "wb") orelse return fail("cannot write {s}", .{path});
+    defer _ = std.c.fclose(file);
+    var head: [64]u8 = undefined;
+    const h = std.fmt.bufPrint(&head, "P6\n{d} {d}\n255\n", .{ p.w, p.h }) catch unreachable;
+    _ = std.c.fwrite(h.ptr, 1, h.len, file);
+    var i: usize = 0;
+    while (i < p.rgba.len) : (i += 4) _ = std.c.fwrite(p.rgba[i..].ptr, 1, 3, file);
 }
 
 // ---------------------------------------------------------------- the frame loop (`main.game`)
@@ -2929,21 +3496,36 @@ fn gameRunning() bool {
 /// The window of the loop: whether it shows (not occluded, minimized or hidden), the device
 /// pixels of a CSS pixel, and the period of the vsync source.
 pub fn gameWindow(visible: bool, scale: f32, period_ns: u64) void {
+    if (visible != game.vsync.visible) {
+        if (media_mod.loaded()) |m| m.table.hide(m.svc, @intFromBool(!visible));
+        if (!visible) controls.devices.releaseAll(@intCast(clockNs()));
+    }
     game.vsync.visible = visible or gpuMutant("dvui-frame-hidden");
     game.scale = scale;
     game.vsync.period_ns = @max(period_ns, 1);
 }
 
+/// `boink ask` (dev.zig): the frame loop stands still, but for `steps` turns of 1/60 s.
+pub const Hold = struct { on: bool = false, steps: u32 = 0, ran: u32 = 0 };
+pub var hold: Hold = .{};
+
 /// The window loop: run the vsync turn when it is due.
 pub fn gameTick() void {
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry(now) and check_wanted) std.debug.print("[host] gpu: frame loop: retry after throttled\n", .{});
+    if (hold.on) {
+        if (hold.steps == 0 or !gameRunning() or !game.vsync.due(now)) return;
+        hold.steps -= 1;
+        hold.ran += 1;
+        return gameTurn(game.clock.last_ns + std.time.ns_per_s / 60, false);
+    }
     if (gameRunning() and game.vsync.due(now)) return gameTurn(now, false);
     gameArrival();
 }
 
 /// The window loop's bound on its wait, in ns: null while nothing but an event moves the loop.
 pub fn gameWait() ?u64 {
+    if (hold.on and hold.steps == 0) return null;
     const now: u64 = @intCast(clockNs());
     if (game.vsync.retry_ns) |at| if (game.vsync.visible) return at -| now;
     if (game.mail.items.len > 0 and game.arrivalDue(gameSize() != null)) return 0;
@@ -2997,6 +3579,7 @@ fn gameTake(t: *const gpu_api.Api, g: *anyopaque) void {
 
 /// An arrival turn when one is due; not while a vsync turn is due (it takes the reads).
 fn gameArrival() void {
+    if (hold.on) return;
     if (game.readbacks.items.len + game.mail.items.len == 0 or !game.arrivalDue(gameSize() != null)) return;
     if (gpuMutant("dvui-frame-no-arrival")) return;
     if (gpuMutant("dvui-service-mail-no-arrival") and game.readbacks.items.len == 0) return;
@@ -3008,6 +3591,8 @@ fn gameArrival() void {
 /// One call of `roc_frame`: the model goes in with no extra reference and comes back.
 fn gameTurn(now: u64, arrival: bool) void {
     const size = gameSize() orelse return;
+    // The spec host with a tape: no turn while the tape has another record next, or is at its end.
+    const taped = if (spec_host) if (tape.player()) |p| p.turn() orelse return else null else null;
     const t = game.begin(now, arrival);
     // The slot source: each vsync turn takes a record slot, also with an empty list.
     if (comptime gpu_inproc) if (!arrival and game.vsync.slot != null and !gpuMutant("dvui-slot-no-frame")) {
@@ -3021,11 +3606,27 @@ fn gameTurn(now: u64, arrival: bool) void {
     const words = game_fixed.items[0..n_fixed];
     words[0..56].* = game_mod.fixed(t, size, game.scale);
     std.mem.writeInt(u32, words[4..8], n_fixed / 4, .little);
+    controls.now_ns = t.now_ns;
     controls.put(words[56..], !arrival, size.w, size.h, game.scale);
+    // Words 192 to 196 of the block: the state of the sound, after `put`, which writes them as 0.
+    if (media_mod.loaded()) |m| {
+        var state: [5]u32 = undefined;
+        m.table.audio_state(m.svc, t.now_ns, &state);
+        @memcpy(words[4 * 192 ..][0..20], std.mem.asBytes(&state));
+    }
+    if (taped) |turn| {
+        game_fixed.clearRetainingCapacity();
+        game_fixed.appendSlice(roc_block, std.mem.sliceAsBytes(turn.fixed[0..turn.words])) catch oom();
+        for ([_]*std.ArrayList(u8){ &game.events, &game.readbacks, &game.mail }, turn.lists) |list, bytes| {
+            list.clearRetainingCapacity();
+            list.appendSlice(roc_block, bytes) catch oom();
+        }
+    }
     if (spec_host) {
         copies.add(.raw_bytes, game.events.items.len + game.readbacks.items.len + game.mail.items.len);
         frame_stats.given(arrival, game.readbacks.items, game.events.items);
-        if (frame_stats.report()) |rec| if (!gpuMutant("dvui-frame-no-stats")) {
+        // A turn of a tape has only the reports of the tape: one more changes what the game shows.
+        if (frame_stats.report()) |rec| if (taped == null and !gpuMutant("dvui-frame-no-stats")) {
             if (game.events.items.len == 0) game.events.appendSlice(roc_block, &.{ 1, 0, 0, 0 }) catch oom();
             game.events.appendSlice(roc_block, &rec) catch oom();
         };
@@ -3042,7 +3643,9 @@ fn gameTurn(now: u64, arrival: bool) void {
     };
     const allocs = roc.frame_allocs;
     const bytes = roc.frame_bytes;
+    const start = if (spec_host) os.monoNs() else 0;
     const r = abi.roc_frame(E.Core.MODEL, args);
+    if (spec_host) frame_stats.cpu_ns = os.monoNs() - start;
     E.Core.MODEL = r.model;
     reclaim(&game.events, args.events);
     reclaim(&game_fixed, args.fixed);
@@ -3057,15 +3660,19 @@ fn gameTurn(now: u64, arrival: bool) void {
         frame_stats.done(roc.frame_allocs - allocs, roc.frame_bytes - bytes, c.len(), @intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr, holders);
         watchModel(@intFromPtr(E.Core.MODEL), if (c.len() > 0) framestats.allocation(@intFromPtr(c.elements_ptr), c.capacity_or_alloc_ptr) else 0);
     }
+    if (taped) |turn| tape.check(tape.player().?, out.commands.items(), turn.hash);
     // The labeled refresh of what the turn wrote (design 4.5): before `end` takes the epoch.
     const goes_idle = out.run == .idle and !gpuMutant("dvui-frame-idle");
-    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, t.now_ns, game_spec.?.every_ns, goes_idle)) {
+    // A replay takes the time of the tape, so a refresh wakes the tasks after the same turn.
+    const shown_ns = if (taped) |turn| turn.fixed[4] | @as(u64, turn.fixed[5]) << 32 else t.now_ns;
+    if (!gpuMutant("dvui-frame-no-refresh") and E.Core.frameTurn(out.changed, shown_ns, game_spec.?.every_ns, goes_idle or (out.run == .wake and !gpuMutant("dvui-wake-late")))) {
         if (spec_host) frame_stats.refreshed();
         afterWrite();
     }
-    game.end(out.on_arrival, goes_idle, E.epoch());
+    // A tape says of which kind each turn was, and holds no update that wakes an idle loop.
+    game.end(out.on_arrival, goes_idle and taped == null, E.epoch());
     // A list of the contract word alone has nothing to run.
-    if (out.commands.len() > 4) gameSend(out.commands, t.frame, arrival);
+    if (out.commands.len() > 4) gameSend(out.commands, t.frame, if (taped) |turn| turn.arrival else arrival);
 }
 
 /// The allocator of the host's lists that go to Roc (`Frame.Raw`): each block is a Roc list
@@ -3174,6 +3781,8 @@ var held_lists: HeldLists = .{};
 fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
     const list = commands_list.items();
     if (spec_host) copies.add(.list_bytes, list.len);
+    // Uploads share the frame's budget with the list.
+    if (media_mod.loaded()) |m| if (!arrival) m.table.frame(m.svc, list.len);
     var posts: PostSink = .{ .frame = frame };
     if (!game_mod.route(list, arrival and !gpuMutant("dvui-service-pass-posts"), &posts)) return;
     const why: []const u8 = blk: {
@@ -3212,6 +3821,12 @@ fn gameSend(commands_list: Bytes, frame: u64, arrival: bool) void {
 
 const PostSink = struct {
     frame: u64,
+    /// A post to a port from 0x80000000: a service of the host.
+    pub fn hostPost(_: *PostSink, port: u32, data: []const u8) void {
+        // Core `Audio.port`, the mixer, and `Controls.port`, the devices.
+        if (port == host_frame.host_port + 1) if (media_mod.loaded()) |m| m.table.tell(m.svc, 156, port, data.ptr, data.len);
+        if (port == host_frame.host_port + 2) devicePosted(data);
+    }
     pub fn post(s: *PostSink, port: u32, stamp: u64, data: []const u8) void {
         if (gpuMutant("dvui-service-no-post")) return;
         // The bytes of a post are copied for its service.
@@ -3406,6 +4021,10 @@ fn freeSimConn(c: *SimConn) void {
 /// A scope ended (`sched.release_conn`): Close 1001 (R6, 5.1).
 fn releaseConn(t: *S.Task, id: u64) void {
     // Batch 3C: watches and spawned children are scope-owned the same way.
+    if (id & TAG_MEDIA != 0) {
+        if (media_mod.loaded()) |m| m.table.end_scope(m.svc, id);
+        return;
+    }
     if (id & TAG_MASK != 0) return releaseRes(t, id);
     conns_held -|= 1;
     if (mode == .real) {
@@ -3585,6 +4204,8 @@ const stale_closed: ws_mod.Fail = .{ .closed = .{ .code = 1001, .reason = "", .c
 /// `Host.ws!` (5.3). Borrows `a` (its body is the bytes); a kind that waits releases it first.
 pub fn wsCall(kind: u32, conn: u64, num: u64, a: *Args) Answer {
     if (mode == .record) guard.fatal("Host.ws! with no scheduler running (a script needs `sim` or `real`)");
+    // Its kinds and answers are those of the web, so a tape has them for each host.
+    if (spec_host) if (tape.player()) |p| return tapedCall(p, kind, conn, a);
     const i = currentInfo();
     if (sched.current == null and (kind == 20 or kind == 23 or kind == 24)) {
         guard.fatal(switch (kind) {
@@ -3662,7 +4283,7 @@ pub fn wsCall(kind: u32, conn: u64, num: u64, a: *Args) Answer {
             if (c.closure) |cl| if (c.head == c.inbox.items.len) return closedAnswer(cl.code, cl.reason, cl.clean, cl.by);
             return answer(200, 0, "", "");
         },
-        else => return answer(0, 0, "unknown WebSocket operation", ""),
+        else => return answer(3, 0, "unknown WebSocket operation", ""),
     }
 }
 
@@ -3892,6 +4513,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //   40 clipboard text -> 200 text, 7 empty   41 set clipboard `text`
 //   45 open `text` in its default app (`xdg-open`)   46 notify `text` = `title\0body` (`notify-send`)
 //   47 environment variable `text` -> 200 text, 7 not set
+//   180 to 182 core `Notify`: post, cancel, permission (`notify.zig`)
 //   48 add embedded asset: `text` name, `body` bytes (`Desktop.add_assets!`, `assets.zig`;
 //   any mode, also off a task)
 //   50 run: text `cwd\0program\0arg\0...`, body stdin, `num` max output -> body stdout ++ stderr,
@@ -3901,7 +4523,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 //
 // Statuses: 200 done, 2 canceled, 4 not found (`text`), 5 denied, 6 failed (`text`), 7 empty
 // or dismissed, 8 too large. Every wait is a cancellation point and releases the call's Roc
-// arguments first. Real host: files and `run!` on `jobs.zig`'s pool, watches on `watch.zig`'s
+// arguments first. Real host: files and `run!` on the IO pool (hostlib/io/pool.zig), watches on `watch.zig`'s
 // thread, spawned children pumped by a pool job; a canceled `run!` kills its child (SIGTERM,
 // SIGKILL after 2 s). A watch or a spawned child belongs to the innermost scope of the task
 // that made it (released at the scope's end like a WebSocket: the watch is removed, the child
@@ -3919,7 +4541,7 @@ fn wsReceiveSim(i: *Info, id: u64, within: ?u64) Answer {
 // `BOINK_CHOOSER` answers (a path, or `dismiss`). The clipboard is SDL's in a window, else a host
 // buffer.
 
-const jobs_mod = @import("jobs.zig");
+const jobs_mod = @import("hostio").pool;
 const assets_mod = @import("assets.zig");
 const watch_mod = @import("watch.zig");
 
@@ -4004,7 +4626,12 @@ const TAG_WATCH: u64 = 1 << 62;
 const TAG_PROC: u64 = 1 << 61;
 /// An exclusive section's hold (`io.exclusive!`, `hostlib/locks.zig`).
 const TAG_LOCK: u64 = 1 << 59;
-const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK;
+/// An open database (`sqliteCall`).
+const TAG_DB: u64 = 1 << 57;
+const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK | TAG_DB;
+comptime {
+    if (@popCount(TAG_MASK | TAG_MEDIA) != 5) @compileError("two tags of a scope's resources have the same bit");
+}
 
 var res_next: u64 = 1;
 var pool: ?*jobs_mod.Pool = null;
@@ -4030,9 +4657,22 @@ var sim_spawns: std.ArrayList(*SimSpawn) = .empty;
 fn poolOf() !*jobs_mod.Pool {
     if (pool) |p| return p;
     const p = try gpa.create(jobs_mod.Pool);
-    p.init(gpa, &real.queue);
+    p.init(gpa, &real.queue, digestOnWorker);
     pool = p;
     return p;
+}
+
+fn noWriteBack(_: []const u8, _: ?[]const u8) void {}
+fn workerStoreOom(_: []const u8) noreturn {
+    @panic("jobs: out of memory");
+}
+
+/// The pool's `DigestFn` (kind 81 on a worker thread): the native hosts' store streams the
+/// file, with no size bound. A store of its own: the main thread's `store` is not shared. `digestFile` only reads `path`.
+fn digestOnWorker(alloc: std.mem.Allocator, path: [:0]const u8, alg: []const u8, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    var st = Store.init(.{ .gpa = alloc, .writeBack = noWriteBack, .fatal = workerStoreOom });
+    const f: Store.File = .{ .id = 0, .name = &.{}, .mime = &.{}, .size = 0, .path = @constCast(path), .bytes = null };
+    return st.digestFile(&f, alg, Store.DIGEST_CHUNK, out);
 }
 
 fn watcherOf() !*watch_mod.Watcher {
@@ -4104,6 +4744,9 @@ fn freeSimSpawn(s: *SimSpawn) void {
 fn releaseRes(t: *S.Task, id: u64) void {
     if (id & TAG_LOCK != 0) {
         if (locks.release(id & ~TAG_MASK)) note("t{d} lock l{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
+    } else if (id & TAG_DB != 0) {
+        // Also after `close!`: the service ignores a database that is closed.
+        if (real.sqlite) |s| s.close(null, id & ~TAG_MASK);
     } else if (id & TAG_WATCH != 0) {
         note("t{d} watch w{d} released (scope end)", .{ t.label, id & ~TAG_MASK });
         if (mode == .real) {
@@ -4148,13 +4791,30 @@ fn envValue(name: []const u8) ?[]const u8 {
 /// executable's name.
 fn dataDir(buf: []u8) ![]const u8 {
     if (mode == .sim) return "/sim/data";
+    return userDataDir(buf, &envValue);
+}
+
+fn processEnv(name: []const u8) ?[]const u8 {
+    var buf: [256]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return null;
+    return if (std.c.getenv(z.ptr)) |v| std.mem.span(v) else null;
+}
+
+/// `dataDir` with the variables that `lookup` gives: the saves of `libboink_media` are files of the
+/// user also in the simulation.
+fn userDataDir(buf: []u8, lookup: *const fn ([]const u8) ?[]const u8) ![]const u8 {
+    return userDir(buf, lookup, "XDG_DATA_HOME", os.data_home);
+}
+
+/// `$<xdg>/<app>`, or `<home>/<app>` under `$HOME`; it is made when it is missing.
+fn userDir(buf: []u8, lookup: *const fn ([]const u8) ?[]const u8, xdg: []const u8, comptime home: []const u8) ![]const u8 {
     var nbuf: [1024]u8 = undefined;
-    const app = if (envValue("BOINK_APP_NAME")) |n| n else blk: {
+    const app = if (lookup("BOINK_APP_NAME")) |n| n else blk: {
         const full = os.selfExe(&nbuf) orelse break :blk "boink-app";
         break :blk os.baseName(full);
     };
-    const xdg_dir = if (os.xdg) envValue("XDG_DATA_HOME") else null;
-    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (envValue("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ os.data_home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
+    const xdg_dir = if (os.xdg) lookup(xdg) else null;
+    const dir = if (os.is_windows) os.appDir(buf, app, false) orelse return error.NoHome else if (xdg_dir) |x| try std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ x, app }, 0) else if (lookup("HOME")) |h| try std.fmt.bufPrintSentinel(buf, "{s}/" ++ home ++ "/{s}", .{ h, app }, 0) else return error.NoHome;
     if (jobs_mod.mkdirAll(dir)) |_| return error.CannotCreate;
     return dir;
 }
@@ -4209,8 +4869,84 @@ fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
         51 => spawnCall(i, a),
         52, 55 => procWait(i, kind, num, a),
         53, 54, 56 => procCtl(i, kind, num, a),
-        else => answer(0, 0, "unknown host operation", ""),
+        else => answer(3, 0, "not on dvui", ""),
     };
+}
+
+fn sqliteService() error{OutOfMemory}!*sqlite.Service {
+    if (real.sqlite) |s| return s;
+    const s = try gpa.create(sqlite.Service);
+    s.* = sqlite.Service.init(gpa, &real.queue, .{});
+    real.sqlite = s;
+    return s;
+}
+
+/// The task `owner` was canceled or ended (hostlib/sqlite `release`).
+fn sqliteRelease(owner: TaskId) void {
+    if (mode == .real) if (real.sqlite) |s| s.release(owner);
+}
+
+/// Kinds 220 to 226 (core `Sqlite`): `num` the database (220: the picked file), `text` and
+/// `body` as core `Sqlite` sends them. Releases `a`.
+fn sqliteCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    defer a.release();
+    if (mode != .real) return answer(3, 0, "SQLite: not in the simulation (the spec step `real` has it)", "");
+    const s = sqliteService() catch return answer(6, 0, "failed\tout of memory", "");
+    // A close also runs for a canceled task (its defers), and nothing waits for it.
+    if (kind == 226) {
+        s.close(null, num);
+        return answer(200, 0, "", "");
+    }
+    if (i.canceled) return canceledAnswer();
+
+    var path_buf: [4200]u8 = undefined;
+    var place: sqlite.Place = .memory;
+    if (kind == 220 and !std.mem.eql(u8, a.text(), "memory")) {
+        if (std.mem.eql(u8, a.text(), "picked")) {
+            const f = store.find(num) orelse return answer(4, 0, "", "");
+            if (f.bytes != null) return answer(6, 0, "failed\ta spec's file is not on the disk", "");
+            place = .{ .file = f.path };
+        } else {
+            const name = dataName(a.text()) orelse return answer(6, 0, "failed\tAppData takes a file name, not a path", "");
+            var dir_buf: [4096]u8 = undefined;
+            const dir = dataDir(&dir_buf) catch |e| return answer(6, 0, @errorName(e), "");
+            const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir, name }) catch return answer(6, 0, "failed\tthe file name is too long", "");
+            place = .{ .file = path };
+        }
+    }
+
+    const seq = sched.beginWait() orelse return waitStatus(false);
+    const waiter: completion.Waiter = .{ .task = i.id, .seq = seq };
+    pending.put(gpa, i.id, .{ .kind = .sqlite, .seq = seq }) catch oom();
+    switch (kind) {
+        220 => {
+            // The scope owns it from here, so a canceled open closes it too.
+            const db = s.open(waiter, place);
+            if (db != 0) sched.addConn(TAG_DB | db);
+        },
+        221 => _ = s.exec(waiter, num, a.text(), a.body()),
+        222 => _ = s.query(waiter, num, a.text(), a.body()),
+        223 => _ = s.next(waiter, num, std.fmt.parseInt(u64, a.text(), 10) catch 0),
+        224 => _ = s.begin(waiter, num),
+        225 => _ = s.end(waiter, num, std.mem.eql(u8, a.text(), "commit")),
+        else => unreachable,
+    }
+    a.release();
+    // A canceled wait needs no `cancel` here: `onCancel` released the task.
+    const c = awaitCompletion(i) orelse return waitStatus(false);
+    defer real.queue.destroy(c);
+    note("t{d} sqlite {d}: {d}", .{ i.serial, kind, c.status });
+    return answer(c.status, c.num, c.text, c.body);
+}
+
+/// NAME of `data\tNAME`, if it names a file of the data folder and cannot leave it.
+fn dataName(text: []const u8) ?[]const u8 {
+    const prefix = "data\t";
+    if (!std.mem.startsWith(u8, text, prefix)) return null;
+    const name = text[prefix.len..];
+    if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return null;
+    if (std.mem.indexOfAny(u8, name, "/\\\x00") != null) return null;
+    return name;
 }
 
 /// Submit a job and wait for its completion (real host). Takes the job; releases `a`.
@@ -4519,7 +5255,8 @@ fn chooser(i: *Info, what: u64, a: *Args) Answer {
 //   70 get `text` key -> 200 text, 7 missing   71 set `text` key, body value   72 remove `text`
 //   73 keys -> body, one key a line, byte order
 //   80 read handle `num`, `text` "" whole (8 over 256 MiB, `num` the size) or `START\tLEN`
-//   81 digest of handle `num`, `text` the algorithm (SHA-1 ... SHA-512; 6 another)
+//   81 digest of handle `num`, `text` the algorithm (SHA-1 ... SHA-512; 6 another), or
+//   `ALG\tSTART\tLEN` for a part
 //   82 save: `num` 0 the body, else a copy of handle `num`; `text` the suggested name ->
 //   200 text where, 7 dismissed   83 release handle `num`   84 URL of handle `num`
 //   (`file://PATH`; a spec's file `file://<spec>/NAME`). 4: no such handle.
@@ -5016,7 +5753,7 @@ fn fileRead(i: *Info, kind: u32, num: u64, a: *Args) Answer {
         return canceledAnswer();
     }
     var out: [64]u8 = undefined;
-    if (kind == 81 and Store.digest(a.text(), "", &out) == null) return answer(6, 0, "unknown digest", "");
+    if (kind == 81 and Store.digest(Store.DigestSpec.parse(a.text()).alg, "", &out) == null) return answer(6, 0, "unknown digest", "");
     const j = newJob(if (kind == 80) .read_at else .digest, f.path, if (kind == 81) a.text() else "", len);
     j.at = at;
     return jobWait(i, j, a, what);
@@ -5186,6 +5923,7 @@ pub const spec_run = struct {
     /// answers 4). The store, the task mode and the clock stay. False when a task is left.
     pub fn reloadBegin() bool {
         store.dropFiles();
+        notifications.clear(gpa);
         switch (mode) {
             .record => {
                 @import("hosted.zig").dropStarted();
@@ -5233,7 +5971,12 @@ const dash_why = "a target with a leading - is not opened (xdg-open reads it as 
 /// in the simulation too. A notify on Windows (real mode): status 6 with `os.notify_why`.
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
     var fb: [3][]const u8 = undefined;
-    const f = fields(a.text(), &fb);
+    return launchFields(i, kind, fields(a.text(), &fb), a, false);
+}
+
+/// `launch` of the fields `f` (slices of `a`'s text or body); with `must_exit_0`, a tool that
+/// ends with another code answers status 6.
+fn launchFields(i: *Info, kind: u32, f: []const []const u8, a: *Args, must_exit_0: bool) Answer {
     var ab: [6][]const u8 = undefined;
     const argv_or = launchArgv(kind, f, &ab);
     if (argv_or) |_| {} else |e| if (e == error.LeadingDash) {
@@ -5241,7 +5984,7 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         return answer(6, 0, dash_why, "");
     }
     if (mode == .sim) {
-        note("t{d} {s} {s}", .{ i.serial, if (kind == 45) "open" else "notify", a.text() });
+        if (kind == 45) note("t{d} open {s}", .{ i.serial, f[0] }) else note("t{d} notify {s}\x00{s}", .{ i.serial, f[0], if (f.len > 1) f[1] else "" });
         a.release();
         return answer(200, 0, "", "");
     }
@@ -5253,10 +5996,91 @@ fn launch(i: *Info, kind: u32, a: *Args) Answer {
         a.release();
         return answer(6, 0, os.notify_why, "");
     };
+    const r = jobWait(i, argvJob(argv), a, if (kind == 45) "open" else "notify");
+    if (must_exit_0 and r.status == 200 and r.num != 0) return answer(6, 0, "the notification program failed", "");
+    return r;
+}
+
+fn argvJob(argv: []const []const u8) *jobs_mod.Job {
     const j = newJob(.run, "", "", 64 * 1024);
     j.argv = gpa.alloc([:0]u8, argv.len) catch oom();
     for (argv, 0..) |s, k| j.argv[k] = gpa.dupeSentinel(u8, s, 0) catch oom();
-    return jobWait(i, j, a, if (kind == 45) "open" else "notify");
+    return j;
+}
+
+// ---------------------------------------------------------------- core.Notify (kinds 180 to 182)
+
+var notifications: notify.Schedule = .{};
+
+/// The completions of the notification tools that no task waits for.
+const NOTIFY_TASK: u64 = std.math.maxInt(u64) - 19;
+comptime {
+    const owners = [_]u64{ STDIN_WAITER.task, STORE_TASK, JOB_TASK, GPU_TASK, MEDIA_TASK, PICK_TASK, WATCH_TASK, NOTIFY_TASK };
+    for (owners, 0..) |x, n| for (owners[n + 1 ..]) |y| if (x == y) @compileError("two owners of completions have the same id");
+}
+
+/// Kinds 180 (post), 181 (cancel: only a waiting post can go) and 182 (permission: a desktop
+/// notification needs none).
+fn notifyCall(i: *Info, kind: u32, a: *Args) Answer {
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    if (kind == 181) {
+        notifications.remove(gpa, a.text());
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    // The simulation shows nothing, so it has notifications on every system.
+    if (os.is_windows and mode == .real) {
+        a.release();
+        return answer(3, 0, os.notify_why, "");
+    }
+    if (kind == 182) {
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    const post = notify.parse(a.text()) orelse {
+        a.release();
+        return answer(6, 0, "a notification post is malformed", "");
+    };
+    if (post.has_actions) {
+        a.release();
+        return answer(3, 0, "actions", "");
+    }
+    const now_ms: i64 = @intCast(if (mode == .real) wallMs() else vnow / ms);
+    if (post.at_ms > now_ms) {
+        const due = sched.clock() +| @as(u64, @intCast(post.at_ms - now_ms)) *| ms;
+        notifications.put(gpa, post, due) catch oom();
+        a.release();
+        return answer(200, 0, "", "");
+    }
+    notifications.remove(gpa, post.id);
+    return launchFields(i, 46, &.{ post.title, post.body }, a, true);
+}
+
+/// Show the waiting posts due at clock time `now`, in time order. No task waits for them.
+fn fireNotifications(now: u64) void {
+    while (notifications.takeDue(now)) |w| {
+        defer w.deinit(gpa);
+        if (mode == .sim) {
+            note("notify {s}\x00{s}", .{ w.title, w.body });
+            continue;
+        }
+        var ab: [6][]const u8 = undefined;
+        const argv = os.notifyArgv(w.title, w.body, &ab) orelse continue;
+        const p = poolOf() catch |e| {
+            applog.line(@errorName(e));
+            continue;
+        };
+        const j = argvJob(argv);
+        j.wake = os.EventFd.init() catch null;
+        j.waiter = .{ .task = NOTIFY_TASK, .seq = 0 };
+        _ = p.submit(j) catch |e| {
+            p.freeJob(j);
+            applog.line(@errorName(e));
+        };
+    }
 }
 
 fn runJob(text: []const u8, body: []const u8, max: u64) ?*jobs_mod.Job {

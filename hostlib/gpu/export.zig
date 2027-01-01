@@ -1,13 +1,20 @@
 //! The root of `libboink_gpu` (GPU14, GPU15): gpu.zig behind the C table of api.zig, for an engine
 //! that takes it only into apps that call core `GpuDevice`: a `.a` that Android links, a `.dylib`
 //! that the macOS engine loads. wgpu-native is the app's `libwgpu_native`, loaded at the first GPU
-//! kind (`boink_wgpu_dynamic`).
+//! kind (`boink_wgpu_dynamic`). An app of iOS links the `.a` of both.
 const std = @import("std");
 const builtin = @import("builtin");
 const gpu = @import("gpu");
 const api = @import("api");
 
-pub const boink_wgpu_dynamic = true;
+pub const boink_wgpu_dynamic = builtin.os.tag != .ios;
+
+/// Zig keeps the signal stack of a thread (256 KiB of zeros) in the file, and bionic has its own. Stack traces and the
+/// network of `std.Io` have no use in an app.
+pub const std_options: std.Options = if (builtin.abi.isAndroid()) .{ .signal_stack_size = null, .allow_stack_tracing = false, .networking = false } else .{};
+
+/// Zig 0.17 has no debug output for iOS: `std.Io.Threaded` does not compile there.
+pub const std_options_debug_io: std.Io = if (builtin.os.tag == .ios) .failing else std.Io.Threaded.global_single_threaded.io();
 
 extern fn malloc(n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
@@ -39,11 +46,27 @@ const Host = struct { svc: *gpu.Service, wake: api.Wake, ctx: ?*anyopaque };
 
 /// The service options of the next `start` (the DVUI GPU host sets them; the defaults are those of
 /// Android and macOS).
-pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false } = .{};
+pub var options: struct { backends: gpu.Backends = .os, software: bool = true, fail_device: bool = false, no_screen: bool = false, cache_folder: ?[]const u8 = null, app_version: u64 = 0 } = .{};
 
 /// The service of a handle of `start` (the DVUI GPU host, which links this file).
 pub fn serviceOf(s: *anyopaque) *gpu.Service {
     return hostOf(s).svc;
+}
+
+const DlInfo = extern struct { fname: ?[*:0]const u8, fbase: ?*anyopaque, sname: ?[*:0]const u8, saddr: ?*anyopaque };
+extern fn dladdr(addr: *const anyopaque, info: *DlInfo) c_int;
+
+/// Android 13 and later set `TMPDIR` to the cache folder of the app. An older one keeps no pipelines, and
+/// this way an app with no GPU has no code for it. Each installation of a version of the app is in a
+/// folder of another name, so the path of this library is the version.
+fn androidCache() void {
+    options.cache_folder = std.mem.span(std.c.getenv("TMPDIR") orelse return);
+    var info: DlInfo = undefined;
+    if (dladdr(&boink_gpu_api, &info) != 0) if (info.fname) |f| {
+        options.app_version = std.hash.Wyhash.hash(0, std.mem.span(f));
+        return;
+    };
+    options.cache_folder = null;
 }
 
 fn wakeOf(ctx: ?*anyopaque, ticket: u64) void {
@@ -62,7 +85,8 @@ fn start(wake: api.Wake, ctx: ?*anyopaque, host: [*]const u8, host_len: usize) c
         return null;
     };
     h.* = .{ .svc = undefined, .wake = wake, .ctx = ctx };
-    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen }) catch {
+    if (comptime builtin.abi.isAndroid()) androidCache();
+    h.svc = gpu.Service.start(heap, .{ .wake = &wakeOf, .ctx = h, .host = name, .backends = options.backends, .software = options.software, .fail_device = options.fail_device, .no_screen = options.no_screen, .cache_folder = options.cache_folder, .app_version = options.app_version }) catch {
         heap.free(name);
         heap.destroy(h);
         return null;
@@ -82,6 +106,29 @@ fn submit(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize
     return hostOf(s).svc.submit(kind, num, text[0..text_len], body[0..body_len], scope) catch 0;
 }
 
+/// A `submit_owned` in the queue.
+const Owned = struct {
+    release: api.Release,
+    ctx: ?*anyopaque,
+    token: u64,
+
+    fn done(ctx: ?*anyopaque, _: u64) void {
+        const o: *Owned = @ptrCast(@alignCast(ctx.?));
+        const x = o.*;
+        heap.destroy(o);
+        x.release(x.ctx, x.token);
+    }
+};
+
+fn submitOwned(s: *anyopaque, kind: u32, num: u64, text: [*]const u8, text_len: usize, body: [*]const u8, body_len: usize, scope: u64, release: api.Release, ctx: ?*anyopaque, token: u64) callconv(.c) u64 {
+    const o = heap.create(Owned) catch return 0;
+    o.* = .{ .release = release, .ctx = ctx, .token = token };
+    return hostOf(s).svc.submitHeld(kind, num, text[0..text_len], body[0..body_len], scope, .{ .ctx = o, .release = &Owned.done, .token = 0 }) catch {
+        heap.destroy(o);
+        return 0;
+    };
+}
+
 fn take(s: *anyopaque, ticket: u64, out: *api.Answer) callconv(.c) u32 {
     const a = hostOf(s).svc.take(ticket) orelse return 0;
     out.* = .{ .status = a.status, .num = a.num, .text = a.text.ptr, .text_len = a.text.len, .body = a.body.ptr, .body_len = a.body.len };
@@ -95,6 +142,12 @@ fn frameList(s: *anyopaque, list: [*]const u8, list_len: usize, frame: u64, arri
 
 fn listsWaiting(s: *anyopaque) callconv(.c) u32 {
     return hostOf(s).svc.listsWaiting();
+}
+
+fn listWork(s: *anyopaque, work_ns: *u64) callconv(.c) i32 {
+    const work = &hostOf(s).svc.list_work;
+    work_ns.* = work.ns.load(.monotonic);
+    return work.thread.load(.monotonic);
 }
 
 fn takeFrame(s: *anyopaque, out: *api.Answer) callconv(.c) u32 {
@@ -156,5 +209,7 @@ pub export const boink_gpu_api: api.Api = .{
     .screen = &screen,
     .frame_list = &frameList,
     .take_frame = &takeFrame,
+    .submit_owned = &submitOwned,
     .lists_waiting = &listsWaiting,
+    .list_work = &listWork,
 };

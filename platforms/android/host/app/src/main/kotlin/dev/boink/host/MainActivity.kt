@@ -8,8 +8,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,14 +22,33 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.Display
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import java.lang.ref.WeakReference
+
+/** Core Clipboard on ClipboardManager. Android 10 and later give a read only to the app in front (else: no text). */
+class AndroidClipboard(private val context: Context) : SystemClipboard {
+    private val manager = context.getSystemService(ClipboardManager::class.java)
+
+    override fun text(): String? {
+        val clip = manager.primaryClip ?: return null
+        return if (clip.itemCount == 0) null else clip.getItemAt(0).coerceToText(context)?.toString()
+    }
+
+    override fun setText(text: String) = manager.setPrimaryClip(ClipData.newPlainText("text", text))
+}
 
 /** The process-wide session: the engine starts once; Activities attach and detach. */
 object Session {
@@ -38,6 +59,10 @@ object Session {
     // The system keeps only a weak reference to it.
     private var scaleListener: Any? = null
     private val pump = Runnable { host?.pump() }
+
+    /** The input devices and the sound of a game; null before the session starts. */
+    var devices: Devices? = null
+        private set
 
     /** The windows of the `gpu-surface` elements, which outlive an Activity. */
     val surfaces = Surfaces { name, window, w, h, what -> BoinkEngine.gpuSurface(name.toByteArray(), window, w, h, what) }
@@ -52,8 +77,10 @@ object Session {
         // The local storage area: one file in the app's files directory (ad.md 1).
         val store = FileStore(File(context.applicationContext.filesDir, "boink"), log = { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) })
         val engine = JniEngine()
+        val sockets = systemSockets { main.post(it) }
         val h = Host(engine, clock = System::currentTimeMillis, uptime = SystemClock::uptimeMillis, player = ComposePlayer(), playLog = Probe.playLog(context), isMain = { Looper.myLooper() == Looper.getMainLooper() }, store = store,
-            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }))
+            net = HttpNet({ main.post(it) }, JniCookieJar(), { level, text -> Log.println(if (level == 2) Log.ERROR else Log.INFO, "Boink", text) }),
+            sockets = sockets, clipboard = AndroidClipboard(context.applicationContext))
         // Native callbacks arrive after the entry returned; effects become turns of their own.
         BoinkEngine.callbacks = object : NativeCallbacks {
             override fun log(level: Int, bytes: ByteArray) {
@@ -86,8 +113,11 @@ object Session {
         }
         val density = context.applicationContext.resources.displayMetrics.density
         val display = context.applicationContext.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-        val loop = FrameLoop(engine, { run -> Choreographer.getInstance().postFrameCallback { run(it) } }, { !h.terminated && h.halted == null && !h.stopped },
-            { (1_000_000_000f / (display?.refreshRate?.takeIf { it > 0f } ?: 60f)).toLong() }, { density }, { run -> h.call("frame", run) })
+        val devices = Devices(context.applicationContext, density)
+        this.devices = devices
+        h.onGame = devices::effect
+        val loop = FrameLoop(engine, ::nextVsync, { !h.terminated && h.halted == null && !h.stopped },
+            { (1_000_000_000f / (display?.refreshRate?.takeIf { it > 0f } ?: 60f)).toLong() }, { density }, { run -> h.call("frame", run) }, devices::sendPads)
         frames = loop
         h.afterTurn = loop::poke
         host = h
@@ -98,11 +128,20 @@ object Session {
             ValueAnimator.registerDurationScaleChangeListener(listener)
             scaleListener = listener
         }
+        BoinkEngine.text = SystemText
+        BoinkEngine.host(context.applicationContext.assets, File(context.applicationContext.filesDir, "saves").path.toByteArray(), sockets != null)
         // A debuggable (check) build runs the convention check; a release build has 0 B of it.
         h.start(options = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) 1 else 0)
+        devices.begin()
         h.restore(restore)
         Dev.start(h)
         h
+    }
+
+    private fun nextVsync(run: (Long, Long) -> Unit) {
+        val choreographer = Choreographer.getInstance()
+        if (Build.VERSION.SDK_INT >= 33) choreographer.postVsyncCallback { run(it.frameTimeNanos, it.preferredFrameTimeline.expectedPresentationTimeNanos) }
+        else choreographer.postFrameCallback { run(it, 0) }
     }
 
     /** The animator duration scale of the system; 0 is reduced motion. Read at the start, when the app comes back, and (API 33) at each change. */
@@ -154,6 +193,8 @@ class MainActivity : ComponentActivity() {
         host = Session.get(this, savedInstanceState?.getStringArrayList(NAV_KEY) ?: emptyList())
         host.attach(this)
         Session.view = WeakReference(window.decorView)
+        Session.devices?.attach(this)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         // A link that starts the app, before its first frame. A saved state is a restart of a screen that had the link
         // already, and the history of recent apps repeats the old intent.
         if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) open(intent)
@@ -167,8 +208,15 @@ class MainActivity : ComponentActivity() {
         host.onBack = { back.isEnabled = it != 0 }
         // The splash window background (Android 10 and 11) is the launch screen only: the app draws on a plain one.
         window.setBackgroundDrawableResource(R.color.boink_splash_background)
+        if (fullScreen) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         setContent {
-            BoinkRoot(host)
+            CompositionLocalProvider(LocalFullScreen provides fullScreen) { BoinkRoot(host) }
         }
         // API 35 and later draw the app behind the system bars: their icons must be dark on the light surface.
         // A change of the theme makes a new Activity.
@@ -177,6 +225,7 @@ class MainActivity : ComponentActivity() {
             val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (light) bars else 0, bars)
         }
+        if (fullScreen) hideBars()
         // After setContent, which replaces the views of the window.
         Dev.attach(this)
     }
@@ -220,8 +269,30 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Session.readMotion()
-        if (host.stopped) host.resume()
+        if (host.stopped) {
+            host.resume()
+            Session.devices?.shown()
+        }
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (host.owns(this)) Session.devices?.focus(hasFocus)
+        // The keyboard and a dialog bring the bars back.
+        if (hasFocus && fullScreen) hideBars()
+    }
+
+    /** `apk.sh` with FULLSCREEN=1. */
+    private val fullScreen by lazy { packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA).metaData?.getBoolean("boink.fullscreen") == true }
+
+    private fun hideBars() = WindowCompat.getInsetsController(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = Session.devices?.key(event) == true || super.dispatchKeyEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = Session.devices?.motion(event) == true || super.dispatchGenericMotionEvent(event)
 
     // A paused app runs no frames; a rotation makes a new screen that resumes them.
     override fun onResume() {
@@ -236,13 +307,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         // A rotation is not the background: timers and plays go on. A new screen that took the tree goes on too.
-        if (!isChangingConfigurations && host.owns(this)) host.stop()
+        if (!isChangingConfigurations && host.owns(this)) {
+            host.stop()
+            Session.devices?.hidden()
+        }
         super.onStop()
     }
 
     override fun onDestroy() {
         if (host.owns(this)) host.onBack = {}
         host.detach(this)
+        Session.devices?.detach(this)
         super.onDestroy()
     }
 }

@@ -1,0 +1,36 @@
+# tests/macos/over on a Mac: the game gets a press on the text and in the gap of the container over its surface, not one
+# on the panel, on the text in it or on the button (scripts/macos.sh gpu). A press is on the middle of an element.
+start
+click button "setup"
+await-work
+drawables screen 0
+frame 1000
+drawables screen 1
+# The devices start with the first press, and the runner decides whether the window has the focus.
+devices-mac-press panel
+devices-mac-release
+input focus 0 1
+frame 1016
+devices-mac-press free
+devices-mac-release
+frame 1032
+click button "show"
+dump
+devices-mac-press open
+devices-mac-release
+frame 1048
+click button "show"
+dump
+devices-mac-press panel
+devices-mac-release
+frame 1064
+devices-mac-press score
+devices-mac-release
+frame 1080
+devices-mac-press jump
+devices-mac-release
+frame 1096
+click button "show"
+dump
+drawables screen 7
+capture screen

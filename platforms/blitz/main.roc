@@ -19,7 +19,7 @@ platform ""
 		# nominal `View`, `Ctx` and `Io`.
 		core: "../../packages/core/main.roc",
 		# The Roc nightly that this platform is built and tested with.
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
@@ -101,6 +101,8 @@ platform ""
 	}
 
 import core.App
+import core.Grant
+import core.Grant
 import core.View
 import core.Io
 import core.Ctx
@@ -120,11 +122,34 @@ import Timer
 import WebSocket
 import Window
 
+# The app's `grants`, if it has them, checked before `init!`: a list that is not valid stops
+# the app with the reason.
+check_grants! : {} => {}
+check_grants! = |{}|
+	match main.?grants {
+		Ok(grants) =>
+			match Grant.check(grants) {
+				Ok({}) => {}
+				Err(problem) => crash Grant.describe(problem)
+			}
+		Err(MissingField) => {}
+	}
+
+# Every host operation of the app goes through here: with `grants`, the guard refuses what they
+# do not allow.
+guarded_call! : U32, U64, Str, List(U8) => Io.Answer
+guarded_call! = |kind, num, text, bytes|
+	match main.?grants {
+		Ok(grants) => (Grant.guard(grants, |k, n, t, b| Host.call!(k, n, t, b)))(kind, num, text, bytes)
+		Err(MissingField) => Host.call!(kind, num, text, bytes)
+	}
+
 # A dev build (`boink dev` writes `dev: {}` into its copy of the app) first turns on the
 # host's dev mode level 2 (`Host.dev!`); a production build never names `roc_dev`, so the
 # host's level-2 code is not linked.
 init_for_host! : Str => Box(Model)
 init_for_host! = |flags| {
+	check_grants!({})
 	match main.?dev {
 		Ok(_) => Host.dev!({})
 		Err(MissingField) => {}
@@ -250,7 +275,7 @@ keep_load_for_host = |text, b|
 io_for : Block -> Io(Model)
 io_for = |block|
 	Io.new({
-		call!: |k, n, t, b| Host.call!(k, n, t, b),
+		call!: |k, n, t, b| guarded_call!(k, n, t, b),
 		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
 		model!: |{}| (Box.unbox(Host.model!(Host.Model.Model(block))), Host.env!(block)),
 		start!: |key, task!| Host.start!(
@@ -404,13 +429,13 @@ await_for = |block|
 			if kind == 99 {
 				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
 			} else if kind >= 100 {
-				r = Host.call!(kind - 100, n, a, c)
+				r = guarded_call!(kind - 100, n, a, c)
 				text = r.text.to_utf8()
 				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
 			} else {
 				match kind {
 					1 => {
-						r = Host.call!(1, 0, "${a} ${b}\n", c)
+						r = guarded_call!(1, 0, "${a} ${b}\n", c)
 						{ status: if (r.status == 2) 0 else r.status, body: r.body }
 					}
 					2 => {

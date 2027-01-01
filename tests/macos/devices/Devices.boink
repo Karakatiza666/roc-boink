@@ -1,0 +1,154 @@
+<script lang="roc">
+import core.Asset
+import core.Audio
+import core.Controls
+import core.Ctx
+import core.Facts
+import core.Io
+import core.Saves
+import core.TextRaster
+
+Model : { game : World, shown : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { game: { seen: "", audio: "", posts: [], list: [] }, shown: "" }
+</script>
+
+<script public lang="roc">
+World : { seen : Str, audio : Str, posts : List((U32, List(U32))), list : List(U8) }
+
+## Show the line that `task!` gives.
+run! : Ctx(Model), (Io(Model) => Str) => {}
+run! = |ctx, task!| {
+	ctx.run!(
+		|io| {
+			line = task!(io)
+			io.write!(|m| { ..m, shown: line })
+			Ok({})
+		},
+	)
+}
+
+told : Try(Str, Asset.Error) -> Str
+told = |r|
+	match r {
+		Ok(line) => line
+		Err(e) => Asset.message(e)
+	}
+
+saved : Try(Str, Saves.Error) -> Str
+saved = |r|
+	match r {
+		Ok(line) => line
+		Err(e) => Saves.message(e)
+	}
+
+# Every fact but the cores, which are those of the machine.
+facts! : Io(Model) => Str
+facts! = |io| {
+	f = Facts.read!(io)
+	names = [(Audio, "audio"), (Assets, "assets"), (Saves, "saves"), (TextGlyphs, "glyphs"), (TextShaping, "shaping"), (Pads, "pads"), (Rumble, "rumble"), (TouchFirst, "touch"), (PointerLock, "lock"), (KeyLabels, "labels")]
+	on = names.fold([], |l, (fact, name)| if (f.can(fact)) l.append(name) else l)
+	Str.join_with(on, " ")
+}
+
+labels! : Io(Model) => Str
+labels! = |io| Str.join_with(Controls.labels!(io).split_on("\n"), "|")
+
+files! : Io(Model) => Try(Str, Asset.Error)
+files! = |io| {
+	f = Asset.open!(io, "grey1.png")?
+	head = Asset.bytes!(io, { ..Asset.whole(f), at: 1, len: 3, size: 3 })?
+	picture = Asset.pixels!(io, Asset.whole(f))?
+	Asset.close!(io, f)
+	Ok("file ${f.len.to_str()} ${Str.from_utf8_lossy(head)} ${picture.width.to_str()}x${picture.height.to_str()} ${picture.rgba.len().to_str()}")
+}
+
+none! : Io(Model) => Try(Str, Asset.Error)
+none! = |io| {
+	f = Asset.open!(io, "none.png")?
+	Ok("opened ${f.len.to_str()}")
+}
+
+saves! : Io(Model) => Try(Str, Saves.Error)
+saves! = |io| {
+	Saves.write!(io, "slot", [1, 2, 3])?
+	Saves.write!(io, "slot", [4, 5])?
+	bytes = Saves.read!(io, "slot")?
+	names = Saves.list!(io)?.map(|e| "${e.name} ${e.bytes.to_str()}")
+	Saves.remove!(io, "slot")?
+	left = Saves.list!(io)?.len()
+	Ok("saves [${Str.join_with(names, ",")}] ${bytes.len().to_str()} left ${left.to_str()}")
+}
+
+sound! : Io(Model) => Try(Str, Asset.Error)
+sound! = |io| {
+	audio = Audio.open!(io, [])?
+	f = Asset.open!(io, "tone.ogg")?
+	clip = audio.load!(Asset.whole(f), Decode)?
+	Asset.close!(io, f)
+	audio.play!(clip, { gain: 0.1 })
+	Ok("sound ${clip.channels.to_str()} on port ${audio.port().to_str()}")
+}
+
+text! : Io(Model) => Try(Str, Asset.Error)
+text! = |io| {
+	sheet = TextRaster.raster!(io, { family: "sans-serif", weight: 400, px: 32, spread: 4, ink: Field, texts: ["A", " ", "AB"], pairs: [{ left: "H", right: "H" }, { left: "A", right: "V" }] })?
+	bytes = Asset.bytes!(io, sheet.pixels)?
+	Asset.close!(io, sheet.pixels.file)
+	size = sheet.width.to_u64() * sheet.height.to_u64()
+	ink = |i|
+		match sheet.glyphs.get(i) {
+			Ok(g) => g.w > 8 and g.h > 8
+			Err(_) => Bool.False
+		}
+	kerned =
+		match sheet.kerns {
+			[k] => k.left == "A" and k.right == "V" and k.advance < 0 and k.advance > -16
+			_ => Bool.False
+		}
+	inside = bytes.fold(Bool.False, |any, b| any or b > 128)
+	Ok("text ${sheet.glyphs.len().to_str()} A ${yes(ink(0))} space ${yes(ink(1))} AB ${yes(ink(2))} pixels ${yes(bytes.len() == size and inside)} height ${yes(sheet.ascent > 16 and sheet.descent > 0)} AV closer ${yes(kerned)}")
+}
+
+font! : Str -> (Io(Model) => Try(Str, Asset.Error))
+font! = |path| |io| {
+	f = Asset.open!(io, path)?
+	TextRaster.font!(io, "Own", Asset.whole(f))?
+	Asset.close!(io, f)
+	Ok("font added")
+}
+
+yes : Bool -> Str
+yes = |on| if (on) "yes" else "no"
+
+## The last vsync turn.
+turn : World -> Str
+turn = |w| "${w.seen}; audio ${w.audio}"
+
+## A rumble of the first gamepad and of the phone, and the focus: the
+## host gets the press of a post before its moves.
+devices : List((U32, List(U32)))
+devices = [(0x80000002, [1, 0x0005_0001, 0, F32.to_bits(0.5), F32.to_bits(1), 200, 0x0005_0001, 4, F32.to_bits(1), 0, 100, 0x0002_0002, 0, 0x0002_0002, 6])]
+</script>
+
+<vstack spacing={4} padding={All(8)}>
+	<hstack spacing={4}>
+		<button onclick={|_, ctx| run!(ctx, facts!)}>facts</button>
+		<button onclick={|_, ctx| run!(ctx, labels!)}>labels</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(files!(io)))}>files</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(none!(io)))}>none</button>
+		<button onclick={|_, ctx| run!(ctx, |io| saved(saves!(io)))}>saves</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(sound!(io)))}>sound</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(text!(io)))}>text</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(font!("fake.font")(io)))}>font</button>
+		<button onclick={|_, ctx| run!(ctx, |io| told(font!("tone.ogg")(io)))}>no font</button>
+		<button onclick={|_| game = { ..game, posts: devices }}>post</button>
+		<button onclick={|_| shown = turn(game)}>show</button>
+	</hstack>
+	<hstack id="stick" spacing={4} data-control={5}>
+		<text id="word">stick</text>
+		<button id="jump" data-control={3}>jump</button>
+	</hstack>
+	<text id="shown">{shown}</text>
+</vstack>

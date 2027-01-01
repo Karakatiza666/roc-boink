@@ -1,5 +1,5 @@
 ; A lambda of a handler that reads the model (tests/spec/lambda_reads_tpl): boink reads the value
-; into a local before the statement. The lambda gets the
+; into a local before the statement, since Roc refuses a `var` in a lambda. The lambda gets the
 ; value at its statement: after the write before it, not the write after it. The law while a task
 ; waits: the task holds the value, not the model.
 (test "a lambda of a handler reads the model at its statement, and its task does not hold the model"

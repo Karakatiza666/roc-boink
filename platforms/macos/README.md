@@ -45,16 +45,25 @@ Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOI
 | `scripts/macos.sh spec APP NAME` | a spec in the spec mode, the verdict lines diffed with `NAME.verdict` (the Linux host's golden); the dumps and the log in `.tmp/macos/APP.NAME.err` |
 | `scripts/macos.sh live APP` | live HTTP of the app against a `python3 -m http.server` on 127.0.0.1 |
 | `scripts/macos.sh timing APP FLAGS` | a timed launch with `BOINK_TIMING=1` (the benchmark, `tests/macos/bench.md`) |
+| `scripts/macos.sh media` | `tests/macos/devices` on the test host: files, sounds, saves, text and the devices of a game, with `libboink_media.dylib` of `zig build macos-media` |
 | `scripts/macos.sh bundle APP` | `.tmp/macos/NAME.app`: `Info.plist`, the icon, `assets/`; ad-hoc signed and file-checked (`bundle-check`) |
 
 The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counters; the release build has none of it (0 B). Environment of the test build: `BOINK_APPEARANCE=dark`, `BOINK_SHOT=FILE` (a PNG of the window), `BOINK_NO_COUNTERS=1`, `BOINK_SPLIT`. Any build: `BOINK_TIMING=1` (each turn's engine, apply and layout times on stderr), `BOINK_WORKERS=N` (the worker pool limit). `ROC_ASSETS` names the assets folder of an app outside a bundle.
+
+## Games: devices, files, sounds, saves and text
+
+An app with a `main.game` gets the keyboard, the mouse, gamepads and the names of the keys (core `Controls`): `host/Devices.swift` and `host/Pads.swift` give them to the engine through `boink_engine_input` and `boink_engine_pads`. `host/Parts.swift` gives the engine the folders of the assets and of the saves, and the text engine of `host/TextEngine.swift` (core `TextRaster`). `engine/boink_engine.h` has the contract, which the iOS and Android hosts share.
+
+Core `Asset`, `Audio`, `Saves` and `TextRaster` need `libboink_media.dylib` in `Contents/Frameworks` or beside the program. `scripts/macos.sh bundle` puts it there for an app that uses one of them. No other app has it. An app that calls `Asset.open!` also needs `libboink_packs.dylib` in the same folder, and one that calls `Audio.open!` needs `libboink_audio.dylib`. Their licence texts are in `hostlib/media/`. Without the library the calls answer `unsupported`. The saves are in `~/Library/Application Support/BUNDLE_ID/saves`.
+
+GameController and CoreHaptics are loaded when a game starts, so the link inputs of an app do not name them.
 
 ## Build an app from the release URL
 
 The macOS platform is one Roc bundle, `roc-boink-macos`, named by its release URL as the other platforms are. It holds the prebuilt `libhost.a` (the release build) and the `.tbd` link stubs of the libraries the host calls. You need:
 
 - an Apple silicon Mac with macOS 15 or later to run an app;
-- `roc` `nightly-2026-12-16-0107675` on PATH.
+- `roc` `nightly-2026-12-28-23ebd0a` on PATH.
 
 Linking needs no Xcode and no Command Line Tools. The stubs in the bundle are generated from the names `libhost.a` references, and roc links with its own `ld64.lld` and its own `libSystem.tbd`, so it reads no SDK. The stub probe linked and ran `counter` and `swap` that way under `env -i DEVELOPER_DIR=/nonexistent`, with no `SDKROOT` and `PATH=/usr/bin:/bin`, and every spec passed. The release check builds `counter` and `todos` from the bundle URLs in the same environment.
 

@@ -23,14 +23,20 @@
         .{ .name = "stop", .doc = "a native control callback has no propagation to stop" },
         .{ .name = "capture", .doc = "the mobile hosts have no pointer capture" },
         .{ .name = "lock", .doc = "the mobile hosts have no pointer lock" },
+        .{ .name = "outside", .doc = "a native control gets its own touches only, not the touches of the screen around it" },
+    },
+    // web-apis 3.6: the observers of a browser.
+    .retired_events = .{
+        .{ .name = "size", .use = "the mobile hosts send no size event. Give the element its size with `width` and `height`." },
+        .{ .name = "visible", .use = "the mobile hosts send no event when an element comes into view. A lazy list (`{#each ... lazy}`) mounts only the rows in view." },
     },
 
     // V1 elements (A1-SPEC.md 2.2), and `image` for the host extensions (PLAN.md 1).
     .elements = .{
-        .{ .name = "column", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a vertical stack: Column, VStack" },
-        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a horizontal stack, also one row of a list: Row, HStack" },
+        .{ .name = "column", .attrs = .{ "spacing", "padding", "align", "palette", "fill", "radius" }, .doc = "a vertical stack: Column, VStack" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "palette", "fill", "radius" }, .doc = "a horizontal stack, also one row of a list: Row, HStack" },
         .{ .name = "list", .attrs = .{ "spacing", "padding", "palette" }, .table = true, .doc = "a lazy list; each child is one row: LazyColumn, LazyVStack" },
-        .{ .name = "form", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a vertical stack; IME Done or its submit button sends submit" },
+        .{ .name = "form", .attrs = .{ "spacing", "padding", "align", "palette", "fill", "radius" }, .doc = "a vertical stack; IME Done or its submit button sends submit" },
         .{ .name = "text", .attrs = .{ "text-style", "color" }, .doc = "the text of its children: Text" },
         // `compose-ripple-color`: Android only (the `ios` target refuses it).
         .{ .name = "button", .attrs = .{ "variant", "enabled", "submit", "compose-ripple-color", "role" }, .doc = "a button titled by its children; sends click; in a `dialog`, one of its actions with its `role`" },
@@ -51,14 +57,17 @@
         // GP4: an alert while it is mounted (docs/MOBILE_GAPS_SKIP.md 3).
         .{ .name = "dialog", .attrs = .{"title"}, .doc = "an alert while it is mounted: its `title`, the text of its `text` children and its `button` children as the actions; Back or a tap outside sends close; it shows over all screens and sheets: AlertDialog, UIAlertController" },
         // GP2 and GP3 (docs/MOBILE_GAPS_SKIP.md): a column that scrolls, and the controls of a value.
-        .{ .name = "scroll", .attrs = .{ "spacing", "padding", "align", "palette" }, .doc = "a column that scrolls: Column with verticalScroll, ScrollView; a `ctx.scroll_to!` scrolls to an `id` in it" },
+        .{ .name = "scroll", .attrs = .{ "spacing", "padding", "align", "palette", "fill", "radius" }, .doc = "a column that scrolls: Column with verticalScroll, ScrollView; a `ctx.scroll_to!` scrolls to an `id` in it" },
         .{ .name = "switch", .attrs = .{ "title", "checked", "enabled" }, .doc = "an on/off switch with an optional title; sends change (true or false)" },
         .{ .name = "slider", .attrs = .{ "value", "min", "max", "step", "enabled" }, .doc = "a slider from `min` (0) to `max` (100) in steps of `step` (1); sends input with the number" },
         // GPU14: the surface of core `GpuDevice.surface!` (docs/design/gpu-worker-design.md 6.6).
-        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS has no GPU path yet (an empty view). Without `width` and `height` it fills the width and is 200 high" },
+        .{ .name = "overlay", .attrs = .{ "padding", "palette" }, .doc = "its first child fills it, and the others lie on it, each at its `anchor` inside `padding`: Box, ZStack; the controls over the picture of a game" },
+        .{ .name = "gpu-surface", .attrs = .{"name"}, .doc = "the GPU surface `name` of core `GpuDevice.surface!(name)`: the app's kernels write it and `frame!` shows it; Android: AndroidExternalSurface (Vulkan); iOS: a CAMetalLayer. Without `width` and `height` it fills the width and is 200 high" },
     },
     // `pose` is on every element: the drawn state, with the timing of its changes (MobileAnim.Pose).
-    .attributes = .{ "id", "width", "height", "aria-label", "pose" },
+    // `anchor`: the place of a child of an `overlay`, as in the `stack` of DVUI.
+    // `data-control` also: a finger on the element holds a virtual button of core `Controls`, as on the web.
+    .attributes = .{ "id", "width", "height", "aria-label", "pose", "data-control", "anchor" },
     .void_elements = .{ "text-field", "picker", "image", "progress", "slider", "gpu-surface" },
     // Presence: `indeterminate`, or `indeterminate={bool}` for a length that is not known yet; `hidden` and `secure` the same.
     .flag_attrs = .{ "indeterminate", "hidden", "selected", "secure" },
@@ -196,6 +205,10 @@
         .{ .name = "height", .value = "Mobile.length_word({value})", .module = "mobile.Mobile", .words = .{ "wrap", "fill" }, .doc = "Mobile.Length: Wrap, Fill, Fixed(n), AtLeast(n), AtMost(n)" },
         // A static value is refused: the wire text of a pose is made by `MobileAnim.pose_word`.
         .{ .name = "pose", .value = "MobileAnim.pose_word({value})", .module = "mobile.MobileAnim", .static = false, .doc = "MobileAnim.Pose: opacity (1), dx, dy (0), sx, sy (1), rotate (0), duration (300), delay (0), timing (Curve(OutCubic), or Spring({ mass, stiffness, damping }))" },
+        .{ .name = "data-control", .value = "U8.to_str({value})", .doc = "U8, 0 to 31: the virtual button of core `Controls` that a press on the element holds" },
+        .{ .name = "anchor", .value = "Mobile.anchor_word({value})", .module = "mobile.Mobile", .words = .{ "top-start", "top", "top-end", "start", "center", "end", "bottom-start", "bottom", "bottom-end" }, .doc = "Mobile.Anchor: TopStart, Top, TopEnd, Start, Center, End, BottomStart, Bottom, BottomEnd (default TopStart): the place in an `overlay`" },
+        .{ .name = "fill", .value = "Mobile.fill_word({value})", .module = "mobile.Mobile", .words = .{ "primary", "on-primary", "surface", "on-surface", "secondary", "error", "outline", "transparent" }, .doc = "Mobile.Fill: a color of Mobile.Color, or Rgba(r, g, b, a) with 0 to 255 for each: the background of the element, which then keeps fingers from what is under it" },
+        .{ .name = "radius", .value = "U32.to_str({value})", .doc = "U32, logical units: the round corners of `fill`" },
         .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, logical units" },
         .{ .name = "padding", .value = "Mobile.insets_word({value})", .module = "mobile.Mobile", .doc = "Mobile.Insets: Zero, All(n), Axes({ horizontal, vertical }), Each({ start, top, end, bottom })" },
         .{ .name = "align", .tag = "column", .value = "Mobile.horizontal_align_word({value})", .module = "mobile.Mobile", .words = .{ "start", "center", "end" }, .doc = "Mobile.HorizontalAlign: Start, Center, End" },
@@ -240,7 +253,14 @@
         .doc = "a lazy list: the LazyColumn of its list has an item for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
     .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a mobile app yet. macOS has `<boink:notification>`." },
+        .{ .kind = "paste", .doc = "a paste outside a text field does not reach a mobile app yet. macOS has `<boink:paste>`." },
+        .{ .kind = "open", .doc = "files opened with a mobile app do not reach it yet. macOS has `<boink:open>`." },
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
+        // web-apis 3.1.4: the facts of the page and the media queries of a browser.
+        .{ .kind = "status", .doc = "the mobile hosts do not send the state of the network yet. `<boink:media feature=\"app-state\">` says if the app is in front." },
+        .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. The mobile targets read `prefers-color-scheme` and `app-state` with `<boink:media>`." },
     },
     // Core's entries (packages/core/boink.zon) with the task node (A6) and `persist`. Keep the
     // entries equal to core's: a test in zig/boink/src/schema.zig compares them. The targets narrow

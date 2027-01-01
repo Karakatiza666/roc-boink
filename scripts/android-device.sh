@@ -8,16 +8,18 @@
 # ANDROID_DEVICE_RELEASE=1: the APKs are release builds (R8, no Probe, debug key) and the run is the smoke
 # check tests/android/release_smoke.py (install, start, no JNI or class error in logcat) instead of device.py.
 # ANDROID_DEVICE_ONLY (a space list of items) limits the checklist. ANDROID_DEVICE_GROUP (counter, rows,
-# tasks-lazy, motion, controls, anim-play, anim-system, anim-moves, nav, sheet, tabs, dialog, images, progress, play, value, phone, gpu, persist, k3 or net; python3 tests/android/device.py --list-groups) runs one group: each group
+# tasks-lazy, motion, controls, anim-play, anim-system, anim-moves, nav, sheet, tabs, dialog, socket, images, progress, play, value, phone, gpu, persist, k3 or net; python3 tests/android/device.py --list-groups) runs one group: each group
 # fits in 600 s, the whole list does not. The k3 and net items start servers.py on this machine and use
 # `adb reverse tcp:8765` (removed at the end). Not in CI: it needs a device.
 # routes.apk (examples/android/routes) is for the group nav (tests/android/nav.py, also alone: nav.py SERIAL routes.apk): the system Back of a routed app.
 # sheets.apk (examples/android/sheets) is for the group sheet (tests/android/sheets.py, also alone: sheets.py SERIAL sheets.apk): sheets and covers.
 # dialog.apk (examples/android/dialog) is for the group dialog (tests/android/dialog.py, also alone: dialog.py SERIAL dialog.apk): dialogs over the stack, sheets and guards.
+# socket.apk (tests/android/socket_tpl) is for the group socket (tests/android/websocket.py, also alone: websocket.py SERIAL socket.apk): `pf.WebSocket` with a server here.
 # tabs.apk (examples/android/tabs) is for the group tabs (tests/android/tabs.py, also alone: tabs.py SERIAL tabs.apk): tabs, each with its own stack.
 # anim.apk (tests/android/anim_tpl) is for the groups anim-play, anim-system and anim-moves (tests/android/anim.py, also alone: anim.py SERIAL anim.apk): the player against the oracle.
 # images.apk (tests/android/images) is for the group images (tests/android/images.py, also alone: images.py SERIAL images.apk): remote images, on an emulator.
 # progress.apk (tests/android/progress_tpl) is for the group progress (tests/android/progress.py): the element `progress`, its accessibility node and its frames.
+# overlay.apk (tests/android/overlay_tpl) is for the group overlay (tests/android/overlay.py): controls over a `gpu-surface`, and touches of two fingers.
 # phone.apk (tests/android/phone_tpl) is for the group phone: the share chooser, the clipboard, the haptic log lines and app-state.
 # gpu.apk (tests/android/gpu_tpl) is for the group gpu (GPU14): core GpuDevice on Vulkan. Built only with -Dgpu, which
 # gives GPU_A (libboink_gpu.a of the ABI) and WGPU_DIR (<abi>/libwgpu_native.so, THIRD_PARTY_LICENSES.md).

@@ -251,7 +251,7 @@ CubePage :: [].{
 		"\n",
 	)
 
-	shape : [Screen, Rgba8, Rgba16Float] -> Render.Shape
+	shape : [Screen, Rgba8, Rgba8Srgb, Rgba16Float, Rg11b10Float] -> Render.Shape
 	shape = |format| {
 		contract: 1,
 		source: cube_wgsl,
@@ -272,7 +272,7 @@ CubePage :: [].{
 	}
 
 	# Make everything for a target of `width` by `height` pixels.
-	scene! : GpuDevice(Model), Encoder.Target, [Screen, Rgba8, Rgba16Float], U32, U32, [NoReader, Reader(Gpu.Pipeline, GpuDevice.Texture, GpuDevice.Buffer)] => Try(Scene, GpuDevice.Error)
+	scene! : GpuDevice(Model), Encoder.Target, [Screen, Rgba8, Rgba8Srgb, Rgba16Float, Rg11b10Float], U32, U32, [NoReader, Reader(Gpu.Pipeline, GpuDevice.Texture, GpuDevice.Buffer)] => Try(Scene, GpuDevice.Error)
 	scene! = |device, target, format, width, height, reader| {
 		render = Render.on(device)
 		vertices = device.upload!({ usage: [Vertex], owner: App }, vertex_bytes)?

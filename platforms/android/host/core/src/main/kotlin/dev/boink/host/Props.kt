@@ -5,6 +5,7 @@ package dev.boink.host
 object Props {
     private val number = Regex("[0-9]+")
     private val hex = Regex("#[0-9a-f]{6}")
+    private val hexAlpha = Regex("#[0-9a-f]{8}")
 
     fun number(w: String): Long {
         need(number.matches(w)) { "not a number" }
@@ -35,7 +36,9 @@ object Props {
                 need(w.isEmpty() || w.startsWith("pose ")) { "not a pose" }
                 w
             }
-            "spacing" -> number(w)
+            "spacing", "radius" -> number(w)
+            "anchor" -> w.also { need(w in Wire.ANCHOR_WORDS) { "not an anchor" } }
+            "data-control" -> number(w).also { need(it < 32) { "not a virtual button" } }
             "padding" -> {
                 val parts = w.split(" ")
                 need(parts.size == 4) { "padding is four numbers" }
@@ -46,6 +49,14 @@ object Props {
                 w
             }
             "color", "compose-ripple-color" -> if (w in Wire.COLOR) w else mapOf("hex" to hexColor(w))
+            "fill" -> when {
+                w in Wire.COLOR -> w
+                w.length != 9 -> mapOf("hex" to hexColor(w))
+                else -> {
+                    need(hexAlpha.matches(w)) { "not a color" }
+                    mapOf("hex" to w.substring(0, 7), "alpha" to w.substring(7).toLong(16))
+                }
+            }
             "palette" -> {
                 val out = LinkedHashMap<String, Map<String, String>>()
                 var last = -1
@@ -154,12 +165,12 @@ object Props {
     /** A color: a palette token, or RGB. Malformed is on-surface (the release rule). */
     sealed interface Ink
     data class Token(val name: String) : Ink
-    data class Rgb(val rgb: Int) : Ink
+    data class Rgb(val rgb: Int, val alpha: Int = 255) : Ink
 
     fun ink(v: Any?): Ink? = when (v) {
         null -> null
         is String -> Token(v)
-        is Map<*, *> -> Rgb((v["hex"] as String).substring(1).toInt(16))
+        is Map<*, *> -> Rgb((v["hex"] as String).substring(1).toInt(16), (v["alpha"] as Long? ?: 255L).toInt())
         else -> Token("on-surface")
     }
 

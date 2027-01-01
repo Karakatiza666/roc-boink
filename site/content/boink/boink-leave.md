@@ -39,7 +39,8 @@ The element has no children. It works in any template, in an app with [routes](/
 |---|---|
 | Follows a link in the app, or goes Back | The app does not navigate. `nav.held` contains the navigation, and you show your own question |
 | Closes the tab, reloads or goes to another site | The browser asks, with its own text |
-| Closes the window of a desktop app (Blitz, DVUI) | A "Discard unsaved changes?" dialog. A window with its own close handler runs that instead |
+| Closes the window of a desktop app (Blitz, DVUI, macOS) | A "Discard unsaved changes?" dialog. A window with its own close handler runs that instead |
+| Quits a macOS app | The same dialog, before the app ends. Cancel keeps the app open |
 
 Answer a held navigation with `Router.proceed!(ctx, nav)`, which continues the navigation, or `Router.stay!(ctx, nav)`, which discards it. In a routed app, you can do this in the layout:
 
@@ -60,7 +61,7 @@ Answer a held navigation with `Router.proceed!(ctx, nav)`, which continues the n
 | Web | See [What happens on a leave](#what-happens-on-a-leave) |
 | Blitz, DVUI | Navigation by the router, and the close of the window |
 | Android, iOS | Holds the Back that removes the page. A push keeps the page, so it is not held. See [Native stack and Back](/docs/mobile/stack) |
-| macOS | Not available. The element is the error `SUBSCRIPTION` |
+| macOS | Navigation by the router, the close of the main window and Quit. The close button of the main window shows the dot of unsaved changes. See [windows](/docs/macos/windows#close-and-quit) |
 
 No phone lets an app refuse to leave from the first screen. To keep a draft on that screen, and after the system ends the app, store it with [`<boink:persist>`](/docs/boink/boink-persist).
 

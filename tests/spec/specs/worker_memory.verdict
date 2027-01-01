@@ -1,0 +1,22 @@
+test "worker memory: past the limit a job and a service are lost, and no heap stays"
+ok 1 worker-pool 2
+ok 2 click css "#grow"
+ok 3 await-work
+ok 4 expect-text css "#log" "grow 64 in 8: lost: memory limit, grow 16 in 32: 16777216"
+ok 5 host "expect" "job-heaps" "0"
+ok 6 host "expect" "job-heap-bytes" "0"
+ok 7 click css "#hoard"
+ok 8 await-work
+ok 9 expect-text css "#log" "grow 64 in 8: lost: memory limit, grow 16 in 32: 16777216, hoard: lost: memory limit"
+ok 10 host "expect" "job-heaps" "0"
+ok 11 click css "#crash"
+ok 12 await-work
+ok 13 expect-text css "#log" "grow 64 in 8: lost: memory limit, grow 16 in 32: 16777216, hoard: lost: memory limit, crash: 100 lost"
+ok 14 click css "#timeout"
+ok 15 advance 1000
+ok 16 await-work
+ok 17 expect-text css "#log" "grow 64 in 8: lost: memory limit, grow 16 in 32: 16777216, hoard: lost: memory limit, crash: 100 lost, churn: timed out"
+ok 18 host "expect" "job-heaps" "0"
+ok 19 host "expect" "job-heap-bytes" "0"
+ok 20 expect-law
+passed 20 of 20

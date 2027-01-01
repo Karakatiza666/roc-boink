@@ -14,7 +14,7 @@ tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 
 Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
 
 Opening a window also requires a graphics driver:
 
@@ -78,7 +78,7 @@ boink test
 boink build --output=my-window
 ```
 
-`check` reports type errors. `test` runs the `expect`s in your modules, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).
+`check` reports type errors. `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and needs no display. `build` writes the executable. To distribute it, see [Release bundle](/docs/blitz/release).
 
 ## What differs from the web
 

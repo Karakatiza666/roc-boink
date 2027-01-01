@@ -30,6 +30,18 @@ extension EnvironmentValues {
     }
 }
 
+private struct OverKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The element is over the first child of an `overlay`.
+    var boinkOver: Bool {
+        get { self[OverKey.self] }
+        set { self[OverKey.self] = newValue }
+    }
+}
+
 // MARK: Style
 
 enum Style {
@@ -51,7 +63,7 @@ enum Style {
     static func ink(_ prop: Prop?, _ palette: PaletteColors, dark: Bool) -> Color? {
         guard case .ink(let ink)? = prop else { return nil }
         switch ink {
-        case .rgb(let v): return rgb(v)
+        case .rgb(let v, let alpha): return rgb(v).opacity(Double(alpha) / 255)
         case .token(let t): return t == "transparent" ? .clear : token(t, palette, dark: dark)
         }
     }
@@ -77,6 +89,44 @@ struct PaletteScope: ViewModifier {
     func body(content: Content) -> some View {
         if case .palette(let entries)? = node.prop("palette"), !entries.isEmpty {
             content.environment(\.boinkPalette, palette.merged(entries))
+        } else {
+            content
+        }
+    }
+}
+
+/// `fill` and `radius`, with the element's own `palette`.
+struct Filled: ViewModifier {
+    let node: NodeModel
+    private static let controls: Set = ["button", "checkbox", "switch", "slider", "picker", "text-field"]
+
+    func body(content: Content) -> some View {
+        if node.attrs["fill"] != nil { content.modifier(Ground(node: node)).modifier(PaletteScope(node: node)) } else if Self.controls.contains(node.tag) { content.modifier(Held()) } else { content }
+    }
+}
+
+/// A finger on a control or on the ground of an element over a picture stays there. The hit test of UIKit does not see a color, a
+/// `contentShape` or a button of SwiftUI, and finds the UIView under it, as the surface of a game.
+private struct Plate: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private struct Held: ViewModifier {
+    @Environment(\.boinkOver) private var over
+
+    func body(content: Content) -> some View { content.background { if over { Plate() } } }
+}
+
+private struct Ground: ViewModifier {
+    let node: NodeModel
+    @Environment(\.boinkPalette) private var palette
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if let color = Style.ink(node.prop("fill"), palette, dark: scheme == .dark) {
+            content.background(color, in: RoundedRectangle(cornerRadius: CGFloat(node.number("radius") ?? 0)))
+                .modifier(Held())
         } else {
             content
         }
@@ -125,7 +175,7 @@ struct Named: ViewModifier {
         // A `progress` names itself (Views.swift).
         if node.tag != "progress", let name = node.attrs["aria-label"], !name.isEmpty {
             // A named container stays a group, so its children keep their own names.
-            if ["column", "row", "form", "list", "scroll"].contains(node.tag) {
+            if ["column", "row", "form", "list", "scroll", "overlay"].contains(node.tag) {
                 content.accessibilityElement(children: .contain).accessibilityLabel(Text(verbatim: name))
             } else {
                 content.accessibilityLabel(Text(verbatim: name))

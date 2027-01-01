@@ -105,22 +105,35 @@ exit 0
 exit 0
 == another file
 exit 0
-== a package of templates
-── ● JS PACKAGE ── Page.boink:7:2
+== a package of templates: its own file (no message)
+exit 0
+== a package of templates: no file of the import
+── ● JS MISSING ── Page.boink:2:1
 
-7 | <Chart />
-     ^
+2 | import Chart
+    ^
 
-`<Chart>` is the file `Chart.js` of a package. boink puts only the component files of the app into a site: move the file and this use to the app.
+The package has no file of `Chart`: no `Chart.boink`, `Chart.roc`, `Chart.js` or `Chart.ts` beside this template. Add the file to the package, or remove the import.
 
 exit 1
-== an event of a function
+== an app: an import of no file goes to roc (no message)
+exit 0
+== a handler and a bind of one name
+── ● COMPONENT EVENT ── Page.boink:7:19
+
+7 | <Chart bind:n={n} onn={|v| n = v} />
+                      ^
+
+`onn` and `bind:n` are both on this `<Chart>`, and `send({ n: ... })` can do one of them only. A bind is for state, and a handler is for something that happens: remove one.
+
+exit 1
+== a handler name with a capital letter
 ── ● JS EVENT ── Page.boink:7:8
 
-7 | <Chart onclick={|_| n = 1} />
+7 | <Chart onItemPicked={|_| n = 1} />
            ^
 
-`onclick`: `Chart.js` is a function, and a function component has no events. It calls `send({ picked: value })`, and `bind:picked={...}` takes the value.
+`onItemPicked`: a handler of `<Chart>` is `on` and a name that the file gives to `send`: small letters, digits and `_`, as `onitem_picked`.
 
 exit 1
 == a bind that is a prop too

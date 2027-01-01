@@ -91,6 +91,7 @@ const NONE: u32 = 0xFFFF_FFFF;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
+const HOLE_MEDIA = compile.HOLE_MEDIA;
 
 inline fn slice(s: *const RocStr) []const u8 {
     const sp = mem.strAt(@intFromPtr(s));
@@ -121,7 +122,8 @@ const Web = struct {
     pub const gpa = lib.alloc.allocator;
 
     pub const output = compile.Output.html;
-    /// The ON op's handler word carries `|capture`, samples and `|lock` (EV2, `Handler.wire`).
+    /// The ON op's handler word carries `|capture`, samples, `|lock` and `|outside` (EV2,
+    /// `Handler.wire`).
     pub const pointer_flags = true;
     pub const gates = GATES;
     pub const sets = SETS;
@@ -200,8 +202,12 @@ const Web = struct {
                 ops.push(node);
                 ops.pushInline(value);
             },
-            HOLE_ATTR, HOLE_PROP => {
-                ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
+            HOLE_ATTR, HOLE_PROP, HOLE_MEDIA => {
+                ops.op(switch (h.kind) {
+                    HOLE_ATTR => ops.ATTR,
+                    HOLE_PROP => ops.PROP,
+                    else => ops.MEDIA,
+                });
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);
@@ -228,7 +234,7 @@ const Web = struct {
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
         pushHandle(i);
-        // The index, with the modifiers in its top five bits (JF4, EV2, `Handler.wire`).
+        // The index, with the modifiers in its top six bits (JF4, EV2, `Handler.wire`).
         ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
@@ -335,7 +341,7 @@ const Web = struct {
         if (DEBUG) updateEnd();
     }
     pub inline fn checked() void {
-        if (DEBUG and E.CHECK) dbgCapture();
+        if (DEBUG and E.CHECK) dbgCapture(true);
     }
 };
 
@@ -457,7 +463,7 @@ export fn start(flags_ptr: usize, flags_len: usize, hydrate: u32) void {
     E.STAT_KEYS = 0;
     _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
     STAT_OPS = ops.count();
-    if (DEBUG and E.CHECK) dbgCapture();
+    if (DEBUG and E.CHECK) dbgCapture(true);
 }
 
 /// The answer of `run_job`, `service` and `lane_run`: [box, bytes ptr, bytes len, more words
@@ -729,9 +735,10 @@ fn appended(old: abi.RocListWith(u8, false), more: []const u8) abi.RocListWith(u
 }
 
 /// p 0: the spec, as [surface ptr, surface len]. p 1: 1 when an update ran since the last
-/// turn (an idle loop starts again). Else p is the address of 8 words, [ptr, len] of the
-/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`: one turn. The call takes the
-/// last three ([0, 0]: an empty list). `fixed` stays JS's block.
+/// turn (an idle loop starts again). Else p is the address of 10 words, [ptr, len] of the
+/// js_alloc blocks of `fixed`, `events`, `readbacks` and `mail`, then the ns that the last call
+/// took (2 words, for the `FrameStats` report): one turn. The call takes the last three lists
+/// ([0, 0]: an empty list). `fixed` stays JS's block.
 /// The answer: [commands ptr, commands len, 1 Continue or 0 Idle, on_arrival, 1 when there are
 /// ops to apply (a labeled refresh) or a report to read].
 fn gameCall(p: usize) callconv(.c) usize {
@@ -749,7 +756,8 @@ fn gameCall(p: usize) callconv(.c) usize {
     GAME_CMDS.decref(ROC_HOST);
     const fixed = bytesFrom(w[0], w[1]);
     // JS keeps the block of `fixed` for the life of the loop and writes it before each turn, so
-    // Roc gets it as constant data (refcount 0): it never writes or frees it.
+    // Roc gets it as constant data (refcount 0): it never writes or frees it. `Frame.decode` takes
+    // numbers out of it, so no app can hold it after the call.
     mem.wrUsize(w[0] - 4, 0);
     // Words 4 and 5 of `fixed`: `now_ns`. The call takes the list, so read it first.
     const now = mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 16) | @as(u64, mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 20)) << 32;
@@ -761,6 +769,7 @@ fn gameCall(p: usize) callconv(.c) usize {
     var bytes: usize = 0;
     if (counted) {
         // Word 13 of `fixed`: the arrival number (0: a vsync turn).
+        STATS.cpu_ns = w[8] | @as(u64, w[9]) << 32;
         STATS.given(mem.rdUsize(@intFromPtr(fixed.elements_ptr) + 52) != 0, readbacks.items(), events.items());
         if (STATS.report()) |rec| events = appended(events, &rec);
         allocs = lib.alloc.ROC_ALLOCS;
@@ -775,14 +784,17 @@ fn gameCall(p: usize) callconv(.c) usize {
         STATS.done(lib.alloc.ROC_ALLOCS - allocs, lib.alloc.ROC_BYTES - bytes, c.len, @intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr, holders);
         watchModel(if (c.len > 0) lib.framestats.allocation(@intFromPtr(c.ptr), r.out.commands.capacity_or_alloc_ptr) else 0);
         // After each frame, as after an action (design 4.7); `GAME_CMDS` is a holder of the host's.
-        dbgCapture();
+        // The walk of a large model takes milliseconds, so a turn has only the quick look. A refresh
+        // walks, and so does every 60th turn with nothing to show (engine.zig `frameCheck`).
+        dbgCapture(false);
     }
     // The counters of the update end here: the refresh below is not part of the frame's.
     if (DEBUG) updateEnd();
     const drew = E.frameTurn(r.out.changed, now, GAME_SPEC.spec.ui_every_ns, r.out.run != .@"continue");
     if (counted and drew) STATS.refreshed();
+    const told = counted and E.REPORT.items.len > 0;
     GAME_EPOCH = E.EPOCH;
-    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run == .@"continue"), @intFromBool(r.out.on_arrival), @intFromBool(drew) };
+    GAME_OUT = .{ @intCast(@intFromPtr(c.ptr)), @intCast(c.len), @intFromBool(r.out.run != .idle), @intFromBool(r.out.on_arrival), @intFromBool(drew or told) };
     return @intFromPtr(&GAME_OUT);
 }
 
@@ -1265,20 +1277,25 @@ extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl
 extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
 
 /// Bit k: `Io` kind k (wait kind 100 + k) answers at once (docs/gpu/DESIGN.md 5.3):
-/// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
+/// mode probe 0, random bytes 4, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
 /// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
 /// 164 + k): cancel a child 64 (`Fut.cancel!`) and the root owner 65 (`Ctx.root`), both
 /// done here (JS answers 3), storage 70 to 76 (77 waits), save 82, release 83, file URL 84 (one u128
 /// mask made examples/shared_l3 575 B bigger).
-const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
+const NO_WAIT: u64 = 1 << 0 | 1 << 4 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
 const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
+/// Bit k: `Io` kind 127 + k, a kind of an add-on.
+const NO_WAIT_ADDONS: u32 = 1 | 1 << 13 | 1 << 15 | 1 << 20 | 1 << 24 | 1 << 28 | 1 << 29;
 
 fn noWait(kind: u32) bool {
     const k = kind -% 100;
     if (k < 64) return NO_WAIT >> @intCast(k) & 1 != 0;
-    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5).
-    if (k == 127 or k == 140 or k == 142 or k == 151) return true;
+    // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5),
+    // `Asset.close!` 147, `Audio.free!` 155 and `send!` 156.
+    if (k >= 127 and k < 159) return NO_WAIT_ADDONS >> @intCast(k - 127) & 1 != 0;
+    // Announce 188 (core `Os.announce!`), JS handle free 231 and stream stop 234 (core `Js`).
+    if (k == 188 or k == 231 or k == 234) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 
@@ -1660,7 +1677,7 @@ export fn render_static() usize {
 // Check host only: the release platforms neither provide nor export them.
 // ---------------------------------------------------------------------------
 
-/// [code, len, bytes] of the last `keep_save`.
+/// [code, len, bytes] of the last `keep_save` or `keep_text`.
 var KEEP_SAVED: usize = 0;
 /// [code, len, bytes] of the load in the last `start`.
 var KEEP_LOADED: usize = 0;
@@ -1682,6 +1699,15 @@ fn keepSave() callconv(.c) usize {
     const r = abi.roc_keep_save(@ptrFromInt(E.MODEL));
     const s = if (r.tag == .Ok) r.payload_ok() else r.payload_err();
     const out = keepOut(&KEEP_SAVED, @backingInt(r.tag), slice(&s));
+    abi.roc_drop_str(s);
+    return out;
+}
+
+/// The model as text (`boink ask APP state`): [1, len, text].
+fn keepText() callconv(.c) usize {
+    mem.incref(E.MODEL);
+    const s = abi.roc_keep_text(@ptrFromInt(E.MODEL));
+    const out = keepOut(&KEEP_SAVED, 1, slice(&s));
     abi.roc_drop_str(s);
     return out;
 }
@@ -1876,6 +1902,7 @@ fn dbgReply(id: u32) void {
         REPLY_TOLD.append(gpa, false) catch trap();
         REPLY_AWAIT.append(gpa, false) catch trap();
     }
+    NEW_REPLY = true;
     REPLY_EVENT.items[id] = E.DBG_EVENT;
     REPLY_TOLD.items[id] = false;
     REPLY_AWAIT.items[id] = IN_START or (CUR_TASK != NONE and REPLY_AWAIT.items[CUR_TASK]);
@@ -2044,10 +2071,30 @@ fn refcount(p: usize) isize {
     return @bitCast(mem.rdUsize(p - 4));
 }
 
-fn dbgCapture() void {
+/// A reply started after the last deep check.
+var NEW_REPLY: bool = false;
+/// The references to each top part past those of the model box: what the last walk allowed, or fewer since.
+var TOP_KNOWN: [MAX_TOP]usize = @splat(0);
+
+/// The references to top part `k` that neither the model box nor the host accounts for.
+fn topExtra(k: usize) usize {
+    const p = TOP_PTR[k];
+    const rc = refcount(p);
+    // The command list of the last frame has one holder more: `GAME_CMDS`.
+    const held: usize = if (p == @intFromPtr(GAME_CMDS.elements_ptr)) 1 else 0;
+    const known = TOP_COUNT[k] + held;
+    return if (rc > known and rc < 1 << 16 and !sliceTop(p)) @as(usize, @intCast(rc)) - known else 0;
+}
+
+/// The capture check. `full` false (a turn of the frame loop): it walks the model only when
+/// something new can hold a part of it, a new reply or one more reference to a top part.
+fn dbgCapture(full: bool) void {
     // A running `Io` task can hold model parts on its saved stack (a `read!` before a wait).
     if (E.REPORT.items.len > 0 or heapSpan(E.MODEL) == 0 or IO_TASKS > 0) return;
-    if (dbgDeep()) return;
+    if (full or NEW_REPLY) {
+        NEW_REPLY = false;
+        if (dbgDeep()) return;
+    }
     TOP_N = 0;
     for (wordsOf(E.MODEL)) |w| {
         const c = pointerOf(w);
@@ -2063,10 +2110,10 @@ fn dbgCapture() void {
         }
     }
     // Most models have no shared block: then there is no need for the deep count.
-    const suspect = for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
-        const rc = refcount(p);
-        if (rc > n and rc < 1 << 16 and !sliceTop(p)) break true;
+    const suspect = for (0..TOP_N) |k| {
+        if (topExtra(k) > if (full) 0 else TOP_KNOWN[k]) break true;
     } else false;
+    for (0..TOP_N) |k| TOP_KNOWN[k] = topExtra(k);
     if (!suspect) return;
     var seen = PtrMap{};
     defer seen.deinit();
@@ -2077,12 +2124,10 @@ fn dbgCapture() void {
     var tables: std.ArrayList(usize) = .empty;
     defer tables.deinit(gpa);
     E.valueTables(&tables);
-    for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N]) |p, n| {
-        const rc = refcount(p);
-        // The command list of the last frame has one holder more: `GAME_CMDS`.
-        const held: usize = if (p == @intFromPtr(GAME_CMDS.elements_ptr)) 1 else 0;
-        if (rc > n + held and rc < 1 << 16 and !sliceTop(p) and rc > n + held + derivesHold(tables.items, &seen, p)) {
-            tellCapture(p, @intCast(rc), n);
+    for (TOP_PTR[0..TOP_N], TOP_COUNT[0..TOP_N], 0..) |p, n, k| {
+        const extra = topExtra(k);
+        if (extra > 0 and extra > derivesHold(tables.items, &seen, p)) {
+            tellCapture(p, @intCast(refcount(p)), n);
             return;
         }
     }
@@ -2338,6 +2383,7 @@ comptime {
         @export(&statAll, .{ .name = "stat_all" });
         @export(&statList, .{ .name = "stat_list" });
         @export(&keepSave, .{ .name = "keep_save" });
+        @export(&keepText, .{ .name = "keep_text" });
         @export(&keepPut, .{ .name = "keep_put" });
         @export(&keepStatus, .{ .name = "keep_status" });
         @export(&renderPage, .{ .name = "render_page" });

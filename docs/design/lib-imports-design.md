@@ -1,6 +1,6 @@
 # Imports from `lib/` and other directories
 
-Status: accepted by the owner on 2026-12-31 (section 11 has the owner's additions), being built. Date: 2026-12-31. Base: master `c3e6a48d0`, Roc nightly 2026-12-16 (the pin). Labels: **[measured]** run on this machine (Linux x64), **[source]** read in the named file, **[inferred]** reasoning only. "By hand" means that a script wrote the copy that this design asks boink to write. No boink code was changed.
+Status: accepted by the owner on 2026-12-31 (section 11 has the owner's additions), being built. Date: 2026-12-31. Base: master `c3e6a48d0`. Measured with Roc nightly 2026-12-16, the pin at that time. Labels: **[measured]** run on this machine (Linux x64), **[source]** read in the named file, **[inferred]** reasoning only. "By hand" means that a script wrote the copy that this design asks boink to write. No boink code was changed.
 
 ## 1. Summary
 

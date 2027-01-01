@@ -1,5 +1,5 @@
 > start "none"
-= TEMPLATE 1 PROTO 11 ATTRDEF 3 HANDLER 1 CLONE 1 TEXT 2 ATTR 1 | views 4 calls 3 blocks 1 tasks 2
+= TEMPLATE 1 PROTO 15 ATTRDEF 3 HANDLER 1 CLONE 1 TEXT 4 ATTR 1 | views 4 calls 5 blocks 1 tasks 2
   @0 t1 start
   @0 t2 start
 > frame 1000
@@ -8,7 +8,7 @@
 (window
   (vstack :spacing "4"
     (button "press")
-    (text :id "game" "turns " "1" ".")
+    (text :id "game" "flags " "none" ", turns " "1" ", heard " "" ".")
     (text :id "seen" "seen " "" ".")))
 > frame 1016
 = | views 0 calls 0 blocks 1 tasks 2
@@ -16,25 +16,26 @@
 (window
   (vstack :spacing "4"
     (button "press")
-    (text :id "game" "turns " "1" ".")
+    (text :id "game" "flags " "none" ", turns " "1" ", heard " "" ".")
     (text :id "seen" "seen " "" ".")))
 > frame 1100
-= TEXT 2 | views 0 calls 0 blocks 1 tasks 2
-  @0 t1 write (calls 2)
+= TEXT 2 TIMER 1 | views 0 calls 0 blocks 1 tasks 2
+  @0 t1 write (calls 4)
+  @0 t1 sleep 40
 > dump
 (window
   (vstack :spacing "4"
     (button "press")
-    (text :id "game" "turns " "3" ".")
-    (text :id "seen" "seen " "3" ".")))
+    (text :id "game" "flags " "none" ", turns " "3" ", heard " "" ".")
+    (text :id "seen" "seen " "3 at 1700000000000" ".")))
 > click button "press"
-= TEXT 1 | views 0 calls 4 blocks 1 tasks 1
-  @0 t2 write (calls 2)
-  @0 t2 write (calls 2)
+= TEXT 1 | views 0 calls 8 blocks 1 tasks 1
+  @0 t2 write (calls 4)
+  @0 t2 write (calls 4)
   @0 t2 end
 > dump
 (window
   (vstack :spacing "4"
     (button "press")
-    (text :id "game" "turns " "3" ".")
-    (text :id "seen" "seen " "3, pressed" ".")))
+    (text :id "game" "flags " "none" ", turns " "3" ", heard " "" ".")
+    (text :id "seen" "seen " "3 at 1700000000000, pressed" ".")))

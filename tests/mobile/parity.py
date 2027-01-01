@@ -75,7 +75,7 @@ def decode(wire, tag, attr, w):
             if w.startswith(p + ":"):
                 return {p: number(w[len(p) + 1:])}
         raise Bad("not a length")
-    if attr == "spacing":
+    if attr in ("spacing", "radius"):
         return number(w)
     if attr == "padding":
         parts = w.split(" ")
@@ -89,6 +89,14 @@ def decode(wire, tag, attr, w):
         return w
     if attr in ("color", "compose-ripple-color"):
         return w if w in g["COLOR"] else {"hex": hex_color(w)}
+    if attr == "anchor":
+        need(w in g["ANCHOR"], "not an anchor")
+        return w
+    if attr == "fill":
+        if len(w) != 9:
+            return w if w in g["COLOR"] else {"hex": hex_color(w)}
+        need(re.fullmatch(r"#[0-9a-f]{8}", w) is not None, "not a color")
+        return {"hex": w[:7], "alpha": int(w[7:], 16)}
     if attr == "palette":
         out, last = {}, -1
         for entry in (w.split(";") if w else []):
@@ -113,6 +121,9 @@ def decode(wire, tag, attr, w):
         need(w in g["AUTOFILL"], "not an autofill hint")
         return w
     if attr == "lines":
+        return number(w)
+    if attr == "data-control":
+        need(number(w) < 32, "not a virtual button")
         return number(w)
     if attr in ("enabled", "checked"):
         need(w in g["BOOL"], "not true or false")
@@ -273,7 +284,7 @@ def freeze(header, engine_h, wire_path, lock, zon, update=False):
     zglob = re.findall(r'"([\w-]+)"', re.search(r"\.attributes = \.\{([^}]*)\}", z).group(1))
     if zglob != wire["globals"]:
         errors.append(f"globals: boink.zon has {zglob}")
-    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("PRESENT", "present"), ("ROLE", "role"), ("KEYBOARD", "keyboard"), ("AUTOFILL", "autofill"), ("BOOL", "enabled")):
+    for group, attr in (("LENGTH", "width"), ("COLOR", "color"), ("COLOR", "fill"), ("ANCHOR", "anchor"), ("STYLE", "text-style"), ("VARIANT", "variant"), ("BARSIZE", "size"), ("PRESENT", "present"), ("ROLE", "role"), ("KEYBOARD", "keyboard"), ("AUTOFILL", "autofill"), ("BOOL", "enabled")):
         m = re.search(r'\.name = "' + attr + r'",[^\n]*\.words = \.\{ ([^}]*) \}', z)
         words = re.findall(r'"([^"]*)"', m.group(1)) if m else []
         if not set(words) <= set(g[group]):

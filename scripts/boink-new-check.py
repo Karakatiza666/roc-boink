@@ -9,13 +9,15 @@
       placeholders replaced by the URLs, byte for byte.
   boink-new-check.py rules TEMPLATES URLS...
       the template rules (RELEASING.md, "template/ in a platform bundle"):
-      1. a placeholder is only the whole string of an entry of the src/app.roc header
-         (`name: "{{key}}"` or `pf: platform "{{key}}"`); no other file and no other part
-         of src/app.roc has `{{`;
+      1. a placeholder is only the whole string of an entry of an app header
+         (`name: "{{key}}"` or `pf: platform "{{key}}"`) of src/app.roc,
+         src/server.roc or src/Build.roc; no other file and no other part of those files has `{{`;
       2. no header entry is `roc:`;
       3. each key is the name of a row of the URL lists, and the URL of each row ends in
-         `/<name>-<hash>.tar.zst`;
+         `/<name>-<hash>.tar.zst`; a row of a third-party package (basic-webserver, http)
+         is a release of roc-lang instead;
       5. no template file has `https://` or `-<hash>.tar.zst`.
+      6. each template has a spec: a `src/specs/*.scm` file (`boink test` runs it).
       (Rule 4, an unknown key is an error, is in boink new and in resolve.)
 Exit 1 with a message on the first problem."""
 import json, os, re, sys
@@ -25,32 +27,41 @@ def tree(d):
     return sorted(os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/") for r, _, fs in os.walk(d) for f in fs)
 
 
-# The app file of a template: the one with the placeholders and the `roc:` entry.
+# The app file of a template: the one that gets the `roc:` entry.
 APP = "src/app.roc"
 
 PLACE = re.compile(rb"\{\{([^{}]*)\}\}")
 HEADER = re.compile(rb"\Aapp \[[^\]]*\] \{\n((?:\t[a-z_][a-z0-9_]*: (?:platform )?\"[^\"\n]*\",\n)+)\}\n")
 ENTRY = re.compile(rb'\t([a-z_][a-z0-9_]*): (?:platform )?"([^"\n]*)",\n')
 ASSET = re.compile(rb"-[A-Za-z0-9]+\.tar\.zst")
+HEADER_FILES = (APP, "src/server.roc", "src/Build.roc")
+# The rows that are no bundle of the release (zig/boink/src/new.zig `third_party`).
+THIRD_PARTY = (b"basic-webserver", b"http")
+THIRD_PARTY_URL = rb"https://github\.com/roc-lang/.*/[A-Za-z0-9]+\.tar\.zst"
 
 
 def rules(tdir, urls):
     for row, url in urls.items():
-        if not re.fullmatch(rb".*/" + re.escape(row) + rb"-[A-Za-z0-9]+\.tar\.zst", url):
+        if row in THIRD_PARTY:
+            if not re.fullmatch(THIRD_PARTY_URL, url):
+                sys.exit(f"rule 3: the row {row.decode()} has the URL {url.decode()}, not a release of roc-lang")
+        elif not re.fullmatch(rb".*/" + re.escape(row) + rb"-[A-Za-z0-9]+\.tar\.zst", url):
             sys.exit(f"rule 3: the row {row.decode()} has the URL {url.decode()}, not .../{row.decode()}-<hash>.tar.zst")
     n = 0
     for p in sorted(os.listdir(tdir)):
         names = tree(os.path.join(tdir, p))
         if APP not in names:
             sys.exit(f"{tdir}/{p} has no {APP}")
+        if not any(f.startswith("src/specs/") and f.endswith(".scm") for f in names):
+            sys.exit(f"rule 6: {tdir}/{p} has no spec (src/specs/*.scm)")
         for f in names:
             path = os.path.join(tdir, p, f)
             text = open(path, "rb").read()
             if b"https://" in text or ASSET.search(text):
                 sys.exit(f"rule 5: {path} has a filled URL (https:// or -<hash>.tar.zst)")
-            if f != APP:
+            if f not in HEADER_FILES:
                 if b"{{" in text:
-                    sys.exit(f"rule 1: {path} has a placeholder; only the {APP} header has them")
+                    sys.exit(f"rule 1: {path} has a placeholder; only an app header has them")
                 continue
             m = HEADER.match(text)
             if not m:

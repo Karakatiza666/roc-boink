@@ -33,8 +33,7 @@
       (host expect frame-stats shared 0)
       (host expect frame-stats allocs max 2))
     (only web (host expect frame-stats bytes max 140) (host expect frame-stats largest max 72))
-    (only dvui (host expect frame-stats bytes max 184) (host expect frame-stats largest max 128))
-    (only blitz (host expect frame-stats bytes max 184) (host expect frame-stats largest max 156))
+    (only dvui blitz (host expect frame-stats bytes max 184) (host expect frame-stats largest max 128))
     (only web dvui
       (host expect state-lists watched 2)
       (host expect state-lists turns 3)

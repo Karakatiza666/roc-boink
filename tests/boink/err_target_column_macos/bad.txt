@@ -1,0 +1,14 @@
+── ● NESTING ── Bad.boink:7:3
+
+7 | 	<column title="Lost" />
+    	 ^
+
+`<column>` in `<vstack>`: A column is a column of a `<list>` table or an `<outline>`, and the columns come before the rows. It goes in `<list>` or `<outline>`.
+
+── ● NESTING ── Bad.boink:11:4
+
+11 | 		<column title="Late" />
+     		 ^
+
+`<column>` after another child of `<list>`: A column is a column of a `<list>` table or an `<outline>`, and the columns come before the rows. It goes before the other children.
+

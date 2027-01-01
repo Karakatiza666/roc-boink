@@ -80,6 +80,8 @@
 //!                                  expanders, overlays)
 //!     drag SEL X0 Y0 X1 Y1         a left drag between two points of the tag rect (split)
 //!     compose "text"               IME preedit text into the focused entry (not sent)
+//!     burst WORD...                keys that come in one frame, as after a slow update of the app: a
+//!                                  WORD is a key name, or `=TEXT` for text
 //!     scroll SEL PX / wheel SEL N  a scroll's offset set / N wheel ticks over it
 //!     mark_top SEL                 remember a scroll's first visible item and its place
 //!     bench N                      N frames, the average, fastest and worst walk + dispatch time
@@ -93,6 +95,12 @@
 //!     expect offset SEL PX         the scroll offset
 //!     expect top_kept SEL          the marked first item is still at its marked place
 //!     expect offset_kept SEL       the offset is the one at `mark_top`
+//!     bench_key "TEXT" N           TEXT typed N times into the focused entry, two frames each (the
+//!                                  text shows in the first, the answer of the app in the second):
+//!                                  the time on this thread's CPU clock and what each costs in Roc
+//!     expect key_us MAX            the last `bench_key` average under MAX us (only in a non-Debug build)
+//!     expect key_sent MAX          ... sent at most MAX bytes of event data per TEXT
+//!     expect cached_entries        a text entry of the last frame kept its layout (`walk.zig` `EntryLayout`)
 //!     expect walk_us MAX           the last `bench` average under MAX us (only in a non-Debug build)
 //!     until MS expect ...          (real host, phase 12) run the loop until the expectation holds,
 //!                                  at most MS ms of wall time
@@ -159,8 +167,10 @@ const tasks = @import("tasks.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (shared with loop.zig).
 const checks = @import("checks.zig");
 const tree_mod = @import("tree.zig");
+const editwire = @import("editwire.zig");
 const engine_mod = @import("engine/engine.zig");
 const navhost = @import("nav.zig");
+const platform = @import("platform.zig");
 
 /// A key with its modifiers, as `shortcut` specs and `key` lines write it (`ctrl+shift+s`).
 /// The names are those of `dvui.enums.Key`, which the headless host does not link.
@@ -188,7 +198,9 @@ const KeyCombo = struct {
         while (parts.next()) |part| {
             const eq = std.mem.eql;
             if (parts.peek() != null) {
-                if (eq(u8, part, "ctrl")) combo.ctrl = true else if (eq(u8, part, "shift")) combo.shift = true else if (eq(u8, part, "alt")) combo.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) combo.cmd = true else return null;
+                if (eq(u8, part, "mod")) {
+                    if (platform.mod_is_command) combo.cmd = true else combo.ctrl = true;
+                } else if (eq(u8, part, "ctrl")) combo.ctrl = true else if (eq(u8, part, "shift")) combo.shift = true else if (eq(u8, part, "alt")) combo.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) combo.cmd = true else return null;
                 continue;
             }
             if (part.len == 1 and std.ascii.isDigit(part[0])) {
@@ -407,7 +419,7 @@ pub const Run = struct {
             if (r.tree.handlerOf(at, "submit") != null) return r.fire(at, "submit", "");
         }
         const typed = !modded and !std.mem.eql(u8, combo.name, "escape") and focus != NONE and
-            (r.tree.node(focus).kind == .text_input or r.tree.node(focus).kind == .text_area);
+            tree_mod.isEntry(r.tree.node(focus).kind);
         if (!typed and r.keyFires(combo) > 0) {
             r.events += 1;
             return r.afterStep();
@@ -478,6 +490,19 @@ pub const Run = struct {
         return text[0..@min(i, text.len)];
     }
 
+    /// `text` typed over the whole `code_editor` `h`, on the engine: its handlers get the edit, as
+    /// from editor.zig.
+    pub fn typeEditor(r: *Run, h: u32, text: []const u8) void {
+        const n = r.tree.node(h);
+        const data = editwire.editText(gpa, editwire.diff(n.edit.items, text, text.len)) catch roc.guard.fatal("out of memory");
+        defer gpa.free(data);
+        n.edit.clearRetainingCapacity();
+        n.edit.appendSlice(gpa, text) catch roc.guard.fatal("out of memory");
+        for ([_][]const u8{ "input", "edit" }) |event| {
+            if (!r.failed and r.tree.node(h).live and r.tree.handlerOf(h, event) != null) r.fire(h, event, data);
+        }
+    }
+
     /// The focus moves to `h` on the engine (a focus step, a focus request): `focus` "false" and,
     /// on a text field, `blur` at the old node, then `focus` "true" at `h` (handlers only).
     pub fn moveFocus(r: *Run, h: u32) void {
@@ -502,7 +527,7 @@ pub const Run = struct {
     pub fn blurEvent(r: *Run, h: u32) void {
         const t = r.tree;
         if (h == NONE or !t.node(h).live or t.isLeaving(h) or t.handlerOf(h, "blur") == null) return;
-        if (t.node(h).kind != .text_input and t.node(h).kind != .text_area) return;
+        if (!tree_mod.isEntry(t.node(h).kind)) return;
         if (specMutant("dvui-blur-unsent")) return;
         r.fire(h, "blur", "");
     }
@@ -2549,6 +2574,15 @@ pub const Dv = if (!use_dvui) struct {
         var bench_max: u64 = 0;
         var bench_min: u64 = 0;
         var bench_frames: u64 = 0;
+        /// The last `bench_key`: time and event bytes per key.
+        var key_ns: u64 = 0;
+        var key_sent: u64 = 0;
+
+        fn threadCpuNs() u64 {
+            var ts: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.THREAD_CPUTIME_ID, &ts);
+            return @intCast(@as(i128, ts.sec) * std.time.ns_per_s + ts.nsec);
+        }
         /// WR1: the work of the last `bench` and of the one before (`expect bench_work`).
         var work_last: ?Work = null;
         var work_prev: ?Work = null;
@@ -2826,6 +2860,14 @@ pub const Dv = if (!use_dvui) struct {
                 finish(r);
                 return true;
             }
+            if (eq(u8, cmd, "burst")) {
+                if (w.len < 2) return usage(r, "burst KEY|=TEXT ...");
+                begin(r);
+                for (w[1..]) |x| if (x[0] == '=') dvui.testing.writeText(x[1..]) catch r.fail("DVUI text failed", .{}) else key(r, x);
+                settle(r);
+                finish(r);
+                return true;
+            }
             if (eq(u8, cmd, "scroll")) {
                 if (w.len != 3) return usage(r, "scroll SEL PX [@n]");
                 const h = r.pick(w[1], nth) orelse return true;
@@ -2861,6 +2903,35 @@ pub const Dv = if (!use_dvui) struct {
                 defer txt.deinit(gpa);
                 r.tree.textOf(it, &txt);
                 print("mark_top: item n{d} \"{s}\" at {d:.1}\n", .{ it, txt.items, top.y });
+                return true;
+            }
+            if (eq(u8, cmd, "bench_key")) {
+                if (w.len != 3) return usage(r, "bench_key TEXT N");
+                const n = std.fmt.parseInt(u32, w[2], 10) catch return usage(r, "bench_key TEXT N");
+                begin(r);
+                const allocs = roc.frame_allocs;
+                const bytes = roc.frame_bytes;
+                const sent = walker.stats.sent_bytes;
+                var total_ns: u64 = 0;
+                var max_ns: u64 = 0;
+                for (0..n) |_| {
+                    const t0 = threadCpuNs();
+                    dvui.testing.writeText(w[1]) catch return usage(r, "bench_key TEXT N");
+                    for (0..2) |_| _ = dvui.testing.step(frame) catch |e| {
+                        r.fail("frame failed: {s}", .{@errorName(e)});
+                        return true;
+                    };
+                    const dt = threadCpuNs() - t0;
+                    total_ns += dt;
+                    max_ns = @max(max_ns, dt);
+                }
+                key_ns = total_ns / @max(n, 1);
+                key_sent = (walker.stats.sent_bytes - sent) / @max(n, 1);
+                std.debug.print("bench_key: {d} us on average, {d} us at most ({s}); {d} bytes sent, {d} Roc allocations of {d} bytes per key\n", .{
+                    key_ns / 1000, max_ns / 1000, @tagName(@import("builtin").mode), key_sent, (roc.frame_allocs - allocs) / @max(n, 1), (roc.frame_bytes - bytes) / @max(n, 1),
+                });
+                settle(r);
+                finish(r);
                 return true;
             }
             if (eq(u8, cmd, "bench")) {
@@ -2969,6 +3040,20 @@ pub const Dv = if (!use_dvui) struct {
                     if (x * b.frames != y * a.frames) diff.print(gpa, "; {s} {d} in {d} frames, {d} in {d} before", .{ name, x, a.frames, y, b.frames }) catch roc.guard.fatal("out of memory");
                 }
                 if (diff.items.len > 0) r.fail("the bench did other work than the bench before{s}", .{diff.items});
+                return true;
+            }
+            if ((eq(u8, what, "key_us") or eq(u8, what, "key_sent")) and w.len == 2) {
+                const m = std.fmt.parseInt(u64, w[1], 10) catch return usage(r, "expect key_us|key_sent MAX");
+                if (key_ns == 0) r.fail("no bench_key ran", .{}) else if (eq(u8, what, "key_sent")) {
+                    if (key_sent > m) r.fail("{d} bytes sent per key, over {d}", .{ key_sent, m });
+                } else if (@import("builtin").mode != .debug and key_ns / 1000 > m) r.fail("a key takes {d} us on average, over {d}", .{ key_ns / 1000, m });
+                return true;
+            }
+            if (eq(u8, what, "cached_entries") and w.len == 1) {
+                const before = walker.stats.cached_entries;
+                dvui.refresh(null, @src(), null);
+                _ = dvui.testing.step(frame) catch {};
+                if (walker.stats.cached_entries == before) r.fail("no text entry kept its layout", .{});
                 return true;
             }
             if (eq(u8, what, "walk_us") and w.len == 2) {

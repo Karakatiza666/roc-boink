@@ -41,7 +41,7 @@ ReadbackPage :: [].{
 		arrivals : U64,
 		arrival_sent : Bool,
 		list : List(U8),
-		run : [Continue, Idle],
+		run : [Continue, Idle, Wake],
 		result : Str,
 	}
 

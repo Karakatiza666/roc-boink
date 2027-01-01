@@ -2,8 +2,12 @@
 # tests/wgsl/main.roc, of tests/wgsl/messages.roc or the report of tests/wgsl/refused.sh fail (or the compile crash).
 # Run by tests/wgsl/run.sh with the reify compiler; alone, from the repo root:
 #   python3 -I tests/wgsl/mutants.py ROC
-# Exits 1 when a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+# Exits 1 when the tests fail with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 roc = sys.argv[1] if len(sys.argv) > 1 else "tools/roc/roc"
 W = "wgsl/Wgsl.roc"
@@ -155,39 +159,32 @@ muts = [
     ("same_set: the lengths are not compared", IP, "a.len() == b.len() and a.all(", "a.all("),
     ("run_outputs: a whole emit is read as a field", IP, "emit = if (s.out.whole) Ok(value) else", "emit = if (Bool.False) Ok(value) else"),
 ]
-work = os.path.join(".tmp", "wgsl-mutants")
-killed = 0
-for name, f, old, new in muts:
+
+
+def test(m, _):
+    work = os.path.join(".tmp", "wgsl-mutants")
     shutil.rmtree(work, ignore_errors=True)
     for d in ["packages/wgsl", "tests/wgsl"]:
         shutil.copytree(d, os.path.join(work, d), ignore=shutil.ignore_patterns("expected"))
-    path = os.path.join(work, "packages", f)
-    text = open(path).read()
-    if text.count(old) != 1:
-        print("NOT APPLIED:", name)
-        continue
-    open(path, "w").write(text.replace(old, new))
+    if m:
+        mutant.edit_file(os.path.join(work, "packages", m[1]), m[2], m[3])
     tests = os.path.join(work, "tests", "wgsl")
-    steps = [
-        [roc, "test", os.path.join(work, "packages", "wgsl", "main.roc")],
-        [roc, "test", os.path.join(tests, "main.roc")],
-        [roc, "test", os.path.join(tests, "messages.roc")],
-        [os.path.join(tests, "refused.sh"), roc, tests],
-    ]
-    failed = False
-    try:
-        for step in steps:
-            r = subprocess.run(step, capture_output=True, text=True, timeout=300)
-            out = r.stdout + r.stderr
-            # A failed expect or a wrong report, not a mutant that only fails to compile.
-            if r.returncode != 0 and ("failed" in out or "crashed" in out or "✗" in out or "refused.sh: the report lacks" in out or "refused.sh: roc check passed" in out):
-                failed = True
-                break
-    except subprocess.TimeoutExpired:
-        print("TIMEOUT:", name)
-        continue
-    killed += failed
-    print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name)
-shutil.rmtree(work, ignore_errors=True)
-print(f"wgsl mutants: {killed} of {len(muts)} killed")
-sys.exit(0 if killed == len(muts) else 1)
+    for main in (os.path.join(work, "packages", "wgsl", "main.roc"), os.path.join(tests, "main.roc"), os.path.join(tests, "messages.roc")):
+        verdict, out = mutant.roc_test([roc, "test", "--no-cache", main], 300)
+        if verdict != mutant.PASSED:
+            return verdict, out
+    code, out = mutant.run([os.path.join(tests, "refused.sh"), roc, tests], 300)
+    if code is None:
+        return mutant.TIMEOUT, out
+    wrong = "refused.sh: the report lacks" in out or "refused.sh: roc check passed" in out
+    return mutant.PASSED if code == 0 else mutant.FAILED if wrong else mutant.NO_RESULT, out
+
+
+def main():
+    code = mutant.check("wgsl", muts, test)
+    shutil.rmtree(os.path.join(".tmp", "wgsl-mutants"), ignore_errors=True)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,7 +4,9 @@
 //! esbuild is the only program that boink starts for JavaScript. It comes from the `node_modules/` of the
 //! app, or from `.boink/node_modules/` when `Build.roc` has the field `npm` (npm.zig). boink runs it with no shell, with fixed arguments and with an
 //! environment that has only `NODE_PATH`, and only when its real path is inside the app directory. The only text of the app in the
-//! arguments is the path of a component file, whose parts have letters, digits and `_` only (jsfile.zig).
+//! arguments is the path of a component file, whose parts have letters, digits and `_` only (jsfile.zig),
+//! after `./`, and an output name of letters, digits, `_`, `-` and `/`. A file of a package is in its copy in
+//! the app's `.boink/`.
 //!
 //! | Mode     | esbuild writes                                                                       |
 //! |----------|--------------------------------------------------------------------------------------|
@@ -20,6 +22,7 @@ const builtin = @import("builtin");
 const diagm = @import("diag.zig");
 const jsfilem = @import("jsfile.zig");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -29,8 +32,11 @@ pub const In = struct {
     app_dir: []const u8,
     /// The app's file name without `.roc`: the work files are in `.boink/<name>/`.
     name: []const u8,
-    /// The component files, from the app directory: `Chart.js`, `lib/ui/Chart.js`.
+    /// The component files, from the app directory: `Chart.js`, `lib/ui/Chart.js`,
+    /// `.boink/app/_pkg/charts/Chart.js`.
     files: []const []const u8,
+    /// The effect modules (jsfx.zig), which go to `jsfile.fxDir`. Not in the mode `single`.
+    fx: []const Fx = &.{},
     mode: Mode,
     /// The packages are those of `npm` in `Build.roc`.
     npm: bool = false,
@@ -38,13 +44,16 @@ pub const In = struct {
 
 pub const File = struct { path: []const u8, data: []const u8 };
 
+/// An effect module: its name in the bundle without the hash and the extension (`fx/Maps`), and its file.
+pub const Fx = struct { out: []const u8, file: []const u8 };
+
 /// What the page loads for one component file.
 pub const Entry = struct { js: []const u8, css: ?[]const u8 = null };
 
 pub const Made = struct {
     /// Paths below the directory of the bundle.
     files: []const File = &.{},
-    /// One for each of `In.files`, in the same order. Empty in the modes `single` and `check`.
+    /// One for each of `In.files` and then of `In.fx`, in the same order. Empty in the modes `single` and `check`.
     entries: []const Entry = &.{},
     /// The files of the app that the bundle has, from the app directory. After an error, those
     /// that the messages name.
@@ -124,10 +133,12 @@ const url_types = [_][]const u8{ ".woff2", ".woff", ".ttf", ".otf", ".eot", ".sv
 /// Run esbuild on `in.files`, which are in the app directory.
 pub fn run(a: Allocator, io: Io, in: In) !Made {
     var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir, .npm = in.npm };
+    // The file that a message with no place in one is about.
+    const first = if (in.files.len > 0) in.files[0] else in.fx[0].file;
     const tool = switch (try findTool(a, io, in.app_dir, in.npm)) {
         .ok => |path| path,
         else => |fault| {
-            try said.noTool(in.files[0], fault);
+            try said.noTool(first, fault);
             return said.made();
         },
     };
@@ -150,15 +161,19 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
         try argv.appendSlice(a, &.{ "--format=iife", "--global-name=" ++ single_name, "--minify", try cat(a, &.{ "--outfile=", out_dir, "/" ++ single_js }), try cat(a, &.{ "./", out_dir, "/" ++ entry }) });
     } else {
         try argv.appendSlice(a, &.{ "--format=esm", "--splitting", "--chunk-names=[name].[hash]", "--asset-names=[name].[hash]", try cat(a, &.{ "--outdir=", out_dir }) });
-        try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[name]"} else &.{ "--entry-names=[name].[hash]", "--minify" });
+        // `[dir]` is the directory of the output name (`out=in`), which only an effect module has.
+        // `--outbase` keeps it when all entries are in one directory.
+        try argv.append(a, "--outbase=.");
+        try argv.appendSlice(a, if (in.mode == .dev) &.{"--entry-names=[dir]/[name]"} else &.{ "--entry-names=[dir]/[name].[hash]", "--minify" });
         for (in.files) |f| try argv.append(a, try cat(a, &.{ try jsfilem.flatName(a, f, '-'), "=./", f }));
+        for (in.fx) |f| try argv.append(a, try cat(a, &.{ f.out, "=./", f.file }));
     }
 
     var env: std.process.Environ.Map = .init(a);
     if (builtin.os.tag == .windows) try env.put("SystemRoot", "C:\\Windows");
     // The rules of Node do not find this directory from the files of the app.
     if (in.npm) try env.put("NODE_PATH", try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(io, a), try packagesDir(a, in.app_dir, true) }));
-    const ran = std.process.run(a, io, .{
+    const ran = limitm.run(a, io, .{ .name = "esbuild" }, .{
         .argv = argv.items,
         .cwd = .{ .path = in.app_dir },
         .environ_map = &env,
@@ -166,12 +181,12 @@ pub fn run(a: Allocator, io: Io, in: In) !Made {
     }) catch |e| switch (e) {
         error.OutOfMemory => return e,
         else => {
-            try said.fail(in.files[0], "JS BUNDLE", &.{ "esbuild (`", tool, "`) did not run: ", @errorName(e), "." });
+            try said.fail(first, "JS BUNDLE", &.{ "esbuild (`", tool, "`) did not run: ", @errorName(e), "." });
             return said.made();
         },
     };
     if (ran.term != .exited or ran.term.exited != 0) {
-        try said.tell(in.files[0], ran.stderr);
+        try said.tell(first, ran.stderr);
         return said.made();
     }
     if (in.mode == .check) return .{};
@@ -200,12 +215,14 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
     var files: std.ArrayList(File) = .empty;
     var sources: Names = .{};
     var packages: Names = .{};
-    const entries = try a.alloc(Entry, if (in.mode == .single) 0 else in.files.len);
+    const entries = try a.alloc(Entry, if (in.mode == .single) 0 else in.files.len + in.fx.len);
+    const entry_inputs = try a.alloc([]const u8, entries.len);
+    for (entry_inputs, 0..) |*f, k| f.* = if (k < in.files.len) in.files[k] else in.fx[k - in.files.len].file;
     for (outputs.object.keys(), outputs.object.values()) |path, out| {
         const data = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ in.app_dir, path }), a, .limited(256 << 20));
         const name = path[out_dir.len + 1 ..];
         try files.append(a, .{ .path = name, .data = data });
-        if (textOf(out, "entryPoint")) |point| for (in.files[0..entries.len], entries) |f, *e| if (eql(u8, f, point)) {
+        if (textOf(out, "entryPoint")) |point| for (entry_inputs, entries) |f, *e| if (eql(u8, f, point)) {
             e.* = .{ .js = name, .css = if (textOf(out, "cssBundle")) |css| css[out_dir.len + 1 ..] else null };
         };
         const inputs = fieldOf(out, "inputs") orelse continue;
@@ -213,7 +230,7 @@ fn read(a: Allocator, io: Io, in: In, out_dir: []const u8, meta_text: []const u8
             if (plugin_pathm.packageOf(file)) |dir| {
                 if (in.npm and !std.mem.startsWith(u8, dir, npm_dir)) {
                     var said: Said = .{ .a = a, .io = io, .app_dir = in.app_dir };
-                    try said.fail(in.files[0], "JS IMPORT", &.{ "esbuild takes a package from `", dir, "` and not from `npm` in `Build.roc`, because that directory is above the app. Remove the package there." });
+                    try said.fail(if (in.files.len > 0) in.files[0] else in.fx[0].file, "JS IMPORT", &.{ "esbuild takes a package from `", dir, "` and not from `npm` in `Build.roc`, because that directory is above the app. Remove the package there." });
                     return said.made();
                 }
                 // A package that the bundle has no text of needs no licence.
@@ -337,7 +354,8 @@ pub const Said = struct {
     fn failAt(s: *Said, at: Place, title: []const u8, text: []const []const u8) !void {
         const src = Io.Dir.cwd().readFileAlloc(s.io, try std.fs.path.join(s.a, &.{ s.app_dir, at.file }), s.a, .limited(16 << 20)) catch "";
         try s.failSrc(at.file, src, diagm.posOf(src, at.line, at.col), title, text);
-        if (plugin_pathm.packageOf(at.file) == null) try s.sources.add(s.a, at.file);
+        // A package copy is boink's, and no file of the app.
+        if (plugin_pathm.packageOf(at.file) == null and !std.mem.startsWith(u8, at.file, ".boink/")) try s.sources.add(s.a, at.file);
     }
 
     /// An error at the byte `pos` of `src`, the text of `file`.
@@ -422,9 +440,19 @@ pub const Said = struct {
             &.{ "`", path, "` is a module of Node.js, and a browser does not have it." }
         else if (try realPath(s.a, s.io, try std.fs.path.join(s.a, &.{ try packagesDir(s.a, s.app_dir, s.npm), name })) != null)
             &.{ "The package `", name, "` is installed, and it has no `", path, "` that a file can import." }
+        else if (try jsfilem.packageOf(s.a, at.file)) |p|
+            return s.failAt(at, "NPM DEP", try s.packageDep(p, std.fs.path.basename(at.file), name))
         else
             &.{ "The package `", name, "` is not installed. ", try s.remedy(name, false) };
         return s.failAt(at, "JS IMPORT", text);
+    }
+
+    /// NPM DEP: the JS file `file` of the Boink package `package` imports the npm package `name`, which
+    /// the app did not install. The app installs the npm packages of its Boink packages.
+    fn packageDep(s: *Said, package: []const u8, file: []const u8, name: []const u8) ![]const []const u8 {
+        const said = try cat(s.a, &.{ "`", file, "` of the package `", package, "` imports `", name, "`. " });
+        if (s.npm) return s.a.dupe([]const u8, &.{ said, "Add it to `npm` in Build.roc: `{ name: \"", name, "\", version: \"...\" }`." });
+        return s.a.dupe([]const u8, &.{ said, "Install it in the app: ", try s.remedy(name, false) });
     }
 };
 

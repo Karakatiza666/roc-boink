@@ -155,7 +155,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 
 | Command | What it does |
 |---|---|
-| `boink new DIR [--platform=web\|blitz\|dvui\|macos\|android\|ios] [--routes] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web, Blitz or DVUI) |
+| `boink new DIR [--platform=web\|blitz\|dvui\|macos\|android\|ios] [--routes] [--ssr] [--urls=FILE]` | A new counter app from a template; `--routes` a routed app (web, Blitz or DVUI); `--ssr` a web app with a server |
 | `boink dev [--host=web\|blitz\|macos\|dvui\|android\|ios] [--port=N] [--no-host-build] [build options] [app.roc] [-- app args]` | Build, serve or run, watch, and reload; a markup change needs no build and the model is kept. `--port` is the web server's (default 8788, or the next free port after it) |
 | `boink check [options] [app.roc]` | Type-check with the templates compiled |
 | `boink build [options] [app.roc]` | Build the app. Takes the options of `roc build`; a web app with no `--output` gets a site in `dist/` ([the site](docs/GUIDE.md#the-site-of-a-web-build)); `--check` makes the check build (render law on, for the browser tests), `--headless` builds a DVUI app on its headless platform |
@@ -166,7 +166,7 @@ One model, one set of handlers, several targets. Each has a page with the comman
 | `boink lsp` | The language server, on stdio |
 | `boink plugin pin [app.roc]` | Write the `sha256` of each Exe plugin into `Build.roc` |
 | `boink flavor ...` | Pick or make a build flavor of a platform ([docs/BUILD_FLAVORS.md](docs/BUILD_FLAVORS.md)) |
-| `boink strip-js IN OUT` | Write the JavaScript file IN to OUT without its comments (no Node.js; the release runtime is stripped this way) |
+| `boink strip-js IN OUT` | Write the JavaScript file IN to OUT without its comments and indentation (no Node.js; the release runtime is stripped this way) |
 | `boink --version` | The version |
 
 `check`, `build`, `test`, `run` and `dev` also take `--roc=PATH` (else `$ROC`, else `roc` on `PATH`), `--no-plugins` and `--verify-plugins` (plugins are in the [guide](docs/GUIDE.md#plugins)); every other option goes to roc.

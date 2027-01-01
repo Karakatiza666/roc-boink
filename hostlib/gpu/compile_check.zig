@@ -4,6 +4,7 @@ const gpu = @import("gpu");
 const std = @import("std");
 
 fn wake(_: ?*anyopaque, _: u64) void {}
+fn released(_: ?*anyopaque, _: u64) void {}
 
 export fn boink_gpu_compile_check(native: *anyopaque) void {
     const s = gpu.Service.start(std.heap.page_allocator, .{ .wake = wake }) catch return;
@@ -14,6 +15,7 @@ export fn boink_gpu_compile_check(native: *anyopaque) void {
         x.deinit(std.heap.page_allocator);
     }
     s.cancel(t);
+    _ = s.submitHeld(145, 0, "", "", 0, .{ .release = released, .token = 0 }) catch {};
     s.free(1);
     s.endScope(1);
     for ([_]gpu.Native{ .none, .{ .metal_layer = native }, .{ .android_window = native }, .{ .xlib = .{ .display = native, .window = 1 } }, .{ .wayland = .{ .display = native, .surface = native } }, .{ .win32 = .{ .hinstance = null, .hwnd = native } } }) |n| s.surfaceReady("a", n, 1, 1);

@@ -16,6 +16,7 @@
 
 const std = @import("std");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const diagm = @import("diag.zig");
 const hostsm = @import("hosts.zig");
@@ -107,7 +108,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
     var p: Program = .{ .a = a, .io = io, .time_ms = o.time_ms, .child = undefined };
     // A path with no `/` is looked up in PATH.
     const exe = try std.fs.path.resolveAlloc(a, &.{ try std.process.currentPathAlloc(io, a), o.exe });
-    p.child = std.process.spawn(io, .{ .argv = &.{exe}, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe }) catch |e| {
+    p.child = limitm.spawn(io, .{ .name = "the export program", .file = app_pathm.name }, .{ .argv = &.{exe}, .stdin = .pipe, .stdout = .pipe, .stderr = .pipe }) catch |e| {
         try err.print(a, "boink: cannot start the export program {s}: {s}\n", .{ o.exe, @errorName(e) });
         return null;
     };
@@ -115,7 +116,7 @@ pub fn run(a: Allocator, io: Io, err: *std.ArrayList(u8), o: Options) !?Exported
     // It has nothing to save, so it needs no word to end. The kill comes first: on Windows
     // `deinit` waits for the reads of a live program, and they end only when it ends.
     defer {
-        p.child.kill(io);
+        limitm.kill(io, &p.child);
         p.mr.deinit();
     }
     const say = struct {

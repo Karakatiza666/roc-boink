@@ -1,0 +1,22 @@
+test "Sheet: submit, Escape and a queue of two"
+ok 1 click role button "New contact"
+ok 2 expect-count role sheet "New contact" 1
+ok 3 fill label "Contact" "Ada"
+ok 4 click role button "Add"
+ok 5 expect-absent role sheet "New contact"
+ok 6 expect-visible text "Answer: added Ada. New notes: 0"
+ok 7 click role button "New contact"
+ok 8 press focused "Escape"
+ok 9 expect-absent role sheet "New contact"
+ok 10 expect-visible text "Answer: cancelled. New notes: 0"
+ok 11 click role button "Contact and tags"
+ok 12 expect-count role sheet "New contact" 1
+ok 13 expect-absent role sheet "Tags"
+ok 14 expect-absent role button "Done"
+ok 15 press focused "Escape"
+ok 16 expect-absent role sheet "New contact"
+ok 17 expect-count role sheet "Tags" 1
+ok 18 press focused "Meta+."
+ok 19 expect-absent role sheet "Tags"
+ok 20 expect-law
+passed 20 of 20

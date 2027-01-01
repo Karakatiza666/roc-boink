@@ -92,7 +92,7 @@ fn stamp(a: Allocator, io: Io, path: []const u8) ![]const u8 {
 }
 
 /// The stamp of the program `name`, found as a shell does.
-fn program(a: Allocator, io: Io, path_env: []const u8, name: []const u8) ![]const u8 {
+pub fn program(a: Allocator, io: Io, path_env: []const u8, name: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, name, '/') != null) return stamp(a, io, name);
     var dirs = std.mem.tokenizeScalar(u8, path_env, std.fs.path.delimiter);
     while (dirs.next()) |d| {

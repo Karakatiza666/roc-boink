@@ -4,14 +4,14 @@
 // add-on `controls`) before the first turn of the frame loop.
 
 // The keys of core Controls in the order of its bits (the W3C `code` names).
-const digits = (p) => [...'0123456789'].map((d) => p + d);
-const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...digits('Digit'), ...digits('Numpad'), ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1)), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' ')];
+const series = (prefix, first, count) => Array.from({ length: count }, (_, i) => prefix + (first + i));
+export const KEYS = [...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => 'Key' + c), ...series('Digit', 0, 10), ...series('Numpad', 0, 10), ...series('F', 1, 12), ...'Space Enter Escape Tab Backspace ArrowUp ArrowDown ArrowLeft ArrowRight ShiftLeft ShiftRight ControlLeft ControlRight AltLeft AltRight MetaLeft MetaRight Minus Equal BracketLeft BracketRight Backslash Semicolon Quote Backquote Comma Period Slash CapsLock Insert Delete Home End PageUp PageDown NumpadAdd NumpadSubtract NumpadMultiply NumpadDivide NumpadDecimal NumpadEnter'.split(' '), ...series('F', 13, 12), ...'IntlBackslash IntlRo IntlYen ContextMenu NumLock'.split(' ')];
 // A text field: its keys are typing, not the game's.
-const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
+export const typing = (t) => t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) || (t.tagName === 'INPUT' && !/^(button|checkbox|radio|range|submit|reset|color|file|image)$/.test(t.type));
 
 // The keys that scroll a page: the surface keeps them for the game while it has the focus or the
 // pointer lock. A chord with Control, Alt or Meta stays the browser's.
-const SCROLL = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
+const SCROLL = /^(Space|Home|End|Page(Up|Down)|Arrow\w+)$/;
 
 // The facts of core Controls since the loop started: the keys of the page and the pointer, with
 // `canvas()` the surface element. `put(f, vsync, c, width, height)` writes words 14 to 36 of
@@ -28,7 +28,7 @@ export function controls(canvas) {
     const t = e.composedPath()[0];
     if (i < 0 || e.isComposing || e.keyCode === 229 || typing(t)) return;
     const c = canvas();
-    if (c && SCROLL.has(e.code) && !(e.ctrlKey || e.altKey || e.metaKey) && (t === c || document.pointerLockElement)) e.preventDefault();
+    if (c && SCROLL.test(e.code) && !(e.ctrlKey || e.altKey || e.metaKey) && (t === c || document.pointerLockElement)) e.preventDefault();
     if (!e.repeat) pressed[i >> 5] |= 1 << (i & 31);
     down[i >> 5] |= 1 << (i & 31);
   });
@@ -45,7 +45,7 @@ export function controls(canvas) {
       (x = e.clientX), (y = e.clientY), (seen = true);
     }
     // A button of a press on the surface (or under the lock) counts until its release.
-    const fresh = e.buttons & ~raw & 7;
+    const fresh = e.buttons & ~raw & 31;
     raw = e.buttons;
     if (fresh && (locked || e.composedPath()[0] === canvas())) (held |= fresh), (clicked |= fresh);
     held &= raw;
@@ -54,10 +54,11 @@ export function controls(canvas) {
   };
   for (const type of ['pointerdown', 'pointermove', 'pointerup']) on(type, pointer);
   const release = () => ((held = 0), (raw = 0));
-  on('pointercancel', () => (release(), (seen = false)));
+  on('pointercancel', (e) => e.isPrimary && (release(), (seen = false)));
   on('pointerout', (e) => e.relatedTarget || (seen = false));
   // No capture: the blur of the window, not that of an element.
   on('blur', () => (down.fill(0), release()), false);
+  on('visibilitychange', () => document.hidden && (down.fill(0), release()));
   return (f, vsync, c, width, height) => {
     const r = c?.getBoundingClientRect();
     const [sx, sy, left, top] = r?.width && r.height ? [width / r.width, height / r.height, r.left, r.top] : [devicePixelRatio, devicePixelRatio, 0, 0];
@@ -65,7 +66,8 @@ export function controls(canvas) {
     const real = new Float32Array(f.buffer, 120, 4);
     if (x !== null) real.set([(x - left) * sx, (y - top) * sy]);
     f[34] = held;
-    f[36] = document.pointerLockElement ? 1 : 0;
+    // `seen`: the pointer is over the window.
+    f[36] = (document.pointerLockElement ? 1 : 0) | (seen ? 8 : 0);
     if (!vsync) return;
     f.set(pressed, 22);
     real.set([dx, dy], 2);

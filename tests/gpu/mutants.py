@@ -5,7 +5,11 @@
 # Exits 1 when a mutant survives, does not apply or does not compile. No adapter: skipped. A
 # mutant whose test skips here for another reason (a hardware adapter) is named and left out.
 # BOINK_GPU_MUTANTS=A:B runs only the mutants A to B - 1 of the list (a part of a long run).
-import os, shutil, subprocess, sys
+import os, shutil, subprocess, sys, time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 G = "gpu.zig"
 C = "commands.zig"
@@ -16,7 +20,7 @@ S = "start.zig"
 muts = [
     ("slot: a task's kernel binds by its place", G, "entries[i].binding = b.slot;", "entries[i].binding = @intCast(i);", "by its slot"),
     ("slot: a list's kernel binds by its place", G, "entries[k].binding = b.slot;", "entries[k].binding = @intCast(k);", "by its slot"),
-    ("R13: one submission", G, "if (ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;", "null;", "R13"),
+    ("R13: one submission", G, "if (!timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;", "null;", "R13"),
     ("T5: a render pass of an arrival turn is only unsupported", G, "if (r.op == 0x0101 and arrival) return failed(9, i,", "if (r.op == 0x0101 and arrival and i == 9999) return failed(9, i,", "render passes"),
     ("R12: the reads of a list that does not run keep 200", G, "for (reads.items) |*r| r.status = status;", "_ = status;", "a bad record"),
     ("R6: no usage scope check", G, "if (o.access == .read and d.entry(m).id == en.id) return", "if (o.access == .surface and d.entry(m).id == en.id) return", "a bad record"),
@@ -29,7 +33,7 @@ muts = [
     ("copy: offsets swapped", G, "from, x.source_offset, to, x.target_offset, x.len);", "from, x.target_offset, to, x.source_offset, x.len);", "windows"),
     ("copy in one buffer: the temporary is not copied back", G, "lib.wgpuCommandEncoderCopyBufferToBuffer(enc, t, 0, to, x.target_offset, x.len);", "", "windows"),
     ("clear: from the start", G, "lib.wgpuCommandEncoderClearBuffer(enc, b.b, x.offset, n);", "lib.wgpuCommandEncoderClearBuffer(enc, b.b, 0, n);", "windows"),
-    ("read: stamp and frame swapped", G, "commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame,", "commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, b.frame, r.stamp,", "write order"),
+    ("read: stamp and frame swapped", G, "if (!r.times) return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame,", "if (!r.times) return commands.putReadback(out, g.s.gpa, r.tag, b.frame, r.stamp,", "write order"),
     ("the thread waits for the map", G, "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);", "_ = lib.wgpuBufferMapAsync(g.slabs[s].buf, c.WGPUMapMode_Read, 0, @intCast(used), info);\n            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);", "does not wait"),
     ("full ring: the reads are not refused", G, "x.status = 12;", "x.len = 0;", "full ring"),
     ("full ring: twice the slabs", G, "const max_slabs = 8;", "const max_slabs = 16;", "full ring"),
@@ -46,7 +50,7 @@ muts = [
     ("wait: the oldest list, not the one asked for", G, "if (x.id == j.num and x.scope == j.scope) {", "if (x.scope == j.scope) {", "sent lists: tickets"),
     ("wait: the error of a sent list is dropped", G, "return g.addSent(ticket, scope, reads.items.len > 0, a);", "_ = a;\n                return g.addSent(ticket, scope, reads.items.len > 0, .{ .status = 200 });", "sent lists: tickets"),
     ("wait: EXACT 1 with no timestamps", G, ".exact = stamped != null", ".exact = true", "sent lists: with no timestamps"),
-    ("wait: no timestamps asked for", G, "if (timestamps) g.times = g.newTimes();", "if (timestamps and false) g.times = g.newTimes();", "sent lists: timestamps"),
+    ("wait: no timestamps asked for", G, "if (timestamps) g.times = g.newTimes(1);", "if (timestamps and false) g.times = g.newTimes(1);", "sent lists: timestamps"),
     ("wait: the GPU time is never used", G, "const stamped = if (b.timed and", "const stamped = if (b.timed and false and", "sent lists: timestamps"),
     ("send: the error that only the GPU library finds is the error of the send", G, "return g.addSent(ticket, scope, reads.items.len > 0, a);", "_ = scope;\n                return a;", "sent lists: tickets"),
     ("send: no limit of 64 finished lists", G, "if (n <= max_sent_done) return;", "if (n <= 1000) return;", "sent lists: 64"),
@@ -54,25 +58,31 @@ muts = [
     ("125: the GPU thread waits for a dispatch", G, "        g.mapSlab(slab, 4);\n", "        g.mapSlab(slab, 4);\n        _ = lib.wgpuDevicePoll(g.device, 1, null, 0);\n", "kind 125 is a batch"),
     ("park: a task list does not wait for a free slab", G, "var wait = !g.placeFree(j) or !g.slabFree();", "var wait = !g.placeFree(j);", "a full ring: a task list"),
     # The render kinds and records (gpu.zig; the "render" tests of gpu_test.zig).
-    ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| {\n            g.s.gpa.free(key);\n            return .{ .status = 200, .num = id };\n        }\n        var arena", "var arena", "render: depth"),
-    ("render: the depth test always passes", G, "depth.depthCompare = compareOf(z.compare);", "depth.depthCompare = c.WGPUCompareFunction_Always;", "render: depth"),
-    ("render: Keep clears the target", G, "const load: c.WGPULoadOp = if (keep) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;", "const load: c.WGPULoadOp = c.WGPULoadOp_Clear;\n        _ = keep;", "render: bind groups"),
+    ("present: a frame list shows nothing", G, "                g.presentListed();\n", "", "a frame list presents: once"),
+    ("present: a list that draws something else presents", G, "if (sf.picture != .listed) continue;", "", "a frame list presents: once"),
+    ("present: frame! presents a picture again", G, "if (sf.target and sf.picture == .shown) return .{ .status = 200 };", "", "a frame list presents: once"),
+    ("present: the next frame list shows what a task drew", G, "sf.picture = if (ticket == 0) .listed else .new,", "sf.picture = .listed,", "a frame list presents: once"),
+    ("present: a list that failed presents", G, "        g.submitted_now = false;\n", "", "a frame list presents: not a list"),
+    ("present: an outdated surface keeps its configuration", G, "return if (g.configure(sf, sf.w, sf.h)) .again else", "return if (sf.configured) .again else", "a frame list presents: a surface"),
+    ("render: no pipeline cache", G, "if (g.handles.cached(key)) |id| return .{ .id = id };", "", "render: depth"),
+    ("render: the depth test always passes", G, "depth.depthCompare = Gpu.compareOf(z.compare);", "depth.depthCompare = c.WGPUCompareFunction_Always;", "render: depth"),
+    ("render: Keep clears the target", G, "att.loadOp = if (b.has(Begin.keep_color)) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;", "att.loadOp = c.WGPULoadOp_Clear;", "render: bind groups"),
     ("render: the dynamic offsets are dropped", G, "o.* = commands.word(x.offsets, k);", "o.* = commands.word(x.offsets, k) * 0;", "render: bind groups"),
     ("render: an indexed draw of one instance", G, "lib.wgpuRenderPassEncoderDrawIndexed(draw, x.indices, x.instances,", "lib.wgpuRenderPassEncoderDrawIndexed(draw, x.indices, 1,", "render: bind groups"),
     ("render: no scissor", G, ".scissor => |x| if (draw != null) lib", ".scissor => |x| if (draw != null and x[0] == 9999) lib", "render: bind groups"),
     ("render: no viewport", G, ".viewport => |v| if (draw != null) lib", ".viewport => |v| if (draw != null and v[0] == 9999) lib", "render: bind groups"),
     ("render: no blending", G, "if (from.blend != .Replace) {", "if (from.blend != .Replace and targets.len > 9) {", "render: bind groups"),
     ("render: the rows of WriteTexture are read without their padding", G, "w.data[y * w.bytes_per_row ..][0..row]", "w.data[y * row ..][0..row]", "render: depth"),
-    ("render: WriteTexture writes at the origin", G, "to.origin = .{ .x = w.x, .y = w.y, .z = 0 };", "to.origin = .{ .x = 0, .y = 0, .z = 0 };", "render: depth"),
+    ("render: WriteTexture writes at the origin", G, "texture.t, w.level, w.layer, w.x, w.y);", "texture.t, w.level, w.layer, 0, 0);", "render: depth"),
     ("render: a write past the edge is taken", G, "@as(u64, x.x) + x.w > tw or", "", "render: depth"),
-    ("render: a depth texture of another size is used", G, "if (skipped == null and (d.w != to.w or d.h != to.h))", "if (skipped == null and d.w == 9999)", "render: depth"),
+    ("render: a depth texture of another size is used", G, "if (t.depth) |d| if (d.w != color.w or d.h != color.h)", "if (t.depth) |d| if (d.w == 9999)", "render: depth"),
     ("render: a skipped pass of a frame list is not reported", G, "g.report(commands.pass_invalid, 0, why);", "_ = why;", "render: depth"),
     ("render: a draw outside a pass is taken", G, 'if (r.op != 0x0101 and !pass) return', 'if (r.op != 0x0101 and !pass and i == 9999) return', "render: depth"),
     ("render: a pass inside a pass is taken", G, "if (r.op == 0x0101 and pass) return", "if (r.op == 0x0101 and pass and i == 9999) return", "render: depth"),
     ("render: a compute record inside a pass is taken", G, "if (pass and r.op >> 8 == 2) return", "if (pass and r.op >> 8 == 2 and i == 9999) return", "render: depth"),
     ("render: an open pass is taken", G, "if (pass) return failed(9, count,", "if (pass and count == 9999) return failed(9, count,", "render: depth"),
-    ("render: a sampled texture is a target", G, "if (lib.wgpuTextureGetUsage(t) & c.WGPUTextureUsage_RenderAttachment == 0) return null;", "", "render: depth"),
-    ("render: a bind group takes too few entries", G, "if (n != slots.len) return", "if (n > slots.len) return", "render: bind groups"),
+    ("render: a sampled texture is a target", G, "if (t.usage & 4 == 0 or t.dim == .D3) return null;", "", "render: depth"),
+    ("render: a bind group takes too few entries", G, "if (bound.len != slots.len) return", "if (bound.len > slots.len) return", "render: bind groups"),
     ("render: a Target surface opens as Storage", G, "if (sf.target != target) return", "if (sf.target != target and !sf.target) return", "render: a Target"),
     ("render: a Storage surface opens as Target", G, "if (sf.target != target) return", "if (sf.target != target and sf.target) return", "render: a Target"),
     ("render: a kernel writes a Target surface", G, 'if (e.kind == .surface and e.obj.surface.target) return failed', 'if (e.kind == .surface and e.obj.surface.w == 9999) return failed', "render: a Target"),
@@ -86,6 +96,33 @@ muts = [
     ("indirect: an indexed draw reads from offset 0", G, "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuRenderPassEncoderDrawIndexedIndirect(draw, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
     ("indirect: a dispatch reads from offset 0", G, "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, x.offset)", "lib.wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, g.bufferOf(x.buffer).?.b, 0)", "indirect"),
     ("indirect: no validation of the counts", G, "extras.flags = c.WGPUInstanceFlag_ValidationIndirectCall;", "extras.flags = c.WGPUInstanceFlag_Empty;", "indirect"),
+    # Passes, shapes and textures of a game (the "pass:", "WriteTexture", "compressed", "follow!",
+    # "TimeSections", "submitHeld" and "kind 145" tests of gpu_test.zig).
+    ("pass: a transient texture is an ordinary one", G, "        if (bits & 32 != 0) u |= c.WGPUTextureUsage_TransientAttachment;\n", "", "pass: a transient"),
+    ("pass: no resolve", G, "att.resolveTarget = views[1];", "", "pass: a resolve"),
+    ("pass: the depth is kept with the color", G, "z.depthLoadOp = if (b.has(Begin.keep_depth))", "z.depthLoadOp = if (b.has(Begin.keep_color))", "pass: a resolve"),
+    ("pass: a dropped color stays", G, "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Discard", "if (b.has(Begin.drop_color)) c.WGPUStoreOp_Store", "pass: a resolve"),
+    ("pass: no depth bias", G, "depth.depthBias = shape.bias.constant;", "", "pass: depth only"),
+    ("pass: the size of the resolve target is not checked", G, "if (r.w != color.w or r.h != color.h)", "if (r.w == 9999)", "pass: what no device"),
+    ("pass: the samples of the depth are not checked", G, "if (d.samples != to.samples)", "if (d.samples == 9999)", "pass: what no device"),
+    ("pass: a target with levels takes the default view", G, "if (!a.part) return", "if (true) return", "pass: a target with levels"),
+    ("write: always level 0", G, "to.mipLevel = level;", "to.mipLevel = level * 0;", "WriteTexture: one level"),
+    ("write: always layer 0", G, ".y = y, .z = layer };", ".y = y, .z = layer * 0 };", "WriteTexture: one level"),
+    ("write: the limits of level 0 for each level", G, "const tw = f.blocks(table.TextureSpec.level(t.w, x.level)) * f.block;", "const tw = f.blocks(t.w) * f.block;", "WriteTexture: one level"),
+    ("formats: a part of a block is taken", G, "if (n % f.block != 0) return failed", "if (n == 9999) return failed", "compressed formats"),
+    ("shapes: the count is not checked", G, "if (n != j.num) return parts.append", "if (n == 9999) return parts.append", "render: the packed vertex"),
+    ("shapes: Premultiplied as Add", G, "if (mode == .Alpha or mode == .Premultiplied)", "if (mode == .Alpha)", "render: Add over"),
+    ("shapes: an array slot with the default view", G, "if (slot.kind == .Texture2dArray) d.dimension = c.WGPUTextureViewDimension_2DArray;", "", "render: an array slot"),
+    ("sections: a mark starts none", G, ".nothing => {\n                    run_open = false;\n                    pass_open = false;", ".nothing => {\n                    pass_open = false;", "TimeSections: one U64"),
+    ("sections: a write starts one", G, "else => pass_open = false,", "else => {\n                    pass_open = false;\n                    run_open = false;\n                },", "TimeSections: one U64"),
+    ("sections: the times before the reads", G, "reads.appendSlice(g.s.gpa, timers.items)", "reads.insertSlice(g.s.gpa, 0, timers.items)", "TimeSections: one U64"),
+    ("sections: all time in the first", G, "ns[section] +=", "ns[section * 0] +=", "TimeSections: the time"),
+    ("follow!: no new texture after a resize", G, "        g.followSurface(id, sf);\n", "", "follow!:"),
+    ("follow!: the bind groups keep the old texture", G, "const r = x.recipe orelse continue;", "const r = x.recipe orelse continue;\n            if (r.slots.len < 99) continue;", "follow!:"),
+    ("follow!: a bind group with a freed resource is used", G, "if (e.obj.group.group == null) return failed", "if (e.obj.group.dynamic == 9999) return failed", "follow!:"),
+    ("submitHeld: a parked request gives its bytes back twice", G, "        j.held = null;\n        return true;", "        return true;", "submitHeld:"),
+    ("145: always layer 0", G, "g.writeTight(textureAt(t.t, level, x.layer, 0, 0)", "g.writeTight(textureAt(t.t, level, 0, 0, 0)", "kind 145"),
+    ("145: no smaller levels", G, "if (x.mips) g.writeSmaller(t, x.layer, body)", "if (x.mips and t.mips == 99) g.writeSmaller(t, x.layer, body)", "kind 145"),
     # The bind group cache and the frame lists with no error scope (perf-010 P1, P7; docs/design/perf/bindgroup-cache.md).
     ("cache: a freed handle stays in the cache", G, "        g.cache.evictId(id);\n", "        _ = id;\n", "repeated frame list"),
     ("cache: every dispatch makes a bind group", G, "const bg = g.cache.lookup() orelse try g.makeGroup(p, d, &owned);", "owned = true;\n            const bg = try g.makeGroup(p, d, &owned);\n            owned = true;", "repeated frame list"),
@@ -102,13 +139,13 @@ muts = [
     ("count: the copy of a list is not counted", G, "if (j.held == null) j.body.len else 0", "0", "one copy"),
     ("held: the service frees a held list", G, "return h.release(h.ctx, h.token);", "_ = h;", "released once"),
     ("window: it goes with the handle of its surface", G, "        if (k.away) return;\n        defer", "        if (k.away) {\n            _ = g.handles.free(id);\n            return;\n        }\n        defer", "a window that"),
-    ("window: the new one shows no picture", G, "        var a = g.present(sf);\n", "        var a: Answer = .{ .status = 200 };\n", "a window that"),
-    ("window: the size of the new one is ignored", G, "if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else", "", "a window that"),
+    ("window: the new one shows no picture", G, "        switch (g.present1(sf)) {\n            .done, .again => {},", "        if (true) return;\n        switch (g.present1(sf)) {\n            .done, .again => {},", "a window that"),
+    ("window: the size of the new one is ignored", G, "if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else _ =", "_ =", "a window that"),
     ("window: frame! does not wait for it", G, "if (g.known.get(sf.name)) |k| if (k.away) {", "if (g.known.get(sf.name)) |k| if (k.away and false) {", "a window that"),
     ("window: the waits of frame! stay", G, "        defer g.answerFrames(id);\n", "", "a window that"),
     ("window: a removed element leaves the wait of frame!", G, "if ((w.kind == 129 or w.kind == 130) and", "if (w.kind == 129 and", "a window that"),
     ("window: gone twice is a size of 0", G, "if (!k.away) g.surfaceResized(name, w, h);", "g.surfaceResized(name, w, h);", "a window that"),
-    ("window: surface! does not wait for it", G, "if (!k.away or k.id != null) return g.shown", "return g.shown", "a window that"),
+    ("window: target! does not wait for it", G, "if (!k.away or k.id != null) return g.shown", "return g.shown", "a window that"),
     # The present thread of the DVUI GPU host (present.zig, uiframe.zig; present_test.zig).
     ("P: the record does not wait for its frame list", P, "if (r.frame > 0 and !p.s.waitFrameRun(r.frame, timeout_frame_ms)) {", "if (r.frame > 0 and false) {", "present: the canvas"),
     ("P: the canvas texture is not bound", P, "const t = e.refs.get(cv.handle);", "const t = if (p.white) |x| x.tex else null;", "present: the canvas"),
@@ -126,7 +163,7 @@ muts = [
     ("G: rounds ignore the device lock", G, "        if (d.surface != .none or (need_scope and d.scope != .none)) {", "        if (false) {", "present: the device lock"),
     # Frame pipelining (docs/design/perf/frame-pipelining.md; perf-010 W10).
     ("wait: P wakes every 10 ms", G, "s.frame_cv.timedWait(&s.lock, @intCast(@max((end - now) / std.time.ns_per_ms, 1)));", "s.frame_cv.timedWait(&s.lock, 10);", "present: P waits for a frame list"),
-    ("gate: the write set is always empty", G, "if (g.isSurface(id)) ws.add(id);", "_ = id;", "present: two records"),
+    ("gate: the write set is always empty", G, "const id = d.entry(k).id;\n                    if (g.isSurface(id)) ws.add(id);", "const id = d.entry(k).id;\n                    _ = id;", "present: two records"),
     ("gate: the snapshot ignores the handle", G, "if (ws.has(h)) need = @max(need, seq);", "if (ws.has(h) or true) need = @max(need, seq);", "present: the gate is per surface"),
     ("gate: the samples of a record are not filled", P, "const samples = Samples.of(r);", "const samples: Samples = .{};", "present: two records"),
     ("gate: the overflow of the samples is ignored", P, "if (sm.all) snap.all = true;", "", "present: the gate falls back"),
@@ -161,14 +198,37 @@ muts = [
     ("G: a device failure is an adapter step", G, "g.failWhat(.device, g.adapter_text[0..g.adapter_len]);", "g.failWhat(.adapter, g.adapter_text[0..g.adapter_len]);", "start: a software"),
     ("start: a dialog in checks", S, "return !d.check and !d.no_dialog and d.video;", "return !d.no_dialog and d.video;", "start: a dialog"),
     ("start: a dialog with BOINK_NO_DIALOG=1", S, "return !d.check and !d.no_dialog and d.video;", "return !d.check and d.video;", "start: a dialog"),
+    ("work: with the wait for the window", G, "g.s.list_work.done(monoNs() - start_ns -| g.acquire_ns);", "g.s.list_work.done(monoNs() - start_ns);", "the work of a frame list"),
+    ("times: no pass is timed", G, "const timed = plan.timed or (clock != null and plan.passes > 0);", "const timed = plan.timed;", "the report of times"),
+    ("times: a list of a task is in the report", G, "const times = if (ticket == 0) times_api.api() else null;", "const times = times_api.api();", "the report of times"),
+    ("times: the size of the first pass for all", G, "t.pass(@intCast(spans.items.len),", "t.pass(0,", "the report of times"),
     ("start: software adapters always", S, "return if (fallback) |v| std.mem.eql(u8, v, \"1\") else false;", "return if (fallback) |_| true else false;", "start: a dialog"),
     ("start: the adapter line without the needs text", S, "fmt(buf, prefix ++ needs ++ \": no adapter ({s}; {s})\\n\"", "fmt(buf, prefix ++ \": no adapter ({s}; {s})\\n\"", "start: the line"),
     ("start: a long line loses its newline", S, "        buf[n] = '\\n';\n", "", "start: the line"),
+    # The helpers that make render pipelines (pipes.zig).
+    ("pipes: the first error that is ready answers", G, "                if (!m.done.load(.acquire)) return false;\n", "                if (!m.done.load(.acquire)) continue;\n", "pipes: the first wrong"),
+    ("pipes: G waits for the pipelines", "pipes.zig", "            try p.queue.append(p.gpa, item);\n", "            work(item);\n            if (true) return;\n            try p.queue.append(p.gpa, item);\n", "pipes: the GPU thread goes on"),
+    ("pipes: with no helper nobody makes them", "pipes.zig", "work(p.take(null) orelse return);", "", "pipes: the first wrong"),
+    ("pipes: equal shapes are made twice", G, "(!m.done.load(.acquire) or m.result != .id) and std.mem.eql(u8, m.key, key)", "false", "pipes: the GPU thread goes on"),
+    ("pipes: an error of a helper is an uncaptured error", G, "    sink.open();\n    defer sink.close();\n    var wgsl", "    sink = .{};\n    var wgsl", "pipes: the first wrong"),
+    ("pipes: a request is not cancelled", G, "if (a.ticket == j.ticket) {", "if (a.ticket == j.ticket and false) {", "pipes: the GPU thread goes on"),
+    # The file of the pipeline cache (pipe_file.zig).
+    ("pipe file: the checksum is not read", "pipe_file.zig", "if (std.hash.Crc32.hash(data) != sum) return null;", "", "pipe file: broken"),
+    ("pipe file: the key is not read", "pipe_file.zig", "if (std.mem.readInt(u64, bytes[magic.len..][0..8], .little) != f.key) return null;", "", "pipe file: broken"),
+    ("pipe file: read in place, so a crash comes again", "pipe_file.zig", "if (!f.move(.kept, .used)) return null;", "if (!f.move(.kept, .used)) return null;\n        _ = f.move(.used, .kept);", "pipe file: broken"),
+    ("pipe file: no limit", "pipe_file.zig", "if (data.len == 0 or data.len > most)", "if (data.len == 0)", "pipe file: broken"),
+    ("pipe file: the version of the app is not in the key", G, "g.s.opts.app_version, lib.wgpuGetVersion()", "0, lib.wgpuGetVersion()", "pipe file: the second start"),
+    ("pipe file: only written at the end", G, "v.cv.timedWait(&v.m, 1000);\n                if (v.made == before) break;", "_ = before;\n                v.cv.wait(&v.m);", "pipe file: it is written while"),
 ]
 
 
 # The line of gpu_test.zig, present_test.zig, uirec_test.zig and start_test.zig with no adapter.
 NO_ADAPTER = "SKIP: no GPU adapter here"
+
+
+# Seconds for the build and the run of one test. A mutant that reaches it is killed, when the same
+# test without the mutant takes less than a quarter.
+LIMIT = 240
 
 
 def main():
@@ -187,7 +247,10 @@ def main():
                "--dep", "gpu", "-Mroot=" + os.path.join(d, "gpu_test.zig"),
                "--dep", "wgpu_c", "-Mgpu=" + os.path.join(d, "gpu.zig"), "-Mwgpu_c=" + wgpu_c,
                lib, "-lc", "-lm", "-ldl", "-lpthread", "-lgcc_s"]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        code, out = mutant.run(cmd, LIMIT)
+        if code is None:
+            raise subprocess.TimeoutExpired(cmd, LIMIT)
+        return subprocess.CompletedProcess(cmd, code, "", out)
 
     def copy(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -202,8 +265,11 @@ def main():
     # the run. A filter whose test skips for another reason (start_test.zig on a hardware adapter:
     # "SKIP: a hardware adapter here") cannot kill its mutants here: they are named and left out.
     skips = {}
+    seconds = {}
     for name_filter in sorted({m[4] for m in chosen}):
+        began = time.monotonic()
         r = run(d, name_filter)
+        seconds[name_filter] = time.monotonic() - began
         if NO_ADAPTER in r.stderr:
             print("gpu mutants: SKIP, no GPU adapter here")
             return 0
@@ -230,7 +296,13 @@ def main():
         try:
             r = run(d, name_filter)
         except subprocess.TimeoutExpired:
-            print("TIMEOUT ", name)
+            ends = seconds[name_filter] < LIMIT / 4
+            print("killed  " if ends else "TIMEOUT ", name, f"(no end in {LIMIT} s, without the mutant {seconds[name_filter]:.0f} s)", flush=True)
+            killed += ends
+            continue
+        except mutant.OutOfMemory as e:
+            print("killed  ", name, f"(no end, {e})", flush=True)
+            killed += 1
             continue
         # A failed or aborted test run; a compile error has no test command.
         failed = r.returncode != 0 and "the following test command" in r.stderr

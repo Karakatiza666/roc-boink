@@ -1,9 +1,9 @@
-// The pass criteria of rocks (app.roc, on packages/rocco) in headless Chromium with WebGPU
+// The pass criteria of rocks (app.roc, on `Kit` of packages/rocco) in headless Chromium with WebGPU
 // (SwiftShader), on a check build of the web host. Ported from tests/b0/rocks_web.mjs of
 // rocconstein. Run by tests/rocco/web.sh:
 //   node web.mjs <app.wasm> <frames> [dev]
 // Checks: the rocks and the shots draw in two instanced draws at the display rate; after the
-// warm-up, every frame of <frames> with no input allocates the same number of times (at most 2)
+// warm-up, every frame of <frames> with no input allocates the same number of times (at most 5)
 // and the command list keeps its data pointer and capacity (frame counters `moved`, `shared`);
 // no page error (the check host reports a captured model part and a stale hole as errors); a
 // Space press fires one ring (32 shots) only; and a wrong form ("break": the store from before
@@ -106,9 +106,10 @@ const take = () =>
     Object.assign(p, { allocs: [], draws: [], places: new Set() });
     return r;
   });
-// The rock count of a frame's draws ('' when nothing drew, one number: shots only); a wave starts
+// The shots draw first, in the back layer. The rock count of a frame's
+// draws ('' when nothing drew, one number: shots only). A wave starts
 // where it goes up.
-const rocksOf = (d) => (d.split(',').length === 2 ? Number(d.split(',')[0]) : 0);
+const rocksOf = (d) => (d.split(',').length === 2 ? Number(d.split(',')[1]) : 0);
 const wavesIn = (draws) => draws.map((d, i) => i > 0 && rocksOf(d) > rocksOf(draws[i - 1]));
 const counts = (l) => [...l.reduce((m, v) => m.set(v, (m.get(v) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
 // stat_all(18 + k): 0 turns, 6 allocs (most of one turn), 8 moved, 9 shared; 100 zeroes them.
@@ -153,7 +154,7 @@ await sleep(500);
 {
   const d = (await take()).draws.map((s) => s.split(',').map(Number));
   // The shot count of the draws: up by 32 at the press (plus at most 4 of the turret), else by at most the turret's 4 a frame.
-  const shots = d.map((c) => c[c.length - 1]);
+  const shots = d.map((c) => c[0]);
   const jumps = shots.slice(1).map((v, i) => v - shots[i]).filter((j) => j > 8);
   check(jumps.length === 1 && jumps[0] >= 32 && jumps[0] <= 36, `a Space press fires one ring (jumps ${jumps})`);
 }
@@ -176,8 +177,8 @@ const n = c.allocs.length;
 const per = counts(c.allocs);
 const shapes = counts(c.draws.map((d) => (d.split(',').length === 2 ? 'two draws' : `${d.split(',').length} draws`)));
 const most = c.draws.reduce((m, d) => {
-  const [r, sh] = d.split(',').map(Number);
-  return [Math.max(m[0], d.split(',').length === 2 ? r : 0), Math.max(m[1], sh ?? r ?? 0)];
+  const [sh, r] = d.split(',').map(Number);
+  return [Math.max(m[0], r ?? 0), Math.max(m[1], sh)];
 }, [0, 0]);
 const waves = wavesIn(c.draws).filter(Boolean).length;
 console.log(`rocks ${DEV ? 'dev' : 'speed'}: ${n} frames in ${secs.toFixed(1)} s (${(n / secs).toFixed(1)} a second), allocations per frame ${JSON.stringify(per)}, draws ${JSON.stringify(shapes)}, most rocks ${most[0]}, most shots ${most[1]}, waves started ${waves}, counters ${JSON.stringify(s)}, list places ${c.places.length}`);
@@ -188,7 +189,7 @@ check(c.draws.every((d) => d.split(',').length <= 2), 'at most two draws a frame
 check(waves >= 1, `a wave started in the counted frames (${waves})`);
 if (!DEV) {
   check(per.length === 1, `every frame allocates the same number of times (${JSON.stringify(per)})`);
-  check(per[0][0] <= 2, `at most 2 allocations a frame: the model box and the reports list of the check host (${per[0][0]})`);
+  check(per[0][0] <= 5, `at most 5 allocations a frame: the model box, the reports list of the check host, and the three lists of the Game.Spec (${per[0][0]})`);
 }
 check(s.moved === 0 && s.shared === 0 && c.places.length === 1, `the command list keeps its pointer and capacity (moved ${s.moved}, shared ${s.shared}, places ${c.places.length})`);
 check(errors.length === 0, `no page error: no captured part, no stale hole (${errors.slice(0, 3).join('; ')})`);

@@ -1,0 +1,87 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { lifted : Bool, name : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { lifted: Bool.False, name: "" }
+</script>
+
+<vstack spacing={16} padding={All(24)} align={Center} width={AtLeast(360)}>
+	<!-- A `flow` puts its children in lines; a `grid` puts them in equal columns. -->
+	<vstack align={Leading} width={Fill}>
+		<flow id="tags" width={Fixed(200)} spacing={8} line-spacing={8}>
+			<box id="one" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>One</text></box>
+			<box id="two" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Two</text></box>
+			<box id="three" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Three</text></box>
+			{#if lifted}
+				<box id="four" width={Fixed(80)} height={Fixed(20)} padding={Zero}><text>Four</text></box>
+			{/if}
+		</flow>
+		<grid id="cells" columns={Fixed(3)} spacing={12} padding={All(4)}>
+			<text>North</text>
+			<text>East</text>
+			<text>South</text>
+			<text>West</text>
+		</grid>
+		<grid id="tiles" columns={AtLeast(160)}>
+			<button>Open</button>
+			<button>Save</button>
+		</grid>
+		<flow id="actions" align={Trailing} padding={All(4)}>
+			<button>Cancel</button>
+			<button>Done</button>
+		</flow>
+	</vstack>
+	<!-- `FillAtMost`: as wide as the window allows, up to 480 points. -->
+	<vstack spacing={12} align={Fill} width={FillAtMost(480)}>
+		<box id="card" fill={WindowBackground} radius={12} shadow={if (lifted) Raised else Soft}>
+			<text>A soft shadow</text>
+		</box>
+		<box id="sidebar" radius={12} material={Sidebar}>
+			<text>A sidebar material</text>
+		</box>
+		<box id="sky" radius={12} gradient={Linear({ from: Blue, to: Purple, angle: 90 })}>
+			<text color={Adaptive({ light: 0xffffff, dark: 0xffffff })}>A gradient</text>
+		</box>
+		<box id="lines" border={Sides({ color: Separator, width: 1, top: Bool.True, bottom: Bool.True })}>
+			<text>Lines above and below</text>
+		</box>
+		<box id="own" shadow={Custom({ color: Blue, radius: 6, x: 0, y: 4, opacity: 0.5 })}>
+			<text>A blue shadow</text>
+		</box>
+	</vstack>
+	<!-- Fonts: a system design, or a font file of `assets/fonts/` by its PostScript name. -->
+	<text id="clock" design={Rounded}>12:30</text>
+	<text id="quote" face={Packaged("NotoSans-Regular")} font-size={Fixed(15)}>A packaged font</text>
+	<text-field id="field" design={Serif} placeholder="Name" bind:value={name} />
+	<!-- A tint colours the bezel of a button, the mark of a checkbox and the track of a slider. -->
+	<button id="go" tint={if (lifted) Orange else Green} face={System} design={Monospaced}>Go</button>
+	<link id="guide" href="https://example.com" tint={Purple}>Guide</link>
+	<slider id="level" aria-label="Level" min={0} max={10} value={5} tint={Red} />
+	<checkbox id="lift" title="Lift the card" tint={Teal} bind:checked={lifted} />
+	<!-- A scroll area scrolls along its `axis`; `Both` keeps the stack's natural size. -->
+	<scroll id="board" axis={Both} opening-width={320} opening-height={96}>
+		<hstack spacing={8}>
+			<text>One</text>
+			<text>Two</text>
+			<text>Three</text>
+		</hstack>
+	</scroll>
+	<!-- A `form-grid` lines up the cells of its rows: labels trailing, fields leading. -->
+	<form-grid id="signup" spacing={12} padding={All(8)}>
+		<form-row id="name-row">
+			<text>Name</text>
+			<text-field id="name" aria-label="Name" bind:value={name} />
+		</form-row>
+		{#if lifted}
+			<form-row id="nick-row">
+				<text>Nickname</text>
+				<text-field id="nick" aria-label="Nickname" width={Fill} />
+			</form-row>
+		{/if}
+		<form-row id="note-row">
+			<text>A row with one cell takes the whole line</text>
+		</form-row>
+	</form-grid>
+</vstack>

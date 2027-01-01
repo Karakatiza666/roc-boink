@@ -10,6 +10,6 @@ No page matches every URL, so a URL that no page matches is `Route.NotFound` and
 1 | 
     ^
 
-boink writes `about.html` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html` or a hashed file of `_boink/`. Rename it.
+boink writes `about.html` in the site, and so does this file: a file of `www/` cannot have the path of a shell, `404.html`, a hashed file of `_boink/` or a file of `assets/`. Rename it.
 
 exit 1

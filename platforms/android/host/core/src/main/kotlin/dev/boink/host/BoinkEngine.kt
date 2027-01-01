@@ -1,11 +1,26 @@
 // The JNI object: platforms/android/engine/jni.zig registers these natives (RegisterNatives, no Java_ exports).
 package dev.boink.host
 
+import java.nio.ByteBuffer
+
 /** What native code tells Kotlin; the bridge calls it only after an engine entry returned, on the JNI thread. */
 interface NativeCallbacks {
     fun log(level: Int, bytes: ByteArray)
     fun effect(kind: Int, id: Long, a: ByteArray, b: ByteArray)
     fun workWake()
+}
+
+/**
+ * The text engine for core `TextRaster` (`boink_text` of boink_engine.h, with the same rules). jni.zig calls it on a
+ * thread of the engine, one call at a time. An exception is a failure of the call.
+ */
+interface TextEngine {
+    fun add(family: String, bytes: ByteArray): Boolean
+
+    /** The ascent in the high half and the descent in the low half, as the bits of two floats. */
+    fun metrics(family: String, weight: Int, px: Int): Long
+    fun measure(family: String, weight: Int, px: Int, text: String): Float
+    fun draw(family: String, weight: Int, px: Int, text: String, x: Float, y: Float, rgba: ByteBuffer, w: Int, h: Int): Boolean
 }
 
 object BoinkEngine {
@@ -16,9 +31,44 @@ object BoinkEngine {
     const val EFFECT_STORAGE_REMOVE = 4
     const val EFFECT_SAVE = 5
     const val EFFECT_POINTER = 6
+    const val EFFECT_CLIPBOARD_READ = 11
+    const val EFFECT_CLIPBOARD_WRITE = 12
+
+    /** The first sound comes soon. */
+    const val EFFECT_AUDIO_OPEN = 7
+
+    /** The motors of a gamepad (the id is its device) or of the phone; the bytes have the pad, low, high and ms. */
+    const val EFFECT_RUMBLE = 8
+
+    /** The id is an action of core `Controls.port`: 0 next, 1 previous, 2 up, 3 down, 4 left, 5 right, 6 press. */
+    const val EFFECT_FOCUS = 9
+
+    /** [Sockets.ask]: the id has `what` in its high half, and the first bytes are `num`. */
+    const val EFFECT_SOCKET = 10
+
+    // `BOINK_INPUT_*` of boink_engine.h.
+    const val INPUT_KEY = 0
+    const val INPUT_POINTER = 1
+    const val INPUT_POINTER_LEAVE = 2
+    const val INPUT_BUTTON = 4
+    const val INPUT_WHEEL = 5
+    const val INPUT_TOUCH = 7
+    const val INPUT_VIRTUAL = 8
+    const val INPUT_FOCUS = 10
+    const val INPUT_UNIT = 12
+
+    // `BOINK_APP_*` of boink_engine.h.
+    const val APP_SHOWN = 0
+    const val APP_HIDDEN = 1
+    const val APP_AUDIO_LOST = 2
+    const val APP_AUDIO_BACK = 3
+    const val APP_FLUSH = 5
 
     @Volatile
     var callbacks: NativeCallbacks? = null
+
+    @Volatile
+    var text: TextEngine? = null
 
     /** Loads the app library by name (APK) or by path (JVM tests); JNI_OnLoad registers the natives. */
     fun load(nameOrPath: String) {
@@ -32,7 +82,9 @@ object BoinkEngine {
     @JvmStatic external fun timer(id: Int, now: Long): Int
     @JvmStatic external fun left(block: Long): Int
     @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
+    @JvmStatic external fun socket(id: Int, what: Int, num: Long, bytes: ByteArray)
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
+    @JvmStatic external fun clipboardDone(id: Int, status: Int, text: ByteArray)
     @JvmStatic external fun workDone()
 
     /** An entry of the store ([area] 0 local, 1 session), before [start]; keys and values are exact bytes. */
@@ -102,6 +154,25 @@ object BoinkEngine {
     @JvmStatic external fun frameVsync(now: Long, present: Long, scale: Float)
     @JvmStatic external fun frameVisible(on: Int)
 
+    // The parts of the host for core Asset, Audio, Saves, TextRaster and Controls (boink_host_parts), on the main thread.
+    // [host] comes before [start]: the AssetManager of the app and the folder of its saves.
+    @JvmStatic external fun host(assets: Any?, saves: ByteArray, sockets: Boolean)
+
+    /** An event of an input device (INPUT_*); [time] is in ns on the `System.nanoTime` base, negative when there is none. */
+    @JvmStatic external fun input(what: Int, id: Long, x: Float, y: Float, z: Float, w: Float, time: Long)
+
+    /** The place of a `gpu-surface` in the window in pixels; 1 when it is the surface of the frame loop. */
+    @JvmStatic external fun surfacePlace(name: ByteArray, x: Float, y: Float, w: Float, h: Float): Int
+
+    /** All gamepads, before each [frameVsync]: 4 longs and 6 floats each, as [Pads] lays them out. */
+    @JvmStatic external fun pads(ids: LongArray, axes: FloatArray, count: Int)
+
+    /** Lines of a key code, a tab and what the key shows. */
+    @JvmStatic external fun keyLabels(text: ByteArray)
+
+    /** The life of the app for its sounds and saves (APP_*). */
+    @JvmStatic external fun app(what: Int, ms: Int): Int
+
     /** The clock of boink_host_now: a fixed epoch ms (tests), or a negative value for CLOCK_REALTIME. */
     @JvmStatic external fun clock(ms: Long)
 
@@ -118,6 +189,13 @@ object BoinkEngine {
     @JvmStatic fun workWake() {
         callbacks?.workWake()
     }
+
+    // Called on the thread of the engine that draws texts.
+    @JvmStatic fun textAdd(family: ByteArray, bytes: ByteArray): Boolean = text!!.add(family.decodeToString(), bytes)
+    @JvmStatic fun textMetrics(family: ByteArray, weight: Int, px: Int): Long = text!!.metrics(family.decodeToString(), weight, px)
+    @JvmStatic fun textMeasure(family: ByteArray, weight: Int, px: Int, line: ByteArray): Float = text!!.measure(family.decodeToString(), weight, px, line.decodeToString())
+    @JvmStatic fun textDraw(family: ByteArray, weight: Int, px: Int, line: ByteArray, x: Float, y: Float, rgba: ByteBuffer, w: Int, h: Int): Boolean =
+        text!!.draw(family.decodeToString(), weight, px, line.decodeToString(), x, y, rgba, w, h)
 }
 
 /** The cookie jar of the engine library (hostlib/jar.zig), for HttpNet. */

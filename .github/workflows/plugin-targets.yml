@@ -39,6 +39,7 @@ jobs:
           bash scripts/release-tools.sh build-one x86_64-windows 2>&1 | tee .tmp/ci-logs/tools.log
           cp .tmp/release-tools/build/x86_64-windows/bin/boink.exe dist/
           tools/zig/zig build-exe -target x86_64-windows-gnu -O ReleaseSafe -femit-bin=dist/banner.exe tests/plugin/exe/banner.zig
+          tools/zig/zig test -target x86_64-windows-gnu --test-no-exec -femit-bin=dist/limit-test.exe zig/boink/src/limit.zig
           cp -r platforms/web/targets platforms/web/*.roc dist/platforms/web/
           cp -r platforms/plugin/targets dist/platforms/plugin/
       - uses: actions/upload-artifact@v7
@@ -153,6 +154,8 @@ jobs:
         with:
           name: plugin-pages
           path: .tmp/pages-x64musl/
+      - name: The limits of roc and the end of its children (limit.zig)
+        run: dist/limit-test.exe
       - name: plugin-smoke
         env:
           SMOKE_REF: .tmp/pages-x64musl/pages.txt
@@ -249,6 +252,6 @@ jobs:
           path: |
             .tmp/ci-logs/*.log
             .tmp/npm-field/*.log
-            .tmp/npm-field/log*
-            .tmp/npm-field/requests
+            .tmp/npm-field/log*.txt
+            .tmp/npm-field/requests.txt
           retention-days: 7

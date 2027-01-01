@@ -47,6 +47,8 @@
   @0 t4 gpu 128: 200
   @0 t4 gpu 128: asked
   @0 t4 gpu 128: 200
+  @0 t4 gpu 133: asked
+  @0 t4 gpu 133: 9
   @0 t4 gpu 121: asked
   @0 t4 gpu 121: 200
   @0 t4 gpu 125: asked
@@ -69,6 +71,8 @@
   @0 t5 gpu 128: 200
   @0 t5 gpu 128: asked
   @0 t5 gpu 128: 200
+  @0 t5 gpu 133: asked
+  @0 t5 gpu 133: 9
   @0 t5 gpu 121: asked
   @0 t5 gpu 121: 200
   @0 t5 gpu 125: asked
@@ -96,4 +100,4 @@
       (button "surface"))
     (hstack :spacing "4"
       (button "textures"))
-    (text :id "log" "long started | long canceled | after the cancel: 10,12 | one surface; 40x20; framed | one surface; 64x32; framed")))
+    (text :id "log" "long started | long canceled | after the cancel: 10,12 | one surface; target invalid; 40x20; framed | one surface; target invalid; 64x32; framed")))

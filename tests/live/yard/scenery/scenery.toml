@@ -1,0 +1,12 @@
+[picture.day]
+sun.from = 48.01
+sun.height = 49.94
+sun.colour = "#fff6e8"
+sun.strength = 2.6
+sky.up = "#d2e5ff"
+sky.up_strength = 0.7
+sky.down = "#fff3e1"
+sky.down_strength = 0.2
+behind = "#80b2e6"
+
+[quality.desktop]

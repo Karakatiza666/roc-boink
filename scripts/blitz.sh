@@ -116,10 +116,12 @@
 #                                       --window: the loop in real windows (needs a display),
 #                                       then the kept model in a real window (keep_window) and
 #                                       level 2 in a real window (specs_window)
-#   scripts/blitz.sh spec-host          the spec host (cargo feature `spec`: the spec driver,
+#   scripts/blitz.sh spec-host [dist]   the spec host (cargo feature `spec`: the spec driver,
 #                                       `--boink-spec`, docs/BOINK_SPECS.md 6.2) in
 #                                       platforms/blitz/targets/spec/<rt>/ and spec.roc, the
-#                                       platform that links it; prints spec.roc's path
+#                                       platform that links it; prints spec.roc's path. dist:
+#                                       the cargo profile of a release's hosts
+#                                       (scripts/release-spec.sh), with no plain host build
 #   scripts/blitz.sh boink-bin          the boink binary scripts/blitz.sh uses (BOINK, else
 #                                       zig-out/bin/boink, else built); prints its path
 #   scripts/blitz.sh dev-specs [--window]     dev mode level 2 alone (part of dev): new markup
@@ -547,7 +549,7 @@ cross_crt() { # rust target, roc target, app sources...
 	for src in "$@"; do
 		local app
 		app=$(cross_app "$dir" "$src")
-		"$ROC" build $ROC_LOWER --target="$rt" --output="$dir/$(basename "$src" .roc).a" "$app" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --target="$rt" --output="$dir/$(basename "$src" .roc).a" "$app" > "$dir/build.log" 2>&1 || { cat "$dir/build.log"; return 1; }
 		args+=(--app "$dir/$(basename "$src" .roc).a")
 	done
 	engine=$(newest "$OUT/cross-target/$t/release/build" libboink_engine.a)
@@ -610,7 +612,7 @@ for l in open(sys.argv[1]):
 		cross_platform "$dir"
 		app=$(cross_app "$dir" examples/blitz/counter_l3/counter.roc)
 		rm -f "$exe"
-		if "$ROC" build $ROC_LOWER --target="$rt" --output="$exe" "$app" > "$out/roc-build.log" 2>&1; then
+		if scripts/roc-ok.sh "$ROC" build $ROC_LOWER --target="$rt" --output="$exe" "$app" > "$out/roc-build.log" 2>&1; then
 			if exe_kind "$exe" "$t"; then
 				echo "  counter: linked, $(du -m "$exe" | cut -f1) MB: $exe"
 			else
@@ -662,7 +664,7 @@ windows_bundle() {
 		app=$(basename "$(dirname "$src")")-$(basename "$src" .roc)
 		case $src in examples/blitz/*) app=$(basename "$src" .roc) ;; esac
 		if [ "${built#* $src }" = "$built" ]; then
-			"$ROC" build $ROC_LOWER --target=$rt --output="$b/bin/$app.exe" "$(cross_app "$dir" "$src" "$app")" > "$OUT/cross/bundle-$app.log" 2>&1 || { tail -20 "$OUT/cross/bundle-$app.log"; echo "blitz: FAIL windows-bundle: $src did not build"; return 1; }
+			scripts/roc-ok.sh "$ROC" build $ROC_LOWER --target=$rt --output="$b/bin/$app.exe" "$(cross_app "$dir" "$src" "$app")" > "$OUT/cross/bundle-$app.log" 2>&1 || { tail -20 "$OUT/cross/bundle-$app.log"; echo "blitz: FAIL windows-bundle: $src did not build"; return 1; }
 			built="$built$src "
 		fi
 		mkdir -p "$b/tests/blitz/$(dirname "$name")"
@@ -686,18 +688,29 @@ windows_bundle() {
 # driver, `--boink-spec FILE`) in $PF/targets/spec/<rt>/ with the C runtime of `host`, and
 # $PF/spec.roc, main.roc with that inputs_dir (`--replace-dep` of a spec's app;
 # scripts/spec-driver.sh). The same target directory as `host` (only the host crate and its
-# engine build again), then the plain build again, so target/release/libhost.a stays the
-# plain host (its size is the release row).
-spec_host() {
-	host > /dev/null || return 1
-	local dir=$PF/targets/spec/$RT
-	(cd "$PF/host" && "$CARGO" build --release -j6 --features spec) >&2 || return 1
+# engine build again). The release profile (a checkout's specs) builds the plain host first and
+# again after, so target/release/libhost.a stays the plain host (its size is the release row).
+# The dist profile (scripts/release-spec.sh, Linux only) is the profile of a release's hosts:
+# its LTO drops the unused Wayland bindings, so no name of KDE's protocols (LGPL) is in
+# libhost.a (scripts/blitz-licenses.py).
+spec_host() { # release|dist
+	local profile=$1 dir=$PF/targets/spec/$RT f
+	case $profile in
+	release) host > /dev/null || return 1 ;;
+	dist) sources >&2 || return 1 ;;
+	*) echo "blitz: spec-host: no profile $profile (release, dist)" >&2; return 2 ;;
+	esac
+	(cd "$PF/host" && "$CARGO" build --profile "$profile" -j6 --features spec) >&2 || return 1
 	mkdir -p "$dir"
-	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.spec.$$"
-	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
-	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "blitz: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
-	local f
-	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || put "$f" "$dir/$(basename "$f")"; done
+	cp "$CARGO_TARGET_DIR/$profile/libhost.a" "$dir/libhost.a.spec.$$"
+	if [ "$profile" = release ]; then
+		(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
+		cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "blitz: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
+		for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || put "$f" "$dir/$(basename "$f")"; done
+	else
+		python3 -I scripts/hosted-check.py "$PF/main.roc" "$dir/libhost.a.spec.$$" >&2 || return 1
+		crt_files "$dir" "$(uname -m)" >&2 || return 1
+	fi
 	put "$dir/libhost.a.spec.$$" "$dir/libhost.a"
 	rm -f "$dir/libhost.a.spec.$$"
 	sed 's#inputs_dir: "targets/"#inputs_dir: "targets/spec/"#' "$PF/main.roc" > "$PF/spec.roc.$$"
@@ -826,7 +839,7 @@ build_app() { # src -> prints the binary path
 	log=$OUT/build-$(basename "$(dirname "$exe")")-$(basename "$exe").log
 	mkdir -p "$(dirname "$exe")"
 	rm -f "$exe"
-	cmd=("$ROC" build $ROC_LOWER)
+	cmd=(scripts/roc-ok.sh "$ROC" build $ROC_LOWER)
 	if [ "${BOINK_DEV:-}" = 1 ]; then
 		cmd=("$(boink_bin)" build --roc="$ROC" --dev-keep)
 	elif compgen -G "$(dirname "$src")/*.boink" > /dev/null; then
@@ -866,7 +879,7 @@ crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 		local name
 		name=$(basename "$src" .roc)
 		sed -e 's#platform "[^"]*"#platform "main.roc"#' -e 's#"\(\.\./\)*packages/#"../../packages/#g' "$src" > "$dir/$name.roc"
-		"$ROC" build $ROC_LOWER --output="$dir/$name.a" "$dir/$name.roc" > "$dir/$name.log" 2>&1 || { cat "$dir/$name.log"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/$name.a" "$dir/$name.roc" > "$dir/$name.log" 2>&1 || { cat "$dir/$name.log"; return 1; }
 		args+=(--app "$dir/$name.a" --bin "$OUT/bin/$name")
 	done
 	engine=$(plain_engine) || return 1
@@ -974,7 +987,7 @@ fiberpf() {
 	cp -r tests/blitz/fiberpf/pf "$dir/stage/"
 	python3 -I tests/blitz/fiberpf/genbig.py 1024 "$dir/stage/Big.roc"
 	for opt in speed dev; do
-		"$ROC" build $ROC_LOWER --target="$RT" --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --target="$RT" --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
 		(cd tests/blitz/fiberpf/host && FIBERPF_APP="$dir/app-$opt.a" CARGO_TARGET_DIR="$dir/target-$opt" "$CARGO" build --release -j6 -q)
 		local exe=$dir/target-$opt/release/fiberpf
 		local seven=0
@@ -1021,15 +1034,15 @@ real() {
 	mkdir -p "$dir"
 	for a in "${REAL_APPS[@]}"; do
 		rm -f "$dir/$a"
-		"$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/real/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/real/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
 	done
 	for a in "${REAL_SCHED[@]}"; do
 		rm -f "$dir/$a"
-		"$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/sched/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/sched/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
 	done
 	for a in links opener; do
 		rm -f "$dir/$a"
-		"$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/$a/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/$a" "tests/blitz/$a/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
 	done
 	sh tests/blitz/real/run.sh "$dir"
 }
@@ -1302,7 +1315,7 @@ edits() {
 	PY
 	exe=$OUT/bin/edits_mutant
 	rm -f "$exe"
-	"$ROC" build $ROC_LOWER --replace-dep ./platforms/blitz/main.roc ./platforms/blitz/edits_mutant.roc --output="$exe" "$m/edits_mutant.roc" > "$dir/mutant-build.log" 2>&1 || { cat "$dir/mutant-build.log"; echo "blitz: FAIL edits: the mutant did not build"; return 1; }
+	scripts/roc-ok.sh "$ROC" build $ROC_LOWER --replace-dep ./platforms/blitz/main.roc ./platforms/blitz/edits_mutant.roc --output="$exe" "$m/edits_mutant.roc" > "$dir/mutant-build.log" 2>&1 || { cat "$dir/mutant-build.log"; echo "blitz: FAIL edits: the mutant did not build"; return 1; }
 	code=0
 	BOINK_ALLOC_TAG=reports timeout 120 "$exe" --boink-check --boink-ui "$script" > "$dir/mutant.out" 2> "$dir/mutant.err" || code=$?
 	if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: read set' "$dir/mutant.out"; then
@@ -1813,14 +1826,14 @@ a11y() {
 	mkdir -p "$dir"
 	if [ "$OS" = Darwin ]; then
 		for a in counter windows; do
-			"$ROC" build $ROC_LOWER --output="$dir/$a" "examples/blitz/${a}_l3/$a.roc" > "$OUT/a11y-build-$a.log" 2>&1 || { cat "$OUT/a11y-build-$a.log"; echo "blitz: FAIL a11y: $a did not build"; return 1; }
+			scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/$a" "examples/blitz/${a}_l3/$a.roc" > "$OUT/a11y-build-$a.log" 2>&1 || { cat "$OUT/a11y-build-$a.log"; echo "blitz: FAIL a11y: $a did not build"; return 1; }
 		done
 		sh tests/blitz/macos/ax-check.sh "$dir"
 		return
 	fi
 	for a in examples/blitz/counter_l3/counter.roc:counter examples/blitz/todos_l3/todos.roc:todos examples/widgets_l3/blitz.roc:widgets tests/blitz/a11y/titles.roc:titles tests/blitz/a11y/files.roc:files tests/blitz/a11y/keys.roc:keys tests/blitz/a11y/dialog.roc:dialog examples/blitz/windows_l3/windows.roc:windows; do
 		rm -f "$dir/${a#*:}"
-		"$ROC" build $ROC_LOWER --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "blitz: FAIL a11y: ${a%:*} did not build"; return 1; }
+		scripts/roc-ok.sh "$ROC" build $ROC_LOWER --output="$dir/${a#*:}" "${a%:*}" > "$OUT/a11y-build-${a#*:}.log" 2>&1 || { cat "$OUT/a11y-build-${a#*:}.log"; echo "blitz: FAIL a11y: ${a%:*} did not build"; return 1; }
 	done
 	sh tests/blitz/a11y/run.sh "$dir"
 }
@@ -2113,7 +2126,7 @@ ui) shift; host > /dev/null; ui "$@" ;;
 perf) host > /dev/null; tests/blitz/perf/run.sh; ROC="$ROC" tests/blitz/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
-spec-host) with_host_lock spec_host ;;
+spec-host) with_host_lock spec_host "${2:-release}" ;;
 boink-bin) with_host_lock boink_bin ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;

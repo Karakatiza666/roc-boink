@@ -27,6 +27,7 @@ const more = [
   ['numbers', 'n = 0x1Fn / 1_000 / 1. / 1e+3 / .5e-2 / 10n; // c\n'],
   ['a regex with an escaped non-ASCII character and flags', 'r = /\\\u00e9[\u00e9/]\u{1f600}/gu; // c\n'],
   ['the other kept comments', '//@ sourceURL=a.js\n//# sourceMappingURL=b\n/** @preserve */\n// sourceURL=c\nx();\n'],
+  ['other white space in the indentation', '  \u00a0 a();\n\t\u3000 b();\n \ufeff\tc();\n  '],
   ['no line break at the end', 'x(); // c'],
   ['only a comment', '/* c */'],
   ['empty', ''],

@@ -93,8 +93,8 @@ header() {
 expects() {
   local log
   log=$(run boink test "$1" 2>&1)
-  if printf '%s\n' "$log" | grep -qE '^All \([0-9]+\) tests passed' && clean "$log"; then
-    echo "ok   boink test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
+  if printf '%s\n' "$log" | grep -qE '^(All \([0-9]+\) tests|1 test) passed' && clean "$log"; then
+    echo "ok   boink test $1: $(printf '%s\n' "$log" | grep -oE '^(All \([0-9]+\) tests|1 test) passed')"
   else
     printf '%s\n' "$log" >&2
     die "boink test $1 failed"
@@ -161,7 +161,7 @@ if [ $ssr = 1 ]; then
 fi
 
 # The browser test is a tool of this repository: it builds with the user's Roc cache.
-log=$("$roc" build $ROC_LOWER --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
+log=$(roc_again build $ROC_LOWER --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
 [ -x "$work/apps_test" ] || { printf '%s\n' "$log" >&2; die "tests/release/apps_test.roc did not build"; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 

@@ -10,6 +10,9 @@ zig-pkg/
 # Build outputs
 /build/
 platforms/web/targets/
+# The wasm files of the web platform's audio.js and packs.js (zig build host)
+platforms/web/www/audio.*.wasm
+platforms/web/www/packs.*.wasm
 # The Blitz host (scripts/blitz.sh host) and a cargo build without CARGO_TARGET_DIR
 platforms/blitz/targets/
 platforms/blitz/host/target/

@@ -4,7 +4,7 @@ import core.Io
 import core.Writer
 import Rows
 
-# The template of tests/spec/specs/lambda_reads.scm: each
+# The template of tests/spec/specs/lambda_reads.scm and of the handlers suite of tests/copies: each
 # handler has a lambda that reads the model. The lambda gets the value at its statement, and a task
 # that waits holds this value, not the model.
 Model : { q : Str, limit : U64, rows : List(U64), over : U64, list : List({ id : U64, name : Str, seen : Str }), log : Str }

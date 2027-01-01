@@ -1156,7 +1156,8 @@ pub fn Engine(comptime H: type) type {
         }
         inline fn holeSite(h: *const Hole) Site {
             if (!COUNTERS) return {};
-            return site(@fromBackingInt(@intCast(h.kind)), h.deps);
+            // A media hole counts as a property (CallKind has no media).
+            return site(if (h.kind == compile.HOLE_MEDIA) .prop else @fromBackingInt(@intCast(h.kind)), h.deps);
         }
         const NO_SITE: Site = if (COUNTERS) .{ .kind = .none, .deps = 0 } else {};
 
@@ -3121,13 +3122,13 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// After a turn of the loop at `now_ns`: show what `changed` and the turns before it wrote,
-        /// when `every_ns` passed since the last such refresh, or the loop goes idle. True when
+        /// when `every_ns` passed since the last such refresh, or `at_once`. True when
         /// the host has work: the ops of a refresh, or (check host) a report.
-        pub fn frameTurn(changed: u64, now_ns: u64, every_ns: u64, idle: bool) bool {
+        pub fn frameTurn(changed: u64, now_ns: u64, every_ns: u64, at_once: bool) bool {
             FRAME_PENDING |= changed;
             FRAME_TURNS +%= 1;
             if (FRAME_PENDING == 0) return frameCheck();
-            if (FRAME_SHOWN) |at| if (!idle and now_ns -| at < every_ns) return false;
+            if (FRAME_SHOWN) |at| if (!at_once and now_ns -| at < every_ns) return false;
             FRAME_SHOWN = now_ns;
             const bits = FRAME_PENDING;
             FRAME_PENDING = 0;

@@ -14,7 +14,7 @@ tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 
 Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`. `boink new` uses `curl` to download the list of release files.
 
 ## What you need
 
@@ -83,7 +83,7 @@ When you make a mistake, a banner in the app reports the error at its line in th
 
 The same `Counter.boink` builds for both Android and iOS, and only the platform in the header of `app.roc` differs. A few features work on one system only, and the pages about phones say which.
 
-`boink check` reports type errors, and `boink test` runs the `expect`s in your modules. Neither needs a phone.
+`boink check` reports type errors, and `boink test` runs the `expect`s in your modules. For an Android app, it then runs the specs of `src/specs/` on the Linux test host of the platform. iOS has no spec host yet, so use `boink test --no-specs` there. Neither command needs a phone.
 
 ## Next steps
 

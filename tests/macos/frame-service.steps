@@ -1,0 +1,28 @@
+# tests/macos/frame_service: the posts of a frame loop to a service of the app. The answer is the mail
+# of the next turn, or of an arrival turn after `on_arrival`. A port that is not open answers 12, and
+# a service that crashes answers 11 with a report. There is no libboink_gpu, and no report of it,
+# because a list of posts alone does not go to the GPU.
+start
+click button "open"
+await-work
+click button "two"
+frame 1000
+await-work
+frame 1016
+click button "unknown"
+frame 1032
+frame 1048
+click button "show"
+dump
+click button "eager"
+click button "two"
+frame 1064
+await-work
+click button "seven"
+frame 1080
+await-work
+click button "two"
+frame 1096
+frame 1112
+click button "show"
+dump

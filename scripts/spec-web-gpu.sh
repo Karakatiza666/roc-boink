@@ -2,7 +2,8 @@
 # The shared GPU specs (docs/design/gpu-worker-design.md 9.1, the GPU part: tests/spec/specs/gpu_*.scm
 # on tests/spec/gpu.roc; the command lists, atomics and the frame loop: gpu_commands.scm, gpu_atomics.scm,
 # gpu_readback.scm on tests/spec/gpu_frame.roc; rendering: gpu_render.scm on tests/spec/gpu_render.roc and
-# gpu_cube.scm on tests/spec/gpu_cube.roc; the indirect ops: gpu_indirect.scm on
+# gpu_cube.scm on tests/spec/gpu_cube.roc; the targets, shapes, writes and formats: gpu_pass.scm on
+# tests/spec/gpu_pass.roc; textures that follow a surface: gpu_follow.scm on tests/spec/gpu_follow.roc; the indirect ops: gpu_indirect.scm on
 # tests/spec/gpu_indirect.roc; a submit with no read and the sent lists: gpu_send*.scm on tests/spec/gpu.roc) and the mandelbrot readback spec (gpu_mandelbrot.scm, tests/spec/mandelbrot_gpu.roc) on the web runner with WebGPU (SPEC_WEBGPU=1: `--enable-unsafe-webgpu`,
 # SwiftShader in the headless shell), against their .verdict goldens (scripts/spec-verdict.sh).
 # Then the mutants below, each a change to gpu.js (or game.js, gpu.js and runtime.js) served by a second serve.mjs from a copy of the
@@ -10,24 +11,24 @@
 # Last, the spec of examples/mandelbrot (tests/e2e/mandelbrot_web.mjs): on www, on a built site,
 # and its mutants, each a copy of the app with one change (zig build boink first).
 # Usage: spec-web-gpu.sh <roc> <opt> <port> [part]. Work files: .tmp/spec-web-gpu/ (with a part,
-# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -14):
+# .tmp/spec-web-gpu-<part>/), .tmp/mandelbrot-*/. Parts (zig build spec-web-gpu-1 to -15):
 # 1 the specs and the Mandelbrot app, 2 the gpu.js mutants 1 to 5, 3 the mutants 6 to 10,
 # 4 the mutants 11 to 14, 5 to 7 the frame loop and command list mutants 1 to 8, 9 to 16, 17 on,
 # 8 the cube spike, the bind group cache and the controls in the browser (tests/e2e/cube_web.mjs,
-# binds_web.mjs, controls_web.mjs) and the render mutants 1 to 9,
-# 9 the render mutants 10 on, 10 the mutants of the cube spike, the bind group cache and the controls,
-# 11 to 14 the mutants of the Mandelbrot app (app_mutant_here). Parts share build/$opt, so they
+# binds_web.mjs, controls_web.mjs, ports_web.mjs) and the render mutants 1 to 9,
+# 9 the render mutants 10 to 37 and gpu_pass on a device with no optional feature, 10 the mutants of the cube spike, the bind group cache and the controls,
+# 11 to 14 the mutants of the Mandelbrot app (app_mutant_here), 15 the render mutants 38 on. Parts share build/$opt, so they
 # hold .tmp/spec-web-gpu.lock: one runs at a time.
-# No part (zig build spec-web-gpu runs the fourteen parts) runs all of them in one process.
+# No part (zig build spec-web-gpu runs the fifteen parts) runs all of them in one process.
 # BLESS=1 writes the goldens from the lines (no mutant).
 . "$(dirname "$0")/roc-env.sh"
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 base_port=$3 part=${4:-}
-case $part in '' | [1-9] | 1[0-4]) ;; *) echo "spec-web-gpu: no part $part (1 to 14)" >&2; exit 2 ;; esac
+case $part in '' | [1-9] | 1[0-5]) ;; *) echo "spec-web-gpu: no part $part (1 to 15)" >&2; exit 2 ;; esac
 cd "$root" || exit 2
-# Parts 2 to 14 under BLESS write no goldens: they have nothing to do.
+# Parts 2 to 15 under BLESS write no goldens: they have nothing to do.
 [ -n "${BLESS:-}" ] && [ -n "$part" ] && [ "$part" != 1 ] && exit 0
 export TMPDIR=$root/.tmp/tmp
 work=$root/.tmp/spec-web-gpu${part:+-$part}
@@ -38,15 +39,15 @@ flock 9
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "spec-web-gpu: Playwright not found in tools/ (scripts/fetch-tools.sh)" >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
-specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm)
+specs=(tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_mandelbrot.scm tests/spec/specs/gpu_commands.scm tests/spec/specs/gpu_send.scm tests/spec/specs/gpu_send_results.scm tests/spec/specs/gpu_send_clock.scm tests/spec/specs/gpu_send_limit.scm tests/spec/specs/gpu_send_scope.scm tests/spec/specs/gpu_send_place.scm tests/spec/specs/gpu_send_cancel.scm tests/spec/specs/gpu_send_freed.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_readback.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_ids.scm)
 
 # The spec apps and the web runner: the specs and the gpu.js mutants need them (the Mandelbrot app does not).
-if [ "${part:-1}" -le 10 ]; then
+if [ "${part:-1}" -le 10 ] || [ "$part" = 15 ]; then
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu.roc "build/$opt/gpu.wasm" > "$work/app.log" 2>&1 ||
 	{ cat "$work/app.log" >&2; echo "spec-web-gpu: tests/spec/gpu.roc did not build" >&2; exit 1; }
 scripts/roc-build-app.sh "$roc" "$opt" tests/spec/gpu_frame.roc "build/$opt/gpu_frame.wasm" > "$work/frame.log" 2>&1 ||
 	{ cat "$work/frame.log" >&2; echo "spec-web-gpu: tests/spec/gpu_frame.roc did not build" >&2; exit 1; }
-for app in gpu_render gpu_cube gpu_indirect controls; do
+for app in gpu_render gpu_pass gpu_follow gpu_cube gpu_indirect gpu_ids controls host_ports; do
 	scripts/roc-build-app.sh "$roc" "$opt" "tests/spec/$app.roc" "build/$opt/$app.wasm" > "$work/$app.log" 2>&1 ||
 		{ cat "$work/$app.log" >&2; echo "spec-web-gpu: tests/spec/$app.roc did not build" >&2; exit 1; }
 done
@@ -70,6 +71,7 @@ serve() {
 	done
 	return 1
 }
+has_verdict() { grep -q '^\(passed\|failed at\) ' "$1"; }
 # run URL OUTDIR SPEC...: one runner call per spec; 0 when every spec equals its golden.
 run() {
 	local u=$1 out=$2 s name ok=0
@@ -79,7 +81,7 @@ run() {
 		name=$(basename "$s" .scm)
 		SPEC_WEBGPU=1 JOY_E2E_URL=$u timeout 120 "$work/web.bin" "$s" > "$out/$name.web" 2> "$out/$name.err"
 		# A run with no verdict lines (the browser did not start) is a failure, also under BLESS.
-		grep -q '^\(passed\|failed at\) ' "$out/$name.web" || { cat "$out/$name.err" >&2; ok=1; continue; }
+		has_verdict "$out/$name.web" || { cat "$out/$name.err" >&2; ok=1; continue; }
 		scripts/spec-verdict.sh web "$s" "$out/$name.web" 2> "$out/$name.diff" || ok=1
 	done
 	return $ok
@@ -148,6 +150,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 4)); do
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
 		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
+		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
 	fi
@@ -177,20 +182,20 @@ mutants=(
 	'the workgroups of a dispatch are rounded down' gpu_atomics game.js '[Math.ceil(arg(1) / p.wg), 1, 1]' '[Math.floor(arg(1) / p.wg), 1, 1]'
 	'an answer is given twice' gpu_readback game.js 'put(s.arrived.splice(0))' 'put(s.arrived.slice(0))'
 	'an answer has the frame after its list' gpu_readback game.js 'for (const job of encode(s, d, env, b, c, frame,' 'for (const job of encode(s, d, env, b, c, frame + 1,'
-	'no arrival turn' gpu_readback game.js 'if (got) arrive();' ''
+	'no arrival turn' gpu_readback game.js $'s.jobs.shift().ready);\n    arrive();' 's.jobs.shift().ready);'
 	'a render pass in an arrival turn runs' gpu_readback game.js "if (arrival && op === 0x0101) return bad('a render pass in the list of an arrival turn');" ''
 	'the reads of a list that did not run are dropped' gpu_readback game.js 'return push({ ready: unrun(b, frame, 9) });' 'return push({ ready: [] });'
 	'a Post gets no answer' gpu_readback game.js 'for (const [port, stamp, bytes] of posts) send(port, stamp, frame, bytes);' ''
 	'no frame loop' gpu_readback runtime.js "if (!life.dead && x.frame(0)) streams('gpu', 0, x, guarded, apply);" ''
-	'ahead is ignored' gpu_send_place game.js '[num - 1]) {' '[99]) {'
-	'the lists in flight count for the device' gpu_send_place game.js '(env.task.sent ??= new Map())' '(s.sent ??= new Map())'
-	'a canceled send submits' gpu_send_cancel game.js 'if (ac.signal.aborted) return [2];' ''
-	'a list is checked before the wait for its place' gpu_send_freed game.js $'  let open;\n  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n  const c = check(body, d, env, false);\n' $'  const c = check(body, d, env, false);\n  let open;\n  while (num && !ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n'
-	'wait gives the oldest ticket' gpu_send_results game.js 'const x = m.get(num);' 'const x = m.values().next().value;'
+	'ahead is ignored' gpu_send_place send.js '[num - 1]) {' '[99]) {'
+	'the lists in flight count for the device' gpu_send_place send.js '(env.task.sent ??= new Map())' '(s.sent ??= new Map())'
+	'a canceled send submits' gpu_send_cancel send.js 'if (ac.signal.aborted) return [2];' ''
+	'a list is checked before the wait for its place' gpu_send_freed send.js $'  let open;\n  while (!ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n  const [answer, x] = submitted(d.features.has(\'timestamp-query\') ? timer(d) : null);\n' $'  let open;\n  const [answer, x] = submitted(d.features.has(\'timestamp-query\') ? timer(d) : null);\n  while (!ac.signal.aborted && (open = [...m.values()].filter((x) => !x.ok))[num - 1]) {\n    await Promise.race([open[0].p, new Promise((r) => ac.signal.addEventListener(\'abort\', r, { once: true }))]);\n  }\n  // A canceled task sends nothing (nothing below waits before the submit).\n  if (ac.signal.aborted) return [2];\n'
+	'wait gives the oldest ticket' gpu_send_results send.js 'const x = m.get(num);' 'const x = m.values().next().value;'
 	'the error of a sent list is dropped' gpu_send_results game.js 'end(err ? [' 'end(0 ? ['
-	'a failed list nobody waited for is silent' gpu_send_scope game.js 'status === 200 || console.error(' 'status === 200 || String('
-	'a ticket outlives its scope' gpu_send_scope game.js 'm.forEach((y, id) => y.sc === sc && drop(m, id))' '0'
-	'no timestamps are asked for' gpu_send_results gpu.js "? ['timestamp-query'] : []" '? [] : []'
+	'a failed list nobody waited for is silent' gpu_send_scope send.js 'status === 200 || console.error(' 'status === 200 || String('
+	'a ticket outlives its scope' gpu_send_scope send.js 'm.forEach((y, id) => y.sc === sc && drop(m, id))' '0'
+	'no timestamps are asked for' gpu_send_results gpu.js "['timestamp-query', " '['
 	'wait never gives the GPU time' gpu_send_results game.js 'gpuNs > 0 ?' '0 ?'
 	'the GPU time has no start' gpu_send_results game.js 'mark?.(e, 0);' ''
 	'the clock is told as exact' gpu_send_clock game.js '`${ns}\t0`' '`${ns}\t1`'
@@ -219,6 +224,9 @@ for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
 		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
+		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
 	fi
@@ -226,26 +234,26 @@ for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	wait $srv 2> /dev/null
 done
 
-# The mutants of the render kinds and records (parts 8 and 9): name, spec, file, text, replacement.
+# The mutants of the render kinds and records (parts 8, 9 and 15): name, spec, file, text, replacement.
 mutants=(
 	'a pipeline with no depth test' gpu_render render.js 'depthCompare: COMPARE[compare]' "depthCompare: 'always'"
-	'Keep clears the target' gpu_render render.js "const loadOp = r.keep ? 'load' : 'clear';" "const loadOp = 'clear';"
-	'the dynamic offsets are dropped' gpu_render render.js 'draw.setBindGroup(r.index, r.g.obj, r.offsets)' 'draw.setBindGroup(r.index, r.g.obj, r.offsets.map(() => 0))'
+	'Keep clears the target' gpu_render render.js "flags & KEEP_COLOUR ? 'load' : 'clear'" "'clear'"
+	'the dynamic offsets are dropped' gpu_render render.js 'r.g.make()), r.offsets)' 'r.g.make()), r.offsets.map(() => 0))'
 	'an indexed draw of one instance' gpu_render render.js 'draw.drawIndexed(...r.n)' 'draw.drawIndexed(r.n[0])'
 	'no scissor' gpu_render render.js 'draw.setScissorRect(...r.n)' 'void 0'
 	'no viewport' gpu_render render.js 'draw.setViewport(...r.n)' 'void 0'
 	'no blending' gpu_render render.js 'blend: BLEND[mode]' 'blend: undefined'
 	'the rows of WriteTexture are read without their padding' gpu_render game.js 'b.subarray(r.data + y * r.bpr, r.data + y * r.bpr + r.row)' 'b.subarray(r.data + y * r.row, r.data + y * r.row + r.row)'
-	'WriteTexture writes at the origin' gpu_render game.js 'bytesPerRow: r.pitch }, { texture: r.t, origin: [r.x, r.y] }' 'bytesPerRow: r.pitch }, { texture: r.t, origin: [0, 0] }'
-	'a depth texture of another size is used' gpu_render render.js 'if (depth.width !== w || depth.height !== h) {' 'if (false) {'
+	'WriteTexture writes at the origin' gpu_render game.js 'bytesPerRow: r.pitch }, r.to' 'bytesPerRow: r.pitch }, { ...r.to, origin: [0, 0] }'
+	'a depth texture of another size is used' gpu_render render.js 'const other = colour && [' 'const other = false && ['
 	'a draw outside a pass is taken' gpu_render render.js 'if (op === 0x0101 ? pass : !pass) return bad(' 'if (op === 0x0101 && pass) return bad('
 	'a dispatch inside a pass is taken' gpu_render game.js 'if (pass && op >> 8 === 2) return bad(' 'if (false) return bad('
 	'an open pass is taken' gpu_render game.js 'if (pass) return { at: i,' 'if (false) return { at: i,'
 	'a bind group takes too few entries' gpu_render render.js 'if (lines.length !== slots.length) return' 'if (lines.length > slots.length) return'
-	'a Target surface opens as Storage' gpu_render gpu.js "if (s.t) return [9, 'Target surface'];" ''
-	'a Storage surface opens as Target' gpu_render render.js '(x.t ? [200,' '(true ? [200,'
-	'a second equal pipeline is made again' gpu_render render.js 'if (env.h.has(s.pipes.get(key))) return' 'if (false) return'
-	'a texture with no Target usage is a target' gpu_render render.js 'x.obj.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return bad(' 'x.obj)) return bad('
+	'a Target surface opens as Storage' gpu_render gpu.js "if (s.t && !t) return [9, 'Target surface'];" ''
+	'a Storage surface opens as Target' gpu_render gpu.js 'if (t && !s.t) return' 'if (false) return'
+	'a second equal pipeline is made again' gpu_render render.js 'if (have && env.h.has(have[3])) return have;' ''
+	'a texture with no Target usage is a target' gpu_render render.js ' || !(t.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return null;' ') return null;'
 	'a skipped pass gives no report' gpu_readback game.js 'for (const t of c.reports) report(s, 0x8002, [], t);' ''
 	'the Indirect usage is not checked' gpu_indirect game.js 'if (!(t.obj.usage & GPUBufferUsage.INDIRECT))' 'if (false)'
 	'the indirect offset is not checked' gpu_indirect game.js 'return off % 4 || off + size > t.len ?' 'return off + size > t.len ?'
@@ -256,12 +264,51 @@ mutants=(
 	'an indirect draw ignores the offset' gpu_indirect render.js 'draw.drawIndirect(r.t.obj, r.off)' 'draw.drawIndirect(r.t.obj, 0)'
 	'an indexed indirect draw ignores the offset' gpu_indirect render.js 'draw.drawIndexedIndirect(r.t.obj, r.off)' 'draw.drawIndexedIndirect(r.t.obj, 0)'
 	'a dispatch writes its own argument buffer' gpu_indirect game.js "if (access.get(t) === 'rw') return bad(" 'if (false) return bad('
+	'premultiplied colours are blended as straight ones' gpu_pass render.js "Premultiplied: blend('one'" "Premultiplied: blend('src-alpha'"
+	'signed vertex numbers are read as unsigned' gpu_pass render.js "I16x2Norm: 'snorm16x2'" "I16x2Norm: 'unorm16x2'"
+	'an array slot has a view of one layer' gpu_pass render.js "x.obj.createView({ dimension: '2d-array' })" 'x.obj.createView({ dimension: "2d", arrayLayerCount: 1 })'
+	'a compare sampler slot is one of a plain sampler' gpu_pass render.js "{ sampler: { type: 'comparison' } }" '{ sampler: {} }'
+	'no depth bias' gpu_pass render.js 'depthBias: +o.bias[0]' 'depthBias: 0'
+	'no slope bias' gpu_pass render.js 'depthBiasSlopeScale: +o.bias[1]' 'depthBiasSlopeScale: 0'
+	'every pipeline has 1 sample' gpu_pass render.js 'count: +o.samples[0]' 'count: 1'
+	'a pipeline with depth only has a fragment stage' gpu_pass render.js 'fragment: o.fragment[0] ?' 'fragment: true ?'
+	'a fragment entry with no colour target is left out' gpu_pass render.js 'fragment: o.fragment[0] ?' 'fragment: o.target.length ?'
+	'an instance buffer with stride 0 is packed' gpu_pass render.js 'arrayStride: +stride' 'arrayStride: +stride || 4'
+	'equal shapes of one batch are two pipelines' gpu_pass render.js 'known.set(key, made);' ''
+	'the first bad shape of a batch is not told' gpu_pass render.js 'if (bad >= 0) return' 'if (false) return'
+	'a pass resolves nothing' gpu_pass render.js 'resolveTarget: resolve ?' 'resolveTarget: false ?'
+	'a pass drops nothing' gpu_pass render.js "flags & drop ? 'discard' : 'store'" "'store'"
+	'the depth is dropped with the colour' gpu_pass render.js '[1, 2, 4, 8]' '[1, 2, 4, 12]'
+	'the kept depth is cleared' gpu_pass render.js "flags & KEEP_DEPTH ? 'load' : 'clear'" "'clear'"
+	'the depth is cleared to 1' gpu_pass render.js 'depthClearValue: r.depthClear' 'depthClearValue: 1'
+	'an unknown pass flag is taken' gpu_pass render.js 'if (flags > 15) return' 'if (false) return'
+	'a pass with no target is taken' gpu_pass render.js 'if (!colourId && !depthId) return' 'if (false) return'
+	'a resolve with no colour is taken' gpu_pass render.js 'if (resolveId && !colourId) return' 'if (false) return'
+	'a resolve of 1 sample is taken' gpu_pass render.js 'if (colour.samples === 1 || resolve' 'if (resolve'
+	'a resolve into 4 samples is taken' gpu_pass render.js ' || resolve.samples !== 1) return' ') return'
+	'a resolve into another format is taken' gpu_pass render.js 'if (colour.format !== resolve.format) return' 'if (false) return'
+	'a depth texture of another sample count is taken' gpu_pass render.js 'if (colour && colour.samples !== depth.samples) return' 'if (false) return'
+	'a depth texture is taken as the colour' gpu_pass render.js "(!colour || colour.format.startsWith('depth'))" '(!colour)'
+	'a pass draws into all levels and layers' gpu_pass render.js "{ dimension: '2d', mipLevelCount: 1, arrayLayerCount: 1 }" '{}'
+	'a depth slot reads the stencil too' gpu_pass render.js "{ aspect: 'depth-only' }" '{}'
+	'the draws of a list have no times' gpu_pass render.js 'timestampWrites: r.time,' ''
+	'a compressed row is one of texels' gpu_pass gpu.js 'bytesPerRow: units(w, i) * px' 'bytesPerRow: lv(w, i) * px'
+	'compressed levels are counted in texels' gpu_pass gpu.js 'Math.ceil(lv(n, i) / block)' 'lv(n, i)'
+	'no compressed format is asked for' gpu_pass game.js "d.features.has('texture-compression-bc')" 'false'
+	'a texture that follows is 0 texels' gpu_pass gpu.js 'Math.max(1, Math.floor(n * scale))' 'Math.floor(n * scale)'
+	'a texture that follows ignores its scale' gpu_pass gpu.js 'Math.floor(n * scale)' 'Math.floor(n)'
+	'a bind group keeps the old texture after a resize' gpu_pass gpu.js 'g.obj = null' '0'
+	'a kernel sees an array of one layer as 2d' gpu_pass gpu.js 'createView({ dimension: x.dim })' 'createView()'
+	'a slot sees an array of one layer as 2d' gpu_pass render.js "if (kind === 'Texture2dArray') return" 'if (false) return'
+	'a resize leaves the textures that follow' gpu_follow gpu.js $'[s.w, s.h] = [w, hh];\n      fit(s);' '[s.w, s.h] = [w, hh];'
+	'a cached bind group keeps the old texture after a resize' gpu_follow gpu.js 'bcache.drop(x.id);' ''
 )
 render_here() {
 	case $part in
 	'') return 0 ;;
 	8) [ "$1" -le 9 ] ;;
-	9) [ "$1" -ge 10 ] ;;
+	9) [ "$1" -ge 10 ] && [ "$1" -le 37 ] ;;
+	15) [ "$1" -ge 38 ] ;;
 	*) return 1 ;;
 	esac
 }
@@ -274,12 +321,31 @@ for ((i = 0; i < ${#mutants[@]}; i += 5)); do
 	if run "$url" "$m/out" "$spec"; then
 		echo "spec-web-gpu: mutant '$name' survived ($spec)" >&2
 		bad=1
+	elif ! has_verdict "$m/out/$(basename "$spec" .scm).web"; then
+		echo "spec-web-gpu: mutant '$name': the run of $spec has no verdict" >&2
+		bad=1
 	else
 		echo "spec-web-gpu: mutant '$name' killed by $(basename "$spec")"
 	fi
 	kill $srv 2> /dev/null
 	wait $srv 2> /dev/null
 done
+
+# A device with none of the optional features gives the same lines: the app compares each answer
+# with `Render.caps!` (part 9).
+if [ -z "$part" ] || [ "$part" = 9 ]; then
+	m=$work/no-features
+	if mutant_www "$m" gpu.js '.filter((f) => a.features.has(f))' '.filter(() => false)' && serve "$m" "$m/serve.log" &&
+		run "$url" "$m/out" tests/spec/specs/gpu_pass.scm; then
+		echo "spec-web-gpu: gpu_pass equals its golden on a device with no optional feature"
+	else
+		cat "$m"/out/*.diff >&2
+		echo "spec-web-gpu: gpu_pass fails on a device with no optional feature (lines in $m/out)" >&2
+		bad=1
+	fi
+	kill $srv 2> /dev/null
+	wait $srv 2> /dev/null
+fi
 
 # The cube spike in the browser: the canvas, the counters and the submits (part 8), and its mutants
 # (part 10).
@@ -291,8 +357,8 @@ if [ -z "$part" ] || [ "$part" = 8 ]; then
 fi
 mutants=(
 	'one submit for the read and the pass' game.js 'const split = first < 0 ? -1 : plan.slice(0, first).findLastIndex((r) => r.op === 0x0208);' 'const split = -1;'
-	'the canvas keeps its size after a resize' render.js 'if (x.t && (x.canvas.width !== x.w || x.canvas.height !== x.h)) [x.canvas.width, x.canvas.height] = [x.w, x.h];' ''
-	'no depth attachment' render.js 'depthStencilAttachment: r.depth ?' 'depthStencilAttachment: false ?'
+	'the canvas keeps its size after a resize' render.js 'if (x.canvas.width !== x.w || x.canvas.height !== x.h) [x.canvas.width, x.canvas.height] = [x.w, x.h];' ''
+	'no depth attachment' render.js 'depthStencilAttachment: depth ?' 'depthStencilAttachment: false ?'
 	'the ops of a labeled refresh are not applied' game.js 'if (drew) apply();' ''
 )
 if [ -z "$part" ] || [ "$part" = 10 ]; then
@@ -302,6 +368,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 cube "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
 			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
@@ -323,14 +392,14 @@ mutants=(
 	'no bind group is cached' gpu.js 'get: (key) => map.get(key),' 'get: () => undefined,'
 	'a kept dispatch record survives a free' game.js 'm.epoch === env.cache.epoch &&' 'true &&'
 	'the cache has no bound' gpu.js 'if (map.size >= MAX_GROUPS) {' 'if (false) {'
-	'a remade surface keeps its view' gpu.js 's.view = null;' ''
+	'a remade surface keeps its view' gpu.js 'x.view = x.drawn = null;' ''
 	'a free keeps its bind groups' gpu.js 'bcache.drop(id);' ''
 	'every write goes by the upload buffer' game.js 'const used = r.t.sub === sub;' 'const used = true;'
 	'a release build keeps the error scopes' game.js 'const scoped = !!x.debug_on;' 'const scoped = true;'
 	'an error of the device is not told' game.js 'if (!scoped) env.errors.listeners.push' 'if (false) env.errors.listeners.push'
 	'a game asks for any adapter' gpu.js "{ powerPreference: 'high-performance' }" '{}'
 	'a direct texture write reads rows without their padding' game.js 'bytesPerRow: r.bpr, rowsPerImage' 'bytesPerRow: r.row, rowsPerImage'
-	'a direct texture write goes to the origin' game.js 'd.queue.writeTexture({ texture: r.t, origin: [r.x, r.y] }' 'd.queue.writeTexture({ texture: r.t, origin: [0, 0] }'
+	'a direct texture write goes to the origin' game.js 'd.queue.writeTexture(r.to' 'd.queue.writeTexture({ ...r.to, origin: [0, 0] }'
 	'a new size of the canvas leaves an idle loop' gpu.js '?.sized?.(name)' ''
 	'an idle loop keeps its animation frames' game.js 'if (!woke) return (L.stopped = true);' 'if (!woke) return requestAnimationFrame(tick);'
 )
@@ -341,6 +410,9 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
 		if GPU_FAST=1 binds "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
 			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
@@ -381,6 +453,38 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 		if GPU_FAST=1 controls "$m/platforms/web/www" > "$m/log" 2>&1; then
 			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
 			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
+			bad=1
+		else
+			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
+		fi
+	done
+fi
+
+# The ports of the host and the input block of a frame loop (part 8), and their mutants (part 10).
+ports() { timeout 120 node tests/e2e/ports_web.mjs "$1" "build/$opt/host_ports.wasm"; }
+if [ -z "$part" ] || [ "$part" = 8 ]; then
+	ports platforms/web/www > "$work/ports.log" 2>&1 || bad=1
+	cat "$work/ports.log"
+fi
+mutants=(
+	'a post to a host port with no service is refused' game.js 'if (port >= 0x80000000) return ports.get(port)?.post(bytes);' ''
+	'the time of a turn can go back' game.js 'Math.max(ns, L.last)' 'ns'
+	'the block is always the long one' game.js 'ports.size ? FIXED_WORDS : BASE_WORDS' 'FIXED_WORDS'
+	'the block is always the short one' game.js 'ports.size ? FIXED_WORDS : BASE_WORDS' 'BASE_WORDS'
+)
+if [ -z "$part" ] || [ "$part" = 10 ]; then
+	for ((i = 0; i < ${#mutants[@]}; i += 4)); do
+		name=${mutants[i]} file=${mutants[i + 1]} from=${mutants[i + 2]} to=${mutants[i + 3]}
+		m=$work/ports-mutant-$((i / 4 + 1))
+		mutant_www "$m" "$file" "$from" "$to" || { echo "spec-web-gpu: mutant '$name': its text is not in $file" >&2; bad=1; continue; }
+		if GPU_FAST=1 ports "$m/platforms/web/www" > "$m/log" 2>&1; then
+			echo "spec-web-gpu: mutant '$name' survived (log $m/log)" >&2
+			bad=1
+		elif ! grep -q '^FAIL' "$m/log"; then
+			echo "spec-web-gpu: mutant '$name': no check failed, but the test did not end well (log $m/log)" >&2
+			bad=1
 		else
 			echo "spec-web-gpu: mutant '$name' killed: $(grep -m1 '^FAIL' "$m/log")"
 		fi
@@ -388,7 +492,7 @@ if [ -z "$part" ] || [ "$part" = 10 ]; then
 fi
 
 # The Mandelbrot app: the page's pixels against the CPU twin of its kernels (part 1), and its mutants (parts 11 to 14).
-case $part in [2-9] | 10) exit $bad ;; esac
+case $part in [2-9] | 10 | 15) exit $bad ;; esac
 # The Blitz app (tests/blitz/mandelbrot) has a copy of the page, byte for byte.
 cmp examples/mandelbrot/Mandelbrot.boink examples/blitz/mandelbrot/Mandelbrot.boink || bad=1
 export PW="$root/tools/playwright/node_modules/playwright/index.mjs"

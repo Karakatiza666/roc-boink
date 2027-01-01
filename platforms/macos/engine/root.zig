@@ -32,12 +32,22 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const svc_desktop = @import("svc_desktop.zig");
+const svc_folders = @import("svc_folders.zig");
+const svc_media = @import("svc_media.zig");
+const spec_host = @import("spec_host.zig");
 const nav = @import("nav.zig");
+const tape = if (@hasDecl(@import("root"), "boink_test_entries")) @import("tape.zig") else struct {};
+const lifecycle = @import("lifecycle.zig");
 const Store = @import("store");
 const storage_sync = @import("storage_sync.zig");
 const workers = @import("workers.zig");
 const jobs = @import("jobs");
 const dev = @import("dev.zig");
+const controls = @import("controls.zig");
+const media = @import("media.zig");
+const parts = @import("parts.zig");
+pub const grants = @import("grants.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -106,9 +116,11 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
     guard.enterHost();
     defer guard.leaveHost();
     // A `core.Worker` job (hostlib/jobs): the canary ran above; a stop or no memory leaves the job.
+    // Its heap (hostlib/jobs/heap.zig) when it has one, past its limit it is lost.
     if (jobs.onJob()) |t| {
         jobs.check(t);
         if (alignment > 16) jobs.lost(t, "roc_alloc: alignment > 16");
+        if (jobs.heapAlloc(t, len)) |p| return p;
         return malloc(len) orelse jobs.lost(t, "out of memory");
     }
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
@@ -117,6 +129,8 @@ export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
 export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
     guard.enterHost();
     defer guard.leaveHost();
+    // A block of a job's heap: also the answer list of a job that ended, freed here.
+    if (jobs.heapFree(p)) return;
     free(p);
 }
 export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
@@ -126,10 +140,9 @@ export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque
     }
     guard.enterHost();
     defer guard.leaveHost();
-    if (jobs.onJob()) |t| {
-        jobs.check(t);
-        return realloc(p, n) orelse jobs.lost(t, "out of memory");
-    }
+    if (jobs.onJob()) |t| jobs.check(t);
+    if (jobs.heapRealloc(p, n, &malloc)) |m| return m.p;
+    if (jobs.onJob()) |t| return realloc(p, n) orelse jobs.lost(t, "out of memory");
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
@@ -211,7 +224,7 @@ pub fn runJob(msg: []const u8) jobs.Ran {
 /// The app lists services. Nothing else refers to the hooks, so an app with none links without
 /// them (hostlib/jobs `RocHooks`: `roc_service`, `roc_fork_join`, `roc_kernel`).
 export fn roc_services() callconv(.c) void {
-    jobs.enableServices(JobGlue.hooks(null));
+    jobs.enableServices(JobGlue.hooks(if (frames_on) &frames.serviceEvent else null));
 }
 
 /// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).
@@ -347,6 +360,20 @@ export fn roc_log(s: abi.RocStr) callconv(.c) void {
     boink_host_log(0, b.ptr, b.len);
     s.decref(&HOST);
 }
+export fn roc_grants(text: abi.RocStr) callconv(.c) void {
+    grants.set(bytesOf(&text));
+    text.decref(&HOST);
+}
+export fn boink_engine_element_refused(name: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.elementRefused(name[0..len]));
+}
+export fn boink_engine_redirect_allowed(url: [*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(grants.redirectAllowed(url[0..len]));
+}
+export fn boink_engine_granted_origins(len: *usize) callconv(.c) [*]const u8 {
+    len.* = grants.origins().len;
+    return grants.origins().ptr;
+}
 export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     A.addEdit(bytesOf(&op), bytesOf(&nums));
     op.decref(&HOST);
@@ -426,7 +453,7 @@ const FLAG_CHECK: u32 = 1;
 
 export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
     tasks.init();
-    A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
+    A.start(tasks.tapeFlags() orelse bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
     if (frames_on) frames.start();
 }
 export fn boink_engine_dispatch(block: u64, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
@@ -465,6 +492,25 @@ export fn boink_engine_nav_url(len: *usize) callconv(.c) [*]const u8 {
     const u = nav.current();
     len.* = u.len;
     return u.ptr;
+}
+/// The close guard, the quit and keep running (mac-shell 3.9 and 3.10, `lifecycle.zig`): pure decisions on the flags
+/// of the windows (`BOINK_WIN_*`) and the count of mounted leave guards.
+export fn boink_engine_leave_guards() callconv(.c) u32 {
+    return nav.guards();
+}
+export fn boink_engine_close_action(window: u32, guards: u32) callconv(.c) u32 {
+    return @backingInt(lifecycle.closeAction(window, guards));
+}
+export fn boink_engine_quit_step(windows: ?[*]const u32, n: usize, guards: u32, index: *u32) callconv(.c) u32 {
+    const list: []const u32 = if (n == 0) &.{} else windows.?[0..n];
+    var at: usize = 0;
+    const step = lifecycle.quitStep(list, guards, &at);
+    index.* = @intCast(at);
+    return @backingInt(step);
+}
+export fn boink_engine_keep_running(windows: ?[*]const u32, n: usize, status_items: u32, dock_icon: u32) callconv(.c) u32 {
+    const list: []const u32 = if (n == 0) &.{} else windows.?[0..n];
+    return @intFromBool(lifecycle.keepRunning(list, status_items, dock_icon != 0));
 }
 export fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) callconv(.c) u32 {
     const a = nav.ask();
@@ -533,31 +579,48 @@ export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, h
     tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
 }
 
+/// The host has a client for `pf.WebSocket` (sockets.zig). `ask` gets the BOINK_SOCKET_*. Before the start.
+export fn boink_engine_sockets(ask: *const fn (id: u32, what: u32, num: u64, bytes: ?[*]const u8, len: usize) callconv(.c) void) callconv(.c) void {
+    tasks.openSockets(ask);
+}
+
+/// What happened to a connection of `pf.WebSocket` (sockets.zig; main thread, outside the engine).
+export fn boink_engine_socket(id: u32, what: u32, num: u64, ptr: ?[*]const u8, len: usize) callconv(.c) void {
+    tasks.socketEvent(id, what, num, bytes(ptr, len));
+}
+
+/// The worker jobs and services with `on_quit: Finish` that a quit waits for (main thread).
+export fn boink_engine_quit_work() callconv(.c) u32 {
+    return workers.quitWork() + jobs.quitWork();
+}
+
 /// Worker answers are waiting (M18: after `boink_host_work_wake`, on the main thread):
 /// deliver them; the tasks run before it returns.
 export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
-/// The GPU kinds 120 to 131 (tasks.zig) on macOS, through `libboink_gpu.dylib`, loaded from the
-/// app at the first GPU kind; iOS has no GPU path (status 3).
-pub const boink_gpu = builtin.os.tag == .macos;
-pub const boink_gpu_load = boink_gpu;
+/// The GPU kinds 120 to 138 (tasks.zig). macOS loads `libboink_gpu.dylib` from the app at the first
+/// one. The iOS host gives the table of `libboink_gpu.a` (`boink_engine_host`).
+pub const boink_gpu = builtin.os.tag.isDarwin();
+pub const boink_gpu_load = builtin.os.tag == .macos;
+/// The SQLite kinds (svc_sqlite.zig): the system library, on macOS only.
+pub const boink_sqlite = builtin.os.tag == .macos;
 
 /// A GPU surface element (GPU14; `gpu-surface`, main thread, outside the engine): `what`
 /// 0 laid out with `native` (an ANativeWindow; null: none) at `w` x `h` device pixels, 1 a new
-/// size, 2 it goes (returns when the GPU thread has let go of `native`). iOS: no effect.
+/// size, 2 it goes (returns when the GPU thread has let go of `native`).
 export fn boink_engine_gpu_surface(name_ptr: ?[*]const u8, name_len: usize, native: ?*anyopaque, w: u32, h: u32, what: u32) callconv(.c) void {
     tasks.gpuSurface(bytes(name_ptr, name_len), native, w, h, what);
     if (frames_on) frames.surface(bytes(name_ptr, name_len), w, h, what);
 }
 
-/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS, and Android by its root; iOS has none.
-pub const boink_frames = builtin.os.tag == .macos;
+/// The frame loop of `main.game` (F6, `frame_loop.zig`): macOS and iOS, and Android by its root.
+pub const boink_frames = builtin.os.tag.isDarwin();
 const frames = if (@hasDecl(@import("root"), "boink_frames") and @import("root").boink_frames) @import("frame_loop.zig") else struct {};
 const frames_on = @hasDecl(frames, "state");
 
-/// Bit 0: the app has a `game`; bit 1: the host's display link runs (ask after each turn).
+/// Bit 0: the app has a `game`; bit 1: the host's display link runs; bit 2: the game draws on a surface.
 export fn boink_engine_frame_state() callconv(.c) u32 {
     return if (frames_on) frames.state() else 0;
 }
@@ -572,6 +635,37 @@ export fn boink_engine_frame_vsync(now_ns: u64, present_ns: u64, scale: f32) cal
 /// The window is on screen (1) or occluded or minimized (0): the loop stops.
 export fn boink_engine_frame_visible(visible: u32) callconv(.c) void {
     if (frames_on) frames.setVisible(visible != 0);
+}
+
+/// The parts of the host for devices, files, sounds, saves and text (parts.zig), before the start.
+export fn boink_engine_host(p: *const parts.Parts) callconv(.c) void {
+    parts.set(heap, p.*) catch fatalMsg("boink_engine_host: out of memory");
+}
+
+/// An event of an input device (controls.zig). No Roc runs, so it may come inside an entry.
+export fn boink_engine_input(what: u32, id: u64, x: f32, y: f32, z: f32, w: f32, time_ns: u64) callconv(.c) void {
+    if (frames_on) frames.input(.{ .what = what, .id = id, .x = x, .y = y, .z = z, .w = w, .time_ns = time_ns });
+}
+
+/// The place of a `gpu-surface` in the window: 1 when it is the surface of the frame loop.
+export fn boink_engine_surface_place(name: ?[*]const u8, name_len: usize, x: f32, y: f32, w: f32, h: f32) callconv(.c) u32 {
+    return if (frames_on) @intFromBool(frames.setPlace(bytes(name, name_len), .{ .x = x, .y = y, .w = w, .h = h })) else 0;
+}
+
+/// The connected gamepads, before each `boink_engine_frame_vsync`.
+export fn boink_engine_pads(list: ?[*]const controls.Pad, count: u32) callconv(.c) void {
+    if (frames_on) frames.setPads(if (list) |p| p[0..count] else &.{});
+}
+
+/// The labels of the keys on the layout of the user.
+export fn boink_engine_key_labels(text: ?[*]const u8, len: usize) callconv(.c) void {
+    tasks.setKeyLabels(controls.labelLines(heap, bytes(text, len), controls.own_system) catch fatalMsg("boink_engine_key_labels: out of memory"));
+    if (frames_on) frames.labelsChanged();
+}
+
+/// The life of the app for its sounds and saves.
+export fn boink_engine_app(what: u32, ms: u32) callconv(.c) u32 {
+    return media.app(what, ms);
 }
 
 /// Storage and picked files (M11, M13; hostlib/store.zig): the maps outlive
@@ -626,13 +720,52 @@ export fn boink_engine_storage_changed(index: u32, len: *usize) callconv(.c) ?[*
 /// A picked file (M13; a file button's open panel or a drop): its path, name, media type
 /// and size. The handle for the `files` event, or 0 when the engine keeps 64 already.
 export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_ptr: ?[*]const u8, name_len: usize, mime_ptr: ?[*]const u8, mime_len: usize, size: u64) callconv(.c) u32 {
-    return store.addPath(bytes(path_ptr, path_len), bytes(name_ptr, name_len), bytes(mime_ptr, mime_len), size);
+    const path = bytes(path_ptr, path_len);
+    const name = bytes(name_ptr, name_len);
+    const mime = bytes(mime_ptr, mime_len);
+    if (std.mem.eql(u8, mime, Store.FOLDER_MIME)) return svc_folders.addPickedFolder(path, name);
+    return store.addPath(path, name, mime, size);
+}
+
+/// The path of the picked file or folder `id`, for a drag out; null when the handle is gone or
+/// has no path (a test run's file). Valid until the handle goes.
+export fn boink_engine_file_path(id: u32, len: *usize) callconv(.c) ?[*]const u8 {
+    const file = store.find(id) orelse return null;
+    if (file.path.len == 0) return null;
+    len.* = file.path.len;
+    return file.path.ptr;
 }
 
 /// The end of save `id` of `boink_host_save` (main thread): 200 and where it went, 7
 /// dismissed, 6 failed (`where` why). The tasks run before it returns.
 export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
     tasks.saveDone(id, status, bytes(where_ptr, where_len));
+}
+
+/// The later answer of clipboard call `id` of `boink_host_clipboard` (main thread): 200 (a
+/// read: `text` the clipboard's text), 7 empty, 5 denied, 3 not here (`text` why). The tasks
+/// run before it returns.
+export fn boink_engine_clipboard_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    tasks.clipboardDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of desktop call `id` of `boink_host_desktop` (main thread): the status of
+/// the notification request (200, 5 denied, 6 failed, 7 not asked), `text` why it failed.
+export fn boink_engine_desktop_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    svc_desktop.hostDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of folder call `id` of `boink_host_folder` (main thread): 200 (`text` the
+/// folder's path), 7 the user dismissed the panel, 6 failed (`text` why).
+export fn boink_engine_folder_done(id: u32, status: u16, text_ptr: ?[*]const u8, text_len: usize) callconv(.c) void {
+    svc_folders.hostDone(id, status, bytes(text_ptr, text_len));
+}
+
+/// The later answer of media call `id` of `boink_host_media` (main thread): the status, `num`
+/// (a capture or recording id), and `data` (the text, or the bytes of a waveform or the device
+/// lines).
+export fn boink_engine_media_done(id: u32, status: u16, num: u64, data_ptr: ?[*]const u8, data_len: usize) callconv(.c) void {
+    svc_media.hostDone(id, status, num, bytes(data_ptr, data_len));
 }
 
 /// `Host.dev!`: the app is a dev build (`boink dev`); dev mode turns on when
@@ -673,6 +806,7 @@ export fn boink_engine_deinit() callconv(.c) void {
     if (frames_on) frames.stop();
     tasks.deinit();
     A.deinit();
+    grants.reset();
     RENDER_OUT.deinit(heap);
     RENDER_OUT = .empty;
 }
@@ -744,8 +878,15 @@ fn testJobsRun(n: u32, ms: u32) callconv(.c) u32 {
 }
 /// `host expect fork-copies N`, `host expect job-copies N`: the fork chunks and results (0) or
 /// the job answers (1) that the glue copied because they were not unique (perf-010 P13, F8).
+/// `host expect job-heaps N`, `host expect job-heap-bytes N`: the heaps of jobs and services
+/// that live (2) and the bytes of slabs they hold (3), hostlib/jobs/heap.zig (SV28).
 fn testCopies(which: u32) callconv(.c) u64 {
-    return if (which == 0) jobs.fork_copies.load(.monotonic) else jobs.job_copies.load(.monotonic);
+    return switch (which) {
+        0 => jobs.fork_copies.load(.monotonic),
+        1 => jobs.job_copies.load(.monotonic),
+        2 => jobs.heap.heaps.load(.monotonic),
+        else => jobs.heap.held_bytes.load(.monotonic),
+    };
 }
 /// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
 /// timed out, dropped.
@@ -757,13 +898,16 @@ fn testWorkers(out: [*]u64) callconv(.c) void {
 /// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
 /// flight, 2 none came within `ms` of real time.
 fn testWorkWait(ms: u64) callconv(.c) u32 {
-    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), then the closures of `pf.Worker`.
+    // GPU answers (GPU14), then `core.Worker` jobs (hostlib/jobs), the closures of `pf.Worker`,
+    // then the IO pool.
     const g = tasks.gpuWaitReply(ms);
     if (g != 0) return g;
     const j = jobs.waitReply(ms);
     if (j == 1) return 1;
     const w = workers.waitReply(ms);
-    return if (w != 0) w else j;
+    if (w == 1) return 1;
+    const p = tasks.ioWaitReply(ms);
+    return if (p != 0) p else if (w != 0) w else j;
 }
 
 /// `await-frame`: 1 the GPU thread woke the host (then call `boink_engine_work_done`), 2 it
@@ -778,13 +922,59 @@ fn testFrameArrivals() callconv(.c) u64 {
     return if (frames_on) frames.arrival_turns else 0;
 }
 
+fn testPicture(n: [*]const u8, nn: usize, path: [*:0]const u8, colours: *u32) callconv(.c) u64 {
+    return tasks.gpuPicture(n[0..nn], path, colours);
+}
+
+/// A tape for the app that starts next: 0 when it is not a whole one of this contract.
+fn testTape(t: ?[*]const u8, n: usize) callconv(.c) u32 {
+    return @intFromBool(tape.load(bytes(t, n)));
+}
+/// A step of the replay: the next turn when it is time for it, then the answers of the tape and the
+/// tasks. How many records of the tape are done.
+fn testTapeStep() callconv(.c) u64 {
+    var none: u8 = 0;
+    A.external("boink_engine_test_tape_step", &tapeStep, &none);
+    return if (tape.player()) |p| p.next else 0;
+}
+fn tapeStep(_: *anyopaque) void {
+    if (frames_on) frames.tapeTurn();
+}
+/// Why the replay is not the recording with `turns` turns: "" when it is.
+fn testTapeWhy(turns: u64, len: *usize) callconv(.c) [*]const u8 {
+    const why = if (tape.player()) |p| p.why(@intCast(turns)) orelse "" else "no tape";
+    len.* = why.len;
+    return why.ptr;
+}
+
+/// The source `audio.level` of a test run (`svc_media.testLevel`).
+fn testAudioLevel() callconv(.c) f32 {
+    return svc_media.testLevel();
+}
+
 /// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
 fn testFilesSim(on: u32) callconv(.c) void {
     tasks.filesSim(on != 0);
 }
 /// `files`, `drop`: a file of the spec's setup gets a handle (0: refused, 64 live).
 fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
-    return store.addBytes(bytes(n, nn), bytes(m, mn), bytes(b, bn));
+    const name = bytes(n, nn);
+    const content = bytes(b, bn);
+    // A folder of the setup, picked by a folder `file-button`.
+    if (std.mem.eql(u8, bytes(m, mn), Store.FOLDER_MIME)) return svc_folders.addSetupFolder(name);
+    // `host-answer "file-on-disk"`: a real file, whose reads go through the IO pool.
+    if (spec_host.take("file-on-disk") != null) {
+        var buf: [1024]u8 = undefined;
+        const path = tasks.diskFile(&buf, name, content) orelse return 0;
+        return store.addPath(path, name, bytes(m, mn), content.len);
+    }
+    return store.addBytes(name, bytes(m, mn), content);
+}
+/// `host-event "drag-out"`: the name of the handle `id`, or null.
+fn testFileName(id: u32, len: *usize) callconv(.c) ?[*]const u8 {
+    const file = store.find(id) orelse return null;
+    len.* = file.name.len;
+    return file.name.ptr;
 }
 /// `expect-storage`: the value of `key` in the local store; null when there is none.
 fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {
@@ -799,10 +989,40 @@ fn testSaved(n: ?[*]const u8, nn: usize, len: *usize) callconv(.c) ?[*]const u8 
     return v.ptr;
 }
 
+/// `host-answer`: the next request for `name` gets this answer (`spec_host.zig`).
+fn testHostAnswer(n: ?[*]const u8, nn: usize, status: u16, t: ?[*]const u8, tn: usize, hold: u32) callconv(.c) void {
+    spec_host.stage(bytes(n, nn), .{ .status = status, .text = bytes(t, tn), .hold = hold != 0 });
+}
+/// A request of a service of the Swift host, for `expect-host`.
+fn testHostRecord(l: ?[*]const u8, ln: usize) callconv(.c) void {
+    spec_host.record(bytes(l, ln));
+}
+/// `expect-host "LINE"`: 1 a record equals LINE (and is taken off), else 0.
+fn testHostExpect(l: ?[*]const u8, ln: usize) callconv(.c) u32 {
+    return @intFromBool(spec_host.expect(bytes(l, ln)));
+}
+/// `expect-host`: the oldest record that no `expect-host` took, or null.
+fn testHostUnexpected(len: *usize) callconv(.c) ?[*]const u8 {
+    const r = spec_host.unexpected() orelse return null;
+    len.* = r.len;
+    return r.ptr;
+}
+/// `folder`: one file of a setup folder; `path` empty for a folder with no file.
+fn testFolderFile(f: ?[*]const u8, fn_: usize, p: ?[*]const u8, pn: usize, t: ?[*]const u8, tn: usize) callconv(.c) void {
+    spec_host.addFolderFile(bytes(f, fn_), bytes(p, pn), bytes(t, tn));
+}
+
 comptime {
     if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testHostAnswer, .{ .name = "boink_engine_test_host_answer" });
+        @export(&testHostRecord, .{ .name = "boink_engine_test_host_record" });
+        @export(&testHostExpect, .{ .name = "boink_engine_test_host_expect" });
+        @export(&testHostUnexpected, .{ .name = "boink_engine_test_host_unexpected" });
+        @export(&testFolderFile, .{ .name = "boink_engine_test_folder_file" });
         @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
+        @export(&testAudioLevel, .{ .name = "boink_engine_test_audio_level" });
         @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
+        @export(&testFileName, .{ .name = "boink_engine_test_file_name" });
         @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
         @export(&testSaved, .{ .name = "boink_engine_test_saved" });
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
@@ -812,6 +1032,10 @@ comptime {
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
         @export(&testFrameWait, .{ .name = "boink_engine_test_frame_wait" });
         @export(&testFrameArrivals, .{ .name = "boink_engine_test_frame_arrivals" });
+        @export(&testTape, .{ .name = "boink_engine_test_tape" });
+        @export(&testTapeStep, .{ .name = "boink_engine_test_tape_step" });
+        @export(&testTapeWhy, .{ .name = "boink_engine_test_tape_why" });
+        @export(&testPicture, .{ .name = "boink_engine_test_picture" });
         @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
         @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
         @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });

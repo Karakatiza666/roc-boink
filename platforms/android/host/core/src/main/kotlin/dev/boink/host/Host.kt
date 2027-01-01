@@ -28,6 +28,9 @@ class Host(
     private val store: Store = MemoryStore(),
     /** The HTTP transport; none in a test session (every request then answers status 0). */
     private val net: Net? = null,
+    private val sockets: Sockets? = null,
+    /** The system clipboard of core Clipboard (kinds 40 and 41); none: each call answers status 3. */
+    private val clipboard: SystemClipboard? = null,
     /** The player of the animation plans: ComposePlayer in the app. It keeps the play state of the session, not a composition. */
     val player: Player = InstantPlayer(),
     /** The parser of the animation spec texts (boink_anim_parse through JNI, or a test double). */
@@ -46,6 +49,7 @@ class Host(
     val screens = Screens(mirror.root, anim)
 
     init {
+        sockets?.event = { id, what, num, bytes -> call("socket") { it.socket(id, what, num, bytes); 1 } }
         net?.answer = { id, status, head, body -> call("http-done") { it.httpDone(id, status, head, body); 1 } }
     }
 
@@ -128,6 +132,9 @@ class Host(
     /** Called with a phone effect of `Mobile` (share, copy, haptic). */
     var onPhone: (PhoneCommand) -> Unit = {}
 
+    /** Called with an effect of a game: AUDIO_OPEN, RUMBLE and FOCUS of [BoinkEngine]. */
+    var onGame: (kind: Int, id: Long, bytes: ByteArray) -> Unit = { _, _, _ -> }
+
     // What each `app-state` subscription was told last: true is `background`.
     private val appStateTold = HashMap<Pair<Long, Int>, Boolean>()
 
@@ -199,6 +206,7 @@ class Host(
         store.flush()
         terminated = true
         net?.cancelAll()
+        sockets?.dropAll()
         queue.clear()
         timerTable.clear()
         anim.clear()
@@ -766,6 +774,16 @@ class Host(
             BoinkEngine.EFFECT_STORAGE_REMOVE -> store.write(a, null)
             BoinkEngine.EFFECT_SAVE -> call("save-done") { it.saveDone(id.toInt(), 6, "boink: no save panel in the V1 host".toByteArray()); 1 }
             BoinkEngine.EFFECT_POINTER -> {}
+            BoinkEngine.EFFECT_SOCKET ->
+                sockets?.ask(id.toInt(), (id shr 32).toInt(), java.nio.ByteBuffer.wrap(a).order(java.nio.ByteOrder.LITTLE_ENDIAN).long, b)
+            BoinkEngine.EFFECT_AUDIO_OPEN, BoinkEngine.EFFECT_RUMBLE, BoinkEngine.EFFECT_FOCUS -> onGame(kind, id, a)
+            BoinkEngine.EFFECT_CLIPBOARD_READ, BoinkEngine.EFFECT_CLIPBOARD_WRITE -> {
+                val write = if (kind == BoinkEngine.EFFECT_CLIPBOARD_WRITE) a.decodeToString() else null
+                val (status, text) = clipboardCall(clipboard, write)
+                // As the phone commands: no text of the app.
+                onLog(1, if (write != null) "clipboard: write, ${write.length} chars, $status" else "clipboard: read, $status")
+                call("clipboard-done") { it.clipboardDone(id.toInt(), status, text.toByteArray()); 1 }
+            }
             else -> onLog(2, "boink: effect kind $kind is not known")
         }
     }

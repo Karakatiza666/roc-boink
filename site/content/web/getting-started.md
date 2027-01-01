@@ -14,7 +14,7 @@ tln tool install Karakatiza666/roc-boink/boink@0.0.9 --roc pinned
 
 Write `/boink` after the repository name, otherwise the tool is installed as `roc-boink`. The `--roc pinned` flag builds boink with the Roc version that the release was tested with.
 
-Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-16`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`.
+Then get that version of [Roc](https://github.com/roc-lang/roc/releases), `nightly-2026-12-28`, and put it on your `PATH`, or pass its location to a command with `--roc=<path>`.
 
 ## Make an app
 
@@ -27,6 +27,8 @@ boink dev
 Open the address that `boink dev` prints, which is `http://127.0.0.1:8788/` when that port is free. You see a counter with two buttons.
 
 For an app with URL routing, run `boink new my-site --routes`. Each directory in `src/routes/` that has a `Page.boink` is then a page. See [Routing](/docs/boink/routing).
+
+For pages that a server renders, run `boink new my-site --ssr`. It writes `src/server.roc` on basic-webserver and a `src/Build.roc` that names it, so `boink dev` runs both and `boink build` writes the server to `src/build/server`.
 
 ## Look inside
 
@@ -91,7 +93,7 @@ boink test
 boink build
 ```
 
-`check` reports type errors, `test` runs the `expect`s in your modules, and `build` produces a deployable site.
+`check` reports type errors, `test` runs the `expect`s in your modules, then the specs of `src/specs/`, and `build` produces a deployable site.
 
 ## Build the site
 

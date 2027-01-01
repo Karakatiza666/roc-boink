@@ -6,8 +6,11 @@
 # Exits 1 when a mutant survives, does not apply, or the copy does not pass.
 import os
 import shutil
-import subprocess
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import mutant
 
 G = "tests/wgsl/gpu/"
 E = G + "expected/"
@@ -65,41 +68,20 @@ def copy_tree():
             shutil.copy(p, dst)
 
 
-def run_copy():
-    """The harness on the copy: True when it passes."""
-    run = subprocess.run(["node", os.path.join(WORK, H), os.path.abspath(WORK)], capture_output=True, text=True, timeout=300)
-    return run.returncode == 0, run.stdout + run.stderr
+def test(m, _):
+    copy_tree()
+    if m:
+        mutant.edit_file(os.path.join(WORK, m[1]), m[2], m[3])
+    code, out = mutant.run(["node", os.path.join(WORK, H), os.path.abspath(WORK)], 300)
+    if code is None:
+        return mutant.TIMEOUT, out
+    return mutant.PASSED if code == 0 else mutant.FAILED if "\nFAIL " in "\n" + out else mutant.NO_RESULT, out
 
 
 def main():
-    copy_tree()
-    ok, out = run_copy()
-    if not ok:
-        print("the unedited copy fails, so the mutants say nothing:")
-        print(out)
-        return 1
-    killed = 0
-    for name, f, old, new in muts:
-        copy_tree()
-        path = os.path.join(WORK, f)
-        text = open(path, encoding="utf-8").read()
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            continue
-        open(path, "w", encoding="utf-8").write(text.replace(old, new))
-        try:
-            passed, out = run_copy()
-        except subprocess.TimeoutExpired:
-            print("TIMEOUT:  ", name)
-            continue
-        if passed:
-            print("SURVIVED  ", name)
-        else:
-            killed += 1
-            print("killed    ", name)
+    code = mutant.check("wgsl-gpu", muts, test)
     shutil.rmtree(WORK, ignore_errors=True)
-    print(f"wgsl-gpu mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

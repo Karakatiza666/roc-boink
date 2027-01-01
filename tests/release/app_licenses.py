@@ -18,9 +18,12 @@ import wgpu_notices  # noqa: E402
 OWN = "boink.md"
 APACHE = "Apache License"
 # (library, the file names that have it, one of these bytes in a native program that has it, its file, texts of
-# that file).
+# that file). The wasm of a web app also has the marks of `core`, but its decoders are files.
 LIBRARIES = [
     ("Boink, Joy, Zig and Roc", r"", (), OWN, ["Universal Permissive License", "Niclas Åhdén", APACHE, "Copyright (c) Zig contributors", "Richard Feldman", "Rich Felker"]),
+    ("the decoders of sounds", r"(boink_audio\.|(^|/)audio\..*decode\.wasm$)", (b"boink:core.Audio.open!.media",), "boink-audio.md", ["Sean Barrett", "David Reid"]),
+    ("the decoders of pictures", r"boink_packs\.", (b"boink:core.Asset.open!.media",), "boink-packs.md", ["Sean Barrett"]),
+    ("libopus", r"(boink_opus\.|(^|/)audio\..*opus\.wasm$)", (), "boink-opus.md", ["Xiph.Org"]),
     ("wgpu-native", r"wgpu_native\.", (), "wgpu-native.md", ["wgpu-native"]),
     ("SDL", None, (b"SDL_VIDEO_DRIVER",), OWN, ["Sam Lantinga"]),
     # The hosts keep this list in a packed form with no readable text. The DVUI host has SDL, the Blitz host stylo.

@@ -1,0 +1,32 @@
+> start
+= TEMPLATE 1 PROTO 18 ATTRDEF 28 HANDLER 2 CLONE 1 TEXT 1 ATTR 17 | views 11 calls 18 blocks 1
+> dump
+(window
+  (overlay :width "fill" :height "fill" :padding "16 16 16 16"
+    (gpu-surface :id "pic" :name "pic")
+    (row :id "panel" :anchor "top" :width "fill" :fill "#0000ff80" :radius "12" :padding "12 12 12 12" :spacing "12" :align "center"
+      (button :id "tap" "Tap")
+      (button :id "show" "Show")
+      (text :id "shown" :color "#ffffff" ""))
+    (text :id "free" :anchor "center" :color "#ffffff" "free")
+    (column :id "open" :anchor "start" :spacing "80"
+      (button :id "upper" "Upper")
+      (button :id "lower" "Lower"))
+    (button :id "jump" :anchor "bottom-end" :data-control "4" "Jump")))
+> click button "Tap"
+= | views 0 calls 0 blocks 1
+> click button "Show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (overlay :width "fill" :height "fill" :padding "16 16 16 16"
+    (gpu-surface :id "pic" :name "pic")
+    (row :id "panel" :anchor "top" :width "fill" :fill "#0000ff80" :radius "12" :padding "12 12 12 12" :spacing "12" :align "center"
+      (button :id "tap" "Tap")
+      (button :id "show" "Show")
+      (text :id "shown" :color "#ffffff" "taps 1; fingers "))
+    (text :id "free" :anchor "center" :color "#ffffff" "free")
+    (column :id "open" :anchor "start" :spacing "80"
+      (button :id "upper" "Upper")
+      (button :id "lower" "Lower"))
+    (button :id "jump" :anchor "bottom-end" :data-control "4" "Jump")))

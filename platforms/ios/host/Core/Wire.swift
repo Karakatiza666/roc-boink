@@ -53,12 +53,13 @@ public enum Wire {
     public static let slotKinds: Set<Int> = [0, 1, 2, 4, 5, 6, 7, 16, 17]
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
-    public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface"]
-    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name"]
+    public static let tag = ["column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface", "overlay"]
+    public static let attrNames = ["id", "width", "height", "aria-label", "pose", "data-control", "anchor", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name", "fill", "radius"]
     public static let event = ["click", "input", "change", "submit", "close"]
     public static let length = ["wrap", "fill", "fixed:", "min:", "max:"]
     public static let halign = ["start", "center", "end"]
     public static let valign = ["top", "center", "bottom"]
+    public static let anchorWords = ["top-start", "top", "top-end", "start", "center", "end", "bottom-start", "bottom", "bottom-end"]
     public static let color = ["primary", "on-primary", "surface", "on-surface", "secondary", "error", "outline", "transparent"]
     public static let styleWords = ["display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small"]
     public static let variant = ["filled", "tonal", "outlined", "text", "elevated"]
@@ -84,15 +85,15 @@ public enum Wire {
     ]
     public static let animDurationMs = 400
 
-    public static let globals = ["id", "width", "height", "aria-label", "pose"]
+    public static let globals = ["id", "width", "height", "aria-label", "pose", "data-control", "anchor"]
     public static let animAttrs = ["data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play"]
 
     /// The local attributes and events of each tag.
     public static let elements: [(tag: String, attrs: [String], events: [String])] = [
-        ("column", ["spacing", "padding", "align", "palette"], []),
-        ("row", ["spacing", "padding", "align", "palette"], []),
+        ("column", ["spacing", "padding", "align", "palette", "fill", "radius"], []),
+        ("row", ["spacing", "padding", "align", "palette", "fill", "radius"], []),
         ("list", ["spacing", "padding", "palette"], []),
-        ("form", ["spacing", "padding", "align", "palette"], ["submit"]),
+        ("form", ["spacing", "padding", "align", "palette", "fill", "radius"], ["submit"]),
         ("text", ["text-style", "color"], []),
         ("button", ["variant", "enabled", "submit", "compose-ripple-color", "role"], ["click"]),
         ("text-field", ["value", "placeholder", "enabled", "secure", "keyboard", "lines", "autofill"], ["input"]),
@@ -106,10 +107,11 @@ public enum Wire {
         ("tabs", [], []),
         ("tab", ["title", "selected"], []),
         ("dialog", ["title"], ["close"]),
-        ("scroll", ["spacing", "padding", "align", "palette"], []),
+        ("scroll", ["spacing", "padding", "align", "palette", "fill", "radius"], []),
         ("switch", ["title", "checked", "enabled"], ["change"]),
         ("slider", ["value", "min", "max", "step", "enabled"], ["input"]),
         ("gpu-surface", ["name"], []),
+        ("overlay", ["padding", "palette"], []),
     ]
 
     public static func localAttrs(_ tag: String) -> [String]? { elements.first { $0.tag == tag }?.attrs }

@@ -10,6 +10,7 @@
 //!   after the engine returned, on the JNI thread's own stack. So a task's fiber never reaches
 //!   JNI, and `now` reads a native clock. Only `boink_host_work_wake` (a worker thread with a
 //!   normal stack) attaches and calls Java.
+//! - The thread that draws texts has a normal stack too. It attaches at its first call (`threadEnv`).
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("jni_c");
@@ -18,12 +19,19 @@ const anim = @import("anim");
 
 const android = builtin.abi.isAndroid();
 
+/// As in root.zig.
+pub const std_options: std.Options = if (android) .{ .signal_stack_size = null, .allow_stack_tracing = false, .networking = false } else .{};
+
 extern fn malloc(n: usize) ?[*]u8;
 extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
 extern fn abort() noreturn;
 extern fn write(fd: c_int, p: [*]const u8, n: usize) isize;
 extern fn clock_gettime(clk: c_int, ts: *Timespec) c_int;
+extern fn pread64(fd: c_int, p: [*]u8, n: usize, at: i64) isize;
+extern fn close(fd: c_int) c_int;
+extern fn pthread_key_create(key: *c_uint, destroy: ?*const fn (?*anyopaque) callconv(.c) void) c_int;
+extern fn pthread_setspecific(key: c_uint, value: ?*const anyopaque) c_int;
 extern fn __android_log_write(prio: c_int, tag: [*:0]const u8, text: [*:0]const u8) c_int;
 
 const Timespec = extern struct { sec: i64, nsec: i64 };
@@ -32,7 +40,7 @@ const CLOCK_MONOTONIC = 1;
 
 // The callbacks' prototypes are the header's.
 comptime {
-    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_frame_now", "boink_host_storage_write", "boink_host_save", "boink_host_pointer" }) |n| {
+    for (.{ "boink_host_log", "boink_host_now", "boink_host_fatal", "boink_host_http_start", "boink_host_http_cancel", "boink_host_work_wake", "boink_host_frame_now", "boink_host_storage_write", "boink_host_save", "boink_host_pointer", "boink_host_clipboard" }) |n| {
         if (@TypeOf(@field(c, n)) != @TypeOf(@field(@This(), n))) @compileError(n ++ ": not the prototype of boink_engine.h");
     }
     if (@sizeOf(c.boink_op) != 48 or @alignOf(c.boink_op) != 8 or @offsetOf(c.boink_op, "block") != 40) @compileError("op ABI");
@@ -63,6 +71,18 @@ const STORAGE_WRITE = 3;
 const STORAGE_REMOVE = 4;
 const SAVE = 5;
 const POINTER = 6;
+const AUDIO_OPEN = 7;
+const RUMBLE = 8;
+const FOCUS = 9;
+const SOCKET = 10;
+const CLIPBOARD_READ = 11;
+const CLIPBOARD_WRITE = 12;
+comptime {
+    const kinds = [_]u6{ HTTP_START, HTTP_CANCEL, STORAGE_WRITE, STORAGE_REMOVE, SAVE, POINTER, AUDIO_OPEN, RUMBLE, FOCUS, SOCKET, CLIPBOARD_READ, CLIPBOARD_WRITE };
+    var seen: u64 = 0;
+    for (kinds) |k| seen |= 1 << k;
+    if (@popCount(seen) != kinds.len) @compileError("two effect kinds have the same number");
+}
 
 fn dup(p: ?[*]const u8, n: usize) []u8 {
     if (n == 0) return &.{};
@@ -137,6 +157,13 @@ pub export fn boink_host_save(id: u32, name: [*c]const u8, name_len: usize, body
 
 pub export fn boink_host_pointer(what: u32, id: u64) void {
     push(POINTER, (@as(u64, what) << 56) | (id & 0x00ff_ffff_ffff_ffff), &.{}, &.{});
+}
+
+/// Kinds 40 and 41 (core Clipboard): Kotlin's ClipboardManager is not reached from a fiber, so the call is an
+/// effect and Kotlin answers with `clipboardDone` in a turn of its own (status 0: later).
+pub export fn boink_host_clipboard(id: u32, op: u32, text: [*c]const u8, text_len: usize, _: [*c][*c]const u8, _: [*c]usize) u32 {
+    if (op == 1) push(CLIPBOARD_WRITE, id, dup(text, text_len), &.{}) else push(CLIPBOARD_READ, id, &.{}, &.{});
+    return 0;
 }
 
 /// The time of an arrival turn: the clock of `System.nanoTime` and of Choreographer's frame times.
@@ -377,6 +404,14 @@ fn jHttpDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, head: c
     leave(env);
 }
 
+fn jSocket(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, what: c.jint, num: c.jlong, bytes: c.jbyteArray) callconv(.c) void {
+    const b = bytesIn(env, bytes);
+    defer release(b);
+    enter();
+    c.boink_engine_socket(@bitCast(id), @bitCast(what), @bitCast(num), b.ptr, b.len);
+    leave(env);
+}
+
 fn jSaveDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, where: c.jbyteArray) callconv(.c) void {
     if (status < 0 or status > 0xffff) {
         _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a save status is 0 to 65535");
@@ -386,6 +421,18 @@ fn jSaveDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, where: 
     defer release(w);
     enter();
     c.boink_engine_save_done(@bitCast(id), @intCast(status), w.ptr, w.len);
+    leave(env);
+}
+
+fn jClipboardDone(env: [*c]c.JNIEnv, _: c.jclass, id: c.jint, status: c.jint, text: c.jbyteArray) callconv(.c) void {
+    if (status < 0 or status > 0xffff) {
+        _ = env.*.*.ThrowNew.?(env, env.*.*.FindClass.?(env, "java/lang/IllegalArgumentException"), "boink: a clipboard status is 0 to 65535");
+        return;
+    }
+    const t = bytesIn(env, text);
+    defer release(t);
+    enter();
+    c.boink_engine_clipboard_done(@bitCast(id), @intCast(status), t.ptr, t.len);
     leave(env);
 }
 
@@ -436,6 +483,325 @@ fn jGpuSurface(env: [*c]c.JNIEnv, _: c.jclass, name: c.jbyteArray, window: c.jlo
 fn jGpuRelease(_: [*c]c.JNIEnv, _: c.jclass, window: c.jlong) callconv(.c) void {
     if (window == 0 or window_release == null) return;
     window_release.?(@ptrFromInt(@as(usize, @bitCast(window))));
+}
+
+// ---------------------------------------------------------------- the parts of the host (boink_host_parts)
+
+/// The files of the app in the APK, under `assets/app/` (apk.sh). Any thread.
+const Assets = struct {
+    const Manager = opaque {};
+    const Asset = opaque {};
+    /// `AASSET_MODE_RANDOM`.
+    const random = 1;
+    const seek_set = 0;
+    const prefix = "app/";
+
+    /// The functions of libandroid that are used here.
+    const Lib = struct {
+        AAssetManager_fromJava: *const fn ([*c]c.JNIEnv, c.jobject) callconv(.c) ?*Manager,
+        AAssetManager_open: *const fn (*Manager, [*:0]const u8, c_int) callconv(.c) ?*Asset,
+        AAsset_getLength64: *const fn (*Asset) callconv(.c) i64,
+        AAsset_openFileDescriptor64: *const fn (*Asset, *i64, *i64) callconv(.c) c_int,
+        AAsset_seek64: *const fn (*Asset, i64, c_int) callconv(.c) i64,
+        AAsset_read: *const fn (*Asset, *anyopaque, usize) callconv(.c) c_int,
+        AAsset_close: *const fn (*Asset) callconv(.c) void,
+
+        fn load() ?Lib {
+            const h = dlopen("libandroid.so", 2) orelse return null; // RTLD_NOW
+            var found: Lib = undefined;
+            inline for (@typeInfo(Lib).@"struct".field_names) |name| @field(found, name) = @ptrCast(@alignCast(dlsym(h, name) orelse return null));
+            return found;
+        }
+    };
+
+    var lib: Lib = undefined;
+    var manager: *Manager = undefined;
+
+    /// A file that the APK stores without compression has its bytes at `start` of `fd`. Another one
+    /// has one position for all threads, so `lock` is around each read.
+    const File = struct { fd: c_int, start: i64, len: u64, asset: ?*Asset, lock: Lock = .{} };
+
+    fn open(_: ?*anyopaque, path: [*c]const u8, path_len: usize, len: [*c]u64) callconv(.c) ?*anyopaque {
+        var name: [1024:0]u8 = undefined;
+        if (prefix.len + path_len > name.len) return null;
+        @memcpy(name[0..prefix.len], prefix);
+        @memcpy(name[prefix.len..][0..path_len], path[0..path_len]);
+        name[prefix.len + path_len] = 0;
+        const asset = lib.AAssetManager_open(manager, &name, random) orelse return null;
+        const file: *File = @ptrCast(@alignCast(malloc(@sizeOf(File)) orelse {
+            lib.AAsset_close(asset);
+            return null;
+        }));
+        var start: i64 = 0;
+        var size: i64 = 0;
+        const fd = lib.AAsset_openFileDescriptor64(asset, &start, &size);
+        if (fd >= 0) {
+            lib.AAsset_close(asset);
+            file.* = .{ .fd = fd, .start = start, .len = @intCast(size), .asset = null };
+        } else file.* = .{ .fd = -1, .start = 0, .len = @intCast(lib.AAsset_getLength64(asset)), .asset = asset };
+        len.* = file.len;
+        return file;
+    }
+
+    fn read(_: ?*anyopaque, handle: ?*anyopaque, at: u64, out: [*c]u8, n: usize) callconv(.c) u32 {
+        const file: *File = @ptrCast(@alignCast(handle.?));
+        if (at > file.len or n > file.len - at) return 0;
+        var done: usize = 0;
+        const asset = file.asset orelse {
+            while (done < n) {
+                const got = pread64(file.fd, out + done, n - done, file.start + @as(i64, @intCast(at + done)));
+                if (got <= 0) return 0;
+                done += @intCast(got);
+            }
+            return 1;
+        };
+        file.lock.lock();
+        defer file.lock.unlock();
+        if (lib.AAsset_seek64(asset, @intCast(at), seek_set) < 0) return 0;
+        while (done < n) {
+            const got = lib.AAsset_read(asset, out + done, n - done);
+            if (got <= 0) return 0;
+            done += @intCast(got);
+        }
+        return 1;
+    }
+
+    fn close_(_: ?*anyopaque, handle: ?*anyopaque) callconv(.c) void {
+        const file: *File = @ptrCast(@alignCast(handle.?));
+        if (file.asset) |a| lib.AAsset_close(a) else _ = close(file.fd);
+        free(file);
+    }
+};
+
+/// The JNIEnv of a native thread. The thread detaches when it ends.
+fn threadEnv() ?[*c]c.JNIEnv {
+    const v = vm orelse return null;
+    var env: [*c]c.JNIEnv = null;
+    if (v.*.*.GetEnv.?(v, @ptrCast(&env), c.JNI_VERSION_1_6) == c.JNI_OK) return env;
+    if (v.*.*.AttachCurrentThread.?(v, @ptrCast(&env), null) != c.JNI_OK) return null;
+    _ = pthread_setspecific(detach_key, @ptrCast(v));
+    return env;
+}
+
+var detach_key: c_uint = 0;
+
+fn detach(v: ?*anyopaque) callconv(.c) void {
+    const jvm: [*c]c.JavaVM = @ptrCast(@alignCast(v.?));
+    _ = jvm.*.*.DetachCurrentThread.?(jvm);
+}
+
+/// The text engine of Android (TextEngine.kt), on the thread of the engine that draws texts.
+const Text = struct {
+    var m_add: c.jmethodID = null;
+    var m_metrics: c.jmethodID = null;
+    var m_measure: c.jmethodID = null;
+    var m_draw: c.jmethodID = null;
+
+    fn find(env: [*c]c.JNIEnv) bool {
+        inline for (.{ .{ &m_add, "textAdd", "([B[B)Z" }, .{ &m_metrics, "textMetrics", "([BII)J" }, .{ &m_measure, "textMeasure", "([BII[B)F" }, .{ &m_draw, "textDraw", "([BII[BFFLjava/nio/ByteBuffer;II)Z" } }) |m| {
+            m[0].* = env.*.*.GetStaticMethodID.?(env, cls, m[1], m[2]);
+            if (m[0].* == null) return false;
+        }
+        return true;
+    }
+
+    /// One call of Kotlin: its arrays go when it returns, because the thread returns to no Java.
+    const Call = struct {
+        env: [*c]c.JNIEnv,
+
+        fn begin() ?Call {
+            const env = threadEnv() orelse return null;
+            if (env.*.*.PushLocalFrame.?(env, 4) != 0) {
+                env.*.*.ExceptionClear.?(env);
+                return null;
+            }
+            return .{ .env = env };
+        }
+
+        /// False: Kotlin or JNI threw.
+        fn ok(call: Call) bool {
+            const env = call.env;
+            if (env.*.*.ExceptionCheck.?(env) == 0) return true;
+            env.*.*.ExceptionDescribe.?(env);
+            env.*.*.ExceptionClear.?(env);
+            return false;
+        }
+
+        fn end(call: Call) void {
+            _ = call.env.*.*.PopLocalFrame.?(call.env, null);
+        }
+    };
+
+    fn add(family: [*c]const u8, family_len: usize, bytes: [*c]const u8, len: usize) callconv(.c) u32 {
+        const call = Call.begin() orelse return 0;
+        defer call.end();
+        var args = [_]c.jvalue{ .{ .l = bytesOut(call.env, family[0..family_len]) }, .{ .l = bytesOut(call.env, bytes[0..len]) } };
+        if (!call.ok()) return 0;
+        const r = call.env.*.*.CallStaticBooleanMethodA.?(call.env, cls, m_add, &args);
+        return @intFromBool(call.ok() and r != 0);
+    }
+
+    fn metrics(font: [*c]const c.boink_font, ascent: [*c]f32, descent: [*c]f32) callconv(.c) u32 {
+        const call = Call.begin() orelse return 0;
+        defer call.end();
+        const f = font.*;
+        var args = [_]c.jvalue{ .{ .l = bytesOut(call.env, f.family[0..f.family_len]) }, .{ .i = @bitCast(f.weight) }, .{ .i = @bitCast(f.px) } };
+        if (!call.ok()) return 0;
+        // Two floats in one long: the ascent is the high half.
+        const both: u64 = @bitCast(call.env.*.*.CallStaticLongMethodA.?(call.env, cls, m_metrics, &args));
+        if (!call.ok()) return 0;
+        ascent.* = @bitCast(@as(u32, @truncate(both >> 32)));
+        descent.* = @bitCast(@as(u32, @truncate(both)));
+        return 1;
+    }
+
+    fn measure(font: [*c]const c.boink_font, text: [*c]const u8, len: usize, advance: [*c]f32) callconv(.c) u32 {
+        const call = Call.begin() orelse return 0;
+        defer call.end();
+        const f = font.*;
+        var args = [_]c.jvalue{ .{ .l = bytesOut(call.env, f.family[0..f.family_len]) }, .{ .i = @bitCast(f.weight) }, .{ .i = @bitCast(f.px) }, .{ .l = bytesOut(call.env, if (len == 0) &.{} else text[0..len]) } };
+        if (!call.ok()) return 0;
+        const r = call.env.*.*.CallStaticFloatMethodA.?(call.env, cls, m_measure, &args);
+        if (!call.ok()) return 0;
+        advance.* = r;
+        return 1;
+    }
+
+    fn draw(font: [*c]const c.boink_font, text: [*c]const u8, len: usize, x: f32, y: f32, rgba: [*c]u8, w: u32, h: u32) callconv(.c) u32 {
+        const call = Call.begin() orelse return 0;
+        defer call.end();
+        const f = font.*;
+        const pixels = call.env.*.*.NewDirectByteBuffer.?(call.env, rgba, 4 * @as(c.jlong, w) * h);
+        var args = [_]c.jvalue{ .{ .l = bytesOut(call.env, f.family[0..f.family_len]) }, .{ .i = @bitCast(f.weight) }, .{ .i = @bitCast(f.px) }, .{ .l = bytesOut(call.env, if (len == 0) &.{} else text[0..len]) }, .{ .f = x }, .{ .f = y }, .{ .l = pixels }, .{ .i = @bitCast(w) }, .{ .i = @bitCast(h) } };
+        if (!call.ok()) return 0;
+        const r = call.env.*.*.CallStaticBooleanMethodA.?(call.env, cls, m_draw, &args);
+        return @intFromBool(call.ok() and r != 0);
+    }
+};
+
+// These three come inside an entry, so they wait in the queue as the other effects do.
+
+fn audioOpen() callconv(.c) void {
+    push(AUDIO_OPEN, 0, &.{}, &.{});
+}
+
+/// `a` has the pad, the two strengths and the time, 4 bytes each.
+fn rumble(pad: u32, device: u64, low: f32, high: f32, ms: u32) callconv(.c) void {
+    const words = [4]u32{ pad, @bitCast(low), @bitCast(high), ms };
+    push(RUMBLE, device, dup(@ptrCast(&words), @sizeOf(@TypeOf(words))), &.{});
+}
+
+fn focusAction(action: u32) callconv(.c) void {
+    push(FOCUS, action, &.{}, &.{});
+}
+
+/// The id has `what` (BOINK_SOCKET_*) in its high half, `a` is `num` in 8 bytes and `b` the bytes.
+fn socketAsk(id: u32, what: u32, num: u64, bytes: [*c]const u8, len: usize) callconv(.c) void {
+    push(SOCKET, @as(u64, what) << 32 | id, dup(@ptrCast(&num), 8), dup(bytes, len));
+}
+
+/// `pf.WebSocket`. An app that opens one is linked with `boink_use_sockets` as a second name of this function
+/// (platforms/android/apk.sh). In each other app nothing names it, and the linker drops it with the connections of the engine.
+export fn boink_jni_sockets(env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    if (env.*.*.RegisterNatives.?(env, class, &socket_methods, socket_methods.len) != 0) return;
+    c.boink_engine_sockets(&socketAsk);
+}
+
+fn socketGlue() ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void {
+    const Start = ?*const fn (env: [*c]c.JNIEnv, class: c.jclass) callconv(.c) void;
+    var weak = @extern(Start, .{ .name = "boink_use_sockets", .linkage = .weak, .visibility = .hidden });
+    // Volatile, because the optimizer takes an extern for a function that is there.
+    return @as(*volatile Start, &weak).*;
+}
+
+/// Before `start`: the files of `assets` (an AssetManager), the folder of the saves, the text engine.
+/// The engine finds `boink_media_api` and `boink_gpu_api` by its weak references.
+fn jHost(env: [*c]c.JNIEnv, class: c.jclass, assets: c.jobject, saves: c.jbyteArray, sockets: c.jboolean) callconv(.c) void {
+    const s = bytesIn(env, saves);
+    defer release(s);
+    var parts = std.mem.zeroes(c.boink_host_parts);
+    parts.flags = c.BOINK_HOST_PADS;
+    parts.saves = if (s.len > 0) s.ptr else null;
+    parts.saves_len = s.len;
+    parts.audio_open = &audioOpen;
+    parts.rumble = &rumble;
+    parts.focus = &focusAction;
+    const opener: c.boink_opener = .{ .ctx = null, .open = &Assets.open, .read = &Assets.read, .close = &Assets.close_ };
+    if (android and assets != null) if (Assets.Lib.load()) |lib| {
+        Assets.lib = lib;
+        // The native manager lives as long as the Java object.
+        if (lib.AAssetManager_fromJava(env, env.*.*.NewGlobalRef.?(env, assets))) |m| {
+            Assets.manager = m;
+            parts.opener = &opener;
+        }
+    };
+    const text: c.boink_text = .{ .add = &Text.add, .metrics = &Text.metrics, .measure = &Text.measure, .draw = &Text.draw };
+    if (pthread_key_create(&detach_key, &detach) == 0 and Text.find(env)) parts.text = &text else env.*.*.ExceptionClear.?(env);
+    c.boink_engine_host(&parts);
+    if (sockets != 0) if (socketGlue()) |start| start(env, class);
+}
+
+// ---------------------------------------------------------------- input devices and the app's life (main thread, no Roc runs)
+
+/// `boink_engine_input`; a negative time is one that the event does not have.
+fn jInput(_: [*c]c.JNIEnv, _: c.jclass, what: c.jint, id: c.jlong, x: c.jfloat, y: c.jfloat, z: c.jfloat, w: c.jfloat, time: c.jlong) callconv(.c) void {
+    c.boink_engine_input(@bitCast(what), @bitCast(id), x, y, z, w, if (time < 0) std.math.maxInt(u64) else @intCast(time));
+}
+
+fn jSurfacePlace(env: [*c]c.JNIEnv, _: c.jclass, name: c.jbyteArray, x: c.jfloat, y: c.jfloat, w: c.jfloat, h: c.jfloat) callconv(.c) c.jint {
+    const n = bytesIn(env, name);
+    defer release(n);
+    return @bitCast(c.boink_engine_surface_place(n.ptr, n.len, x, y, w, h));
+}
+
+/// Each gamepad has `pad_longs` in `ids` (device, model, event time or -1, then the buttons with the
+/// family in the bits 32 to 39 and the motors in bit 40) and `pad_floats` in `axes` (left x and y,
+/// right x and y, l2, r2).
+fn jPads(env: [*c]c.JNIEnv, _: c.jclass, ids: c.jlongArray, axes: c.jfloatArray, count: c.jint) callconv(.c) void {
+    const pad_longs = 4;
+    const pad_floats = 6;
+    const max_pads = 16;
+    const n: usize = @intCast(std.math.clamp(count, 0, max_pads));
+    var longs: [max_pads * pad_longs]c.jlong = undefined;
+    var floats: [max_pads * pad_floats]c.jfloat = undefined;
+    if (n > 0) {
+        env.*.*.GetLongArrayRegion.?(env, ids, 0, @intCast(n * pad_longs), &longs);
+        env.*.*.GetFloatArrayRegion.?(env, axes, 0, @intCast(n * pad_floats), &floats);
+        if (env.*.*.ExceptionCheck.?(env) != 0) return;
+    }
+    var pads: [max_pads]c.boink_pad = undefined;
+    for (pads[0..n], 0..) |*p, i| {
+        const l = longs[i * pad_longs ..][0..pad_longs];
+        const f = floats[i * pad_floats ..][0..pad_floats];
+        const bits: u64 = @bitCast(l[3]);
+        p.* = .{
+            .device = @bitCast(l[0]),
+            .model = @bitCast(l[1]),
+            .time_ns = if (l[2] < 0) std.math.maxInt(u64) else @intCast(l[2]),
+            .family = @as(u8, @truncate(bits >> 32)),
+            .rumble = @as(u1, @truncate(bits >> 40)),
+            .buttons = @truncate(bits),
+            .left = .{ f[0], f[1] },
+            .right = .{ f[2], f[3] },
+            .l2 = f[4],
+            .r2 = f[5],
+        };
+    }
+    c.boink_engine_pads(&pads, @intCast(n));
+}
+
+fn jKeyLabels(env: [*c]c.JNIEnv, _: c.jclass, text: c.jbyteArray) callconv(.c) void {
+    const t = bytesIn(env, text);
+    defer release(t);
+    c.boink_engine_key_labels(t.ptr, t.len);
+}
+
+fn jApp(env: [*c]c.JNIEnv, _: c.jclass, what: c.jint, ms: c.jint) callconv(.c) c.jint {
+    // A failed save has a log line.
+    enter();
+    const r = c.boink_engine_app(@bitCast(what), @intCast(@max(ms, 0)));
+    leave(env);
+    return @bitCast(r);
 }
 
 // ---------------------------------------------------------------- the frame loop (main thread)
@@ -532,7 +898,7 @@ fn mallocFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void 
     free(memory.ptr);
 }
 
-/// A futex mutex (the one of the DVUI host, `completion.zig`): the jar natives run on any thread.
+/// A futex mutex (the one of hostlib/io/completion.zig): the jar natives run on any thread.
 const Lock = struct {
     state: std.atomic.Value(u32) = .init(0),
 
@@ -688,6 +1054,7 @@ pub const methods = [_]c.JNINativeMethod{
     native("left", "(J)I", &jLeft),
     native("httpDone", "(II[B[B)V", &jHttpDone),
     native("saveDone", "(II[B)V", &jSaveDone),
+    native("clipboardDone", "(II[B)V", &jClipboardDone),
     native("workDone", "()V", &jWorkDone),
     native("lazyRange", "(JIIII)V", &jLazyRange),
     native("lazyPin", "(JIJ)V", &jLazyPin),
@@ -715,10 +1082,18 @@ pub const methods = [_]c.JNINativeMethod{
     native("gpuWindow", "(Ljava/lang/Object;)J", &jGpuWindow),
     native("gpuSurface", "([BJIII)V", &jGpuSurface),
     native("gpuRelease", "(J)V", &jGpuRelease),
+    native("host", "(Ljava/lang/Object;[BZ)V", &jHost),
+    native("input", "(IJFFFFJ)V", &jInput),
+    native("surfacePlace", "([BFFFF)I", &jSurfacePlace),
+    native("pads", "([J[FI)V", &jPads),
+    native("keyLabels", "([B)V", &jKeyLabels),
+    native("app", "(II)I", &jApp),
     native("frameState", "()I", &jFrameState),
     native("frameVsync", "(JJF)V", &jFrameVsync),
     native("frameVisible", "(I)V", &jFrameVisible),
 };
+
+const socket_methods = [_]c.JNINativeMethod{native("socket", "(IIJ[B)V", &jSocket)};
 
 /// The natives of dev mode, registered apart: only the debug host calls them, and a class that
 /// does not declare them (or lost them to R8) still loads the others.

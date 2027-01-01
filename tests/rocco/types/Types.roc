@@ -3,8 +3,9 @@ import core.Frame
 import core.Gpu
 import core.GpuDevice
 import fx.Particles
+import input.Binding
+import input.Bindings
 import input.Mapper
-import input.Source
 import phys.Phys
 import phys.Sim
 import rbgpu.Rg
@@ -32,33 +33,43 @@ Types :: [].{
 # `Controls` as the controls of `Mapper.eval`, through `RoccoInput`.
 Act := [Jump].{
 	index : Act -> U64
-	index = |_| 0
+	index = |_| 8
 }
 
-jump : List(Source.Context(Act))
-jump = [{ name: "play", priority: 0, on: Bool.True, bindings: [Source.bind(Jump, Key(Space), Pressed)] }]
+keys : Bindings(Act)
+keys = Bindings.new([("jump", Jump)], [{ name: "play", modal: False, bindings: [Binding.on(Jump, Key(KeyD))] }])
 
-frame : Frame.Input
-frame = Frame.decode({ fixed: [1, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], events: [], readbacks: [], mail: [] })
+# A frame with KeyD held and pressed, or an arrival turn with nothing. Byte 52 is the turn, and
+# the keys that are down and pressed start at the bytes 56 and 88.
+frame_of : U8, U8 -> Frame.Input
+frame_of = |arrival, key| {
+	fixed = List.repeat(0.U8, 148).map_with_index(|_, i| if (i == 0) 1 else if (i == 52) arrival else if (i == 56 or i == 88) key else 0)
+	Frame.decode({ fixed, events: [], readbacks: [], mail: [] })
+}
 
-expect !Mapper.eval(Mapper.new({}), jump, frame.controls, frame.now_ns).first.pressed(Jump)
+# A vsync turn has the press. An arrival turn after it has the key held and no press.
+expect {
+	first = RoccoInput.actions(Mapper.new({}), keys, frame_of(0, 8))
+	second = RoccoInput.actions(first.mapper, keys, frame_of(7, 0))
+	first.first.pressed(Jump) and second.first.down(Jump) and !second.first.pressed(Jump) and !second.later.pressed(Jump)
+}
 
-expect !RoccoInput.eval(Mapper.new({}), jump, frame).first.pressed(Jump)
-
-# `Frame.Arrivals` as the mail of `Port.take`: only the answer of the port's own tag.
-mail : Frame.Arrivals
-mail = Frame.Arrivals.empty({}).answer({ tag: 5, stamp: 9, bytes: [1, 2, 3, 4] }).answer({ tag: 6, stamp: 9, bytes: [] })
+# `Encoder` as the pen of `Port.send`: a post to the port. `Frame.Arrivals` as the mail of
+# `Port.take`: only the answer to this post, not one of another port or to another stamp.
+batch : List(U8)
+batch = [1, 2, 3, 4]
 
 expect {
-	(_, got) = Port.take(Port.new(5), mail, [], |l, a, m| l.append((a.stamp, a.len, m.u32_at(a.at))))
-	got == [(9, 4, 0x04030201)]
+	(port, pen) = Port.send(Port.new(5), Encoder.new({}), 9, batch)
+	stamp = stamp_of(pen.bytes())
+	mail = Frame.Arrivals.empty({}).answer({ tag: 5, stamp, bytes: batch }).answer({ tag: 6, stamp, bytes: [] }).answer({ tag: 5, stamp: 9, bytes: [] })
+	(_, got) = Port.take(port, mail, [], |l, a, m| l.append((a.stamp, a.len, m.u32_at(a.at))))
+	pen.bytes() == Encoder.new({}).post(5, stamp, batch).bytes() and got == [(9, 4, 0x04030201)]
 }
 
-# `Encoder` as the pen of `Port.send`: a post to the port.
-expect {
-	(_, pen) = Port.send(Port.new(5), Encoder.new({}), 9, [1, 2, 3, 4])
-	pen.bytes() == Encoder.new({}).post(5, 9, [1, 2, 3, 4]).bytes()
-}
+# The stamp of the first post: a U64 after the header of the list, the head of the record and the port.
+stamp_of : List(U8) -> U64
+stamp_of = |bytes| bytes.sublist({ start: 12, len: 8 }).fold_rev(0, |b, n| n.shl_wrap(8).bitwise_or(b.to_u64()))
 
 # The same through `Sim`, as a game calls them: a turn takes the mail and seals into the frame's
 # list.

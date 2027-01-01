@@ -1,0 +1,51 @@
+import Parts
+import own.Own
+import scene.Level
+import scene.Ref
+import scene.Thing
+
+# Each form that an item of a level can have. tests/live/items.py changes it.
+Kind := [Lamp, Crate({ hp : U32 }), Guard({ to : Ref })].{
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+
+size : F32
+size = 0.5
+
+box : F32 -> Thing(Kind)
+box = |s| Thing.prop(Box({ hx: s * size, hy: s, hz: s }))
+
+hut : F32 -> Thing(Kind)
+hut = |w| Thing.new({})
+	Thing.wall(w, 1, 0.1).at(0, 1, w)
+	lamp = Thing.spawn(Kind.Lamp).at(0, 2, 0)
+
+unused : F32
+unused = 1
+
+site : Level(Kind)
+site = Level.new({})
+	Thing.wall(20, 0.5, Own.depth).at(0, -0.5, 0)
+	let far = 9
+	home = hut(3).at(-6, 0, far)
+		box(1).at(1, 1, 1)
+		shelf = Thing.wall(1, 0.1, 0.2).at(0, 1.5, 0)
+			box(0.2).at(0, 0.3, 0)
+	other = hut(2).at(6, 0, far)
+	guard = Thing.spawn(Kind.Guard({ to: &home.lamp })).at(0, 0, 3)
+	box(0.4).at(-7, 0.4, 0).copies(5, (2, 0, 0))
+	for i in 0.U64..<3
+		post = Parts.post(1).at(Parts.step * i.to_f32(), 0, -5)
+			Thing.spawn(Kind.Crate({ hp: 5 })).at(0, 2, 0)
+	if size > 1
+		Thing.wall(1, 1, 1).at(9, 1, 9)
+	else if size > 0.1
+		box(0.7).at(9, 0.7, 9)
+	else
+		box(0.1)
+	box(0.3).at(3, 0.3, 3).is(Kind.Crate({ hp: 2 }))
+
+built : Level.Built(Kind)
+built = site.build()

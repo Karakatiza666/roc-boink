@@ -11,8 +11,8 @@ The DVUI platform has modules for the computer. You import them with `pf`, the n
 | Module | What it does |
 |---|---|
 | `pf.File` | Read, write, list and watch files, and open the system's file chooser |
-| `pf.Process` | Run a program and read its output |
-| `pf.Clipboard` | Read and write the clipboard text |
+| `pf.Process` | Run a program and read its output. Now in [core Process](/docs/boink/system) |
+| `pf.Clipboard` | Read and write the clipboard text. [`core.Clipboard`](/docs/boink/clipboard) does the same on every platform |
 | `pf.Desktop` | Open a file or a URL, send a notification, read an environment variable |
 | `pf.Timer` | `every!`, `debounce!`, a monotonic clock |
 | `pf.Task` | Several things at once: `all!`, `race!`, `timeout!`, `scope!` |

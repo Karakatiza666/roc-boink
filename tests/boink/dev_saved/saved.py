@@ -6,11 +6,11 @@
 #
 # | File | Builds |
 # | --- | --- |
-# | code, a template, a file that a source names | 2: the second one starts after the first |
+# | code, a template, an asset, a file that a source names | 2: the second one starts after the first |
 # | a file that nothing uses | 1 |
 # | www/index.html | 1, and the page has the new text |
 #
-# A file of a plugin: the unit test of `savedSince` in dev.zig.
+# A file of a plugin (`.rocl`) needs the real plugin: tests/live/live.mjs.
 import os, re, shutil, subprocess, sys, threading, urllib.request
 
 boink, work = sys.argv[1:]
@@ -20,6 +20,7 @@ CASES = [
     ("page.css", 2),
     ("chart.js", 2),
     ("data.json", 2),
+    ("assets/ship.png", 2),
     ("notes.txt", 1),
     ("www/index.html", 1),
 ]

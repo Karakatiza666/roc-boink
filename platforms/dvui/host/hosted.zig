@@ -83,6 +83,13 @@ export fn roc_services() callconv(.c) void {
     tasks.servicesOn();
 }
 
+/// `Host.editor!`: `main` has the field `editor`. The only reference to editor.zig.
+export fn roc_editor() callconv(.c) void {
+    enter();
+    defer guard.leaveHost();
+    if (comptime @hasDecl(@import("root"), "use_dvui")) @import("walk.zig").editor = &@import("editor.zig").walkEditor;
+}
+
 export fn roc_cancel_key(block: u64, key: abi.RocStr) callconv(.c) void {
     enter();
     defer guard.leaveHost();

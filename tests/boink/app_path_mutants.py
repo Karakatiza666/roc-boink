@@ -2,11 +2,15 @@
 # boink-test step (build.zig). The commands' use of the file is tests/boink/app_default.
 #
 #   python3 -I tests/boink/app_path_mutants.py tools/zig/zig
-import os, shutil, subprocess, sys
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 muts = [
     ("name: the default is main.roc", 'pub const name = "app.roc";', 'pub const name = "main.roc";'),
-    ("given: the argument is not read", 'if (given) |path| return', 'if (false) if (given) |path| return'),
+    ("given: the argument is not read", 'if (given) |path| return .{', 'if (false) if (given) |path| return .{'),
     ("kind: a directory is an app file", "if (st.kind == .file)", "if (st.kind != .unknown)"),
     ("src: no default in src/", "[_][]const u8{ name, src_name }", "[_][]const u8{name}"),
     ("order: src/app.roc comes first", "[_][]const u8{ name, src_name }", "[_][]const u8{ src_name, name }"),
@@ -21,34 +25,17 @@ def main():
         src = h.read()
     d = os.path.abspath(".tmp/mut/app_path")
     shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d)
+    # app_path.zig imports other files of the compiler.
+    shutil.copytree("zig/boink/src", d)
 
-    def run(text):
+    def test(m, _):
         with open(os.path.join(d, "app_path.zig"), "w", encoding="utf-8") as h:
-            h.write(text)
-        r = subprocess.run([zig, "test", os.path.join(d, "app_path.zig")], capture_output=True, text=True, timeout=120)
-        return r.returncode == 0, r.stdout + r.stderr
+            h.write(mutant.edited(src, m[1], m[2], "app_path.zig") if m else src)
+        return mutant.zig_test([zig, "test", os.path.join(d, "app_path.zig")], 120)
 
-    ok, out = run(src)
-    if not ok:
-        print("the unit tests fail with no mutant:\n" + out[-3000:])
-        return 1
-    killed = 0
-    for what, old, new in muts:
-        if src.count(old) != 1:
-            print("NOT APPLIED -", what)
-            continue
-        passed, out = run(src.replace(old, new))
-        # A kill is a failed test, not a mutant that does not compile.
-        failed = [l for l in out.splitlines() if "FAIL" in l or "failed:" in l]
-        if not passed and failed:
-            killed += 1
-            print("killed -", what, "|", failed[0][:160])
-        else:
-            print("SURVIVED -" if passed else "NOT KILLED BY A TEST -", what, "|", out[-600:])
+    code = mutant.check("app_path.zig", muts, test)
     shutil.rmtree(d)
-    print(f"app_path_mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

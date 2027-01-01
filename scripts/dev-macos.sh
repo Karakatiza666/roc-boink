@@ -144,5 +144,10 @@ grep -q '\[host\] dev: markup [0-9]* is for build' "$log" && bad "the host saw a
 grep -q '^FAIL\|fatal:\|check:' "$log" && bad "the app's log has FAIL lines: $(grep -m3 'FAIL\|fatal:\|check:' "$log")"
 echo "dev-macos ($mode): $(($(date +%s) - t0)) s; boink dev's lines:"
 grep '^boink dev:\|\[host\] dev: ' "$log" | sed 's/^/  /'
+if [ $fails -ne 0 ]; then
+	# A failed build's report (the compiler's, the linker's) is in no line above.
+	echo "dev-macos ($mode): the first 200 lines of the log:"
+	head -n 200 "$log" | sed 's/^/  | /'
+fi
 [ $fails -eq 0 ] && echo "dev-macos ($mode): pass" || echo "dev-macos ($mode): $fails failed (log $log)"
 [ $fails -eq 0 ]

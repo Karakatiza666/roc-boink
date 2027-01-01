@@ -54,12 +54,13 @@ object Wire {
     val SLOT_KINDS = setOf(0, 1, 2, 4, 5, 6, 7, 16, 17)
 
     // The word groups (BOINK_MOBILE_<GROUP>_<NAME>), in header order.
-    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface")
-    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name")
+    val TAG = listOf("column", "row", "list", "form", "text", "button", "text-field", "checkbox", "picker", "image", "progress", "stack", "screen", "bar", "tabs", "tab", "dialog", "scroll", "switch", "slider", "gpu-surface", "overlay")
+    val ATTR_NAMES = listOf("id", "width", "height", "aria-label", "pose", "data-control", "anchor", "spacing", "padding", "align", "palette", "text-style", "color", "variant", "enabled", "submit", "compose-ripple-color", "value", "placeholder", "title", "checked", "choices", "asset", "ios-symbol", "max", "indeterminate", "size", "hidden", "present", "selected", "src", "role", "secure", "keyboard", "lines", "autofill", "min", "step", "name", "fill", "radius")
     val EVENT = listOf("click", "input", "change", "submit", "close")
     val LENGTH = listOf("wrap", "fill", "fixed:", "min:", "max:")
     val HALIGN = listOf("start", "center", "end")
     val VALIGN = listOf("top", "center", "bottom")
+    val ANCHOR_WORDS = listOf("top-start", "top", "top-end", "start", "center", "end", "bottom-start", "bottom", "bottom-end")
     val COLOR = listOf("primary", "on-primary", "surface", "on-surface", "secondary", "error", "outline", "transparent")
     val STYLE_WORDS = listOf("display-large", "headline-medium", "title-large", "body-large", "body-medium", "label-large", "label-small")
     val VARIANT = listOf("filled", "tonal", "outlined", "text", "elevated")
@@ -86,15 +87,15 @@ object Wire {
     const val ANIM_DURATION_MS = 400L
     const val ANIM_DELAY_MS = 0L
 
-    val GLOBALS = listOf("id", "width", "height", "aria-label", "pose")
+    val GLOBALS = listOf("id", "width", "height", "aria-label", "pose", "data-control", "anchor")
     val ANIM_ATTRS = listOf("data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate", "data-boink-play")
 
     // The local attributes and events of each tag (A1-SPEC.md 2.2).
     val ELEMENTS: Map<String, Pair<List<String>, List<String>>> = linkedMapOf(
-        "column" to (listOf("spacing", "padding", "align", "palette") to listOf()),
-        "row" to (listOf("spacing", "padding", "align", "palette") to listOf()),
+        "column" to (listOf("spacing", "padding", "align", "palette", "fill", "radius") to listOf()),
+        "row" to (listOf("spacing", "padding", "align", "palette", "fill", "radius") to listOf()),
         "list" to (listOf("spacing", "padding", "palette") to listOf()),
-        "form" to (listOf("spacing", "padding", "align", "palette") to listOf("submit")),
+        "form" to (listOf("spacing", "padding", "align", "palette", "fill", "radius") to listOf("submit")),
         "text" to (listOf("text-style", "color") to listOf()),
         "button" to (listOf("variant", "enabled", "submit", "compose-ripple-color", "role") to listOf("click")),
         "text-field" to (listOf("value", "placeholder", "enabled", "secure", "keyboard", "lines", "autofill") to listOf("input")),
@@ -108,10 +109,11 @@ object Wire {
         "tabs" to (listOf<String>() to listOf()),
         "tab" to (listOf("title", "selected") to listOf()),
         "dialog" to (listOf("title") to listOf("close")),
-        "scroll" to (listOf("spacing", "padding", "align", "palette") to listOf()),
+        "scroll" to (listOf("spacing", "padding", "align", "palette", "fill", "radius") to listOf()),
         "switch" to (listOf("title", "checked", "enabled") to listOf("change")),
         "slider" to (listOf("value", "min", "max", "step", "enabled") to listOf("input")),
         "gpu-surface" to (listOf("name") to listOf()),
+        "overlay" to (listOf("padding", "palette") to listOf()),
     )
 }
 

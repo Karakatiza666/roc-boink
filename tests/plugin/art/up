@@ -1,0 +1,5 @@
+#!/bin/sh
+# The tool of the plugin `art`: `up IN OUT` writes the text of IN in upper case.
+# It writes a line to the file `runs` of the app for each run (its directory is the copy of the app).
+echo run >> ../../runs
+exec tr a-z A-Z < "$1" > "$2"

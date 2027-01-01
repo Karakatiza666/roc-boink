@@ -7,7 +7,7 @@ import core.Io
 # The groups of tests/spec/gpu.roc on DVUI (the twin of tests/macos/gpu), each a button that writes one line into
 # the log: kinds; hold, stop, probe (a `Task` buffer goes with its task); long, stop-long, after
 # (a cancel during a dispatch); surface (the surface `pic` twice, its size, one frame); textures
-# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 139 to 149).
+# (dimensions, levels, generated mips, Invalid and Unsupported answers, kinds 139 and 148).
 Model : { log : List(Str), kept : List(GpuDevice.Buffer) }
 
 init! : Str, Ctx(Model) => Model
@@ -41,7 +41,8 @@ words = |bytes| {
 	var $out = []
 	var $i = 0
 	while $i + 4 <= bytes.len() {
-		byte = |k| (bytes.get($i + k) ?? 0).to_u32().shl_wrap(8 * k.to_u8_wrap())
+		at = $i
+		byte = |k| (bytes.get(at + k) ?? 0).to_u32().shl_wrap(8 * k.to_u8_wrap())
 		w = byte(0).bitwise_or(byte(1)).bitwise_or(byte(2)).bitwise_or(byte(3))
 		$out = $out.append(w.to_str())
 		$i = $i + 4
@@ -345,7 +346,7 @@ textures! = |io| {
 			_ => "sampler not invalid"
 		}
 	var $missing = []
-	for k in [139, 143, 144, 145, 146, 147, 148, 149] {
+	for k in [139, 148] {
 		match device.op!(k, 0, "", []) {
 			Err(Unsupported(_)) => {}
 			_ => {
@@ -354,7 +355,7 @@ textures! = |io| {
 		}
 	}
 	missing = $missing
-	others = if (missing.is_empty()) "139 to 149 unsupported" else "answered: ${Str.join_with(missing, ",")}"
+	others = if (missing.is_empty()) "139 and 148 unsupported" else "answered: ${Str.join_with(missing, ",")}"
 	Ok("depth target ${depth}; layers ${layers}; ${cube_ok}; volume ${volume}; generated ${generated}; ${indirect_ok}; layers on D2 ${wrong}; depth bytes ${depth_bytes}; r8 storage ${storage}; R32Float mips ${float_mips}; 2 samples ${samples}; ${sampler}; ${others}")
 }
 

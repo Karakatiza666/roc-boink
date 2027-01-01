@@ -62,10 +62,10 @@ check() {
     else
       printf '%s\n' "$o" >&2; echo "FAIL check $f" >&2; fail=1
     fi
-    if [ "$f" = "$ex/app.roc" ]; then tool=("$boink" test --roc="$roc"); else tool=("$roc" test); fi
+    if [ "$f" = "$ex/app.roc" ]; then tool=("$boink" test --no-specs --roc="$roc"); else tool=("$roc" test); fi
     o=$("${tool[@]}" $ROC_LOWER "$f" 2>&1)
-    if printf '%s\n' "$o" | grep -qE '^All \([0-9]+\) tests passed' && ours_clean "$o"; then
-      echo "ok   test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
+    if printf '%s\n' "$o" | grep -qE '^(All \([0-9]+\) tests|1 test) passed' && ours_clean "$o"; then
+      echo "ok   test $f: $(printf '%s\n' "$o" | grep -oE '^(All \([0-9]+\) tests|1 test) passed')"
     else
       printf '%s\n' "$o" >&2; echo "FAIL test $f" >&2; fail=1
     fi

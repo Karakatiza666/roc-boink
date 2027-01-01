@@ -99,6 +99,9 @@ extension Host {
         let ops = boink_engine_ops(&count)
         let arena = boink_engine_arena(&size)
         applying = true
+        #if BOINK_TEST
+        watchedSearches = editingSearches()  // Toolbar.swift
+        #endif
         if count > 0, let ops {
             let records = UnsafeBufferPointer(start: ops, count: count)
             let strings = UnsafeBufferPointer(start: arena, count: arena == nil ? 0 : size)
@@ -139,7 +142,18 @@ extension Host {
             logLine("check: \(text)")
         }
         let laidOut = timed ? Bench.now() : 0
+        #if BOINK_TEST
+        noteSearchFocus("the end of the batch")
+        #endif
         if layout { sync() }
+        #if BOINK_TEST
+        noteSearchFocus("the layout")
+        #endif
+        if layout && menusDirty { syncMenuBar() }
+        #if BOINK_TEST
+        noteSearchFocus("the menu bar")
+        watchedSearches = []
+        #endif
         let done = timed ? Bench.now() : 0
         #if BOINK_TEST
         probe?.apply += laidOut - applied
@@ -188,6 +202,32 @@ extension Host {
             if let i = titles.firstIndex(where: { $0.key == Host.sourceKey(op.block, op.c) }) {
                 titles[i].alive = false
                 titleGone = i
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
+            if regions.removeValue(forKey: Host.sourceKey(op.block, op.c)) != nil {
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
+            if removeFileSub(Host.sourceKey(op.block, op.c)) {
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
+            if let i = clickSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
+                clickSubs.remove(at: i)
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
+            if let i = reopenSubs.firstIndex(of: Host.sourceKey(op.block, op.c)) {
+                reopenSubs.remove(at: i)
                 #if BOINK_TEST
                 fakeClock?.subs -= 1
                 #endif
@@ -301,7 +341,7 @@ extension Host {
         let numbers = text.split(separator: " ").compactMap { Int64($0) }
         guard numbers.count == 8 else { fatal("LAZY: \(text) is not eight numbers") }
         guard let list = node(op.c).parent else { fatal("LAZY: the anchor \(op.c) has no parent") }
-        guard list.name == Host.elementName("list") else { fatal("LAZY: the each is not the only child of a list (it is in \(list.name ?? "a text"))") }
+        guard list.name == Host.elementName("list") || list.name == Host.tilesName else { fatal("LAZY: the each is not the only child of a list or tiles (it is in \(list.name ?? "a text"))") }
         func place(_ n: Int64) -> Int? { n == Int64(noHandle) ? nil : Int(n) }
         list.lazyEach = LazyList(
             block: op.block, slot: op.b, len: Int(op.d), start: Int(numbers[0]), end: Int(numbers[1]),
@@ -311,6 +351,13 @@ extension Host {
     }
 
     // MARK: Structure
+
+    /// An element that takes files stops the app at its mount when the app has grants without
+    /// `Grant.files`. `element` is the schema's name.
+    func requireFilesGrant(_ element: String) {
+        let refused = Array(element.utf8).withUnsafeBufferPointer { boink_engine_element_refused($0.baseAddress, $0.count) }
+        if refused != 0 { fatal("<\(element)> needs Grant.files in the grants of the app") }
+    }
 
     /// CLONE: the nodes `base ..< base + n` of the template's protos, with their static
     /// attributes and listeners; the top-level ones go before node `before` (or last in
@@ -326,6 +373,7 @@ extension Host {
             let n: Node
             switch p.kind {
             case UInt32(BOINK_PROTO_ELEMENT):
+                requireFilesGrant(String(p.name.dropFirst(3)))
                 n = Node(.element(p.name))
                 n.defs = p.defs
                 n.attrs = p.statics
@@ -338,6 +386,14 @@ extension Host {
                 // An anchor (a slot, a derive or an await) or a subscription: no view.
                 n = Node(.comment)
             }
+            if n.name == Host.menuBarName { menusDirty = true }
+            if n.name == Host.popoverName { addPopover(n) }
+            if n.name == Host.toolbarName { addToolbar(n) }
+            if n.name == Host.statusItemName { addStatusItem(n) }
+            if n.name == Host.dockTileName { dockTile.add(n) }
+            if n.name == Host.panesName { addPanes(n) }
+            // The windows of one template element (one `{#each}`) share a tab group (Windows.swift).
+            if n.name == Host.windowName { n.tabGroup = "boink-window-\(op.a)-\(i)" }
             n.id = h
             n.block = op.block
             nodes[h] = n
@@ -411,6 +467,8 @@ extension Host {
     private func remove(_ first: UInt32, _ last: UInt32) {
         let (parent, range) = siblingRange(first, last)
         let gone = Array(parent.children[range])
+        // Before anything goes: the editor still has the text.
+        keepLostTexts(under: gone)
         if let list = parent.view as? ListBox { for n in gone { list.removed(n) } }
         parent.removeChildren(range)
         for n in gone { forget(n) }
@@ -427,8 +485,11 @@ extension Host {
     private func write(_ n: Node, _ index: UInt32, _ name: String, _ value: String?) {
         guard Int(index) < n.defs.count else { fatal("node \(n.id ?? noHandle) has no attribute \(index) (\(name))") }
         if n.attrs[name] == value { return }
+        menusTouched(n)
         if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
+            columnTouched(n)  // Tables.swift: a column has no view; its list's header follows it
+            rowSelectedTouched(n, name)  // Tables.swift: a row's views come when the table shows it
             return
         }
         setAttr(n, name, value)
@@ -442,26 +503,48 @@ extension Host {
         if titleGone != nil || titles.contains(where: { !$0.alive }) {
             titleGone = nil
             titles.removeAll { !$0.alive }
-            window.title = titles.last?.text ?? titleBase
+            showTitle(titles.last?.text ?? titleBase)
         }
         let tops = fresh
         fresh = []
         for top in tops {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
-            // A `hover` has no view: its child's stands in its place (Hover.swift).
+            mountModals(top)
+            // A `hover` has no view: its child's stands in its place (Hover.swift). The implicit
+            // `app` element holds windows as the root does (Windows.swift). Nor has a
+            // `form-row`: its cells are its grid's (Layouts.swift).
             var owner = parent
-            while owner.name == Host.hoverName, let up = owner.parent { owner = up }
-            if owner !== root {
-                guard let view = owner.view, !(view is ListBox) else { continue }
+            while owner.name == Host.hoverName || owner.name == Host.formRowName, let up = owner.parent { owner = up }
+            // A new button or text of a dialog changes its alert.
+            if owner.name == Host.dialogName { markChildren(parent); continue }
+            if owner !== root && owner.name != Host.appName {
+                guard let view = owner.view, !(view is ListBox || view is OutlineBox || view is TilesBox) else { continue }
             }
             build(top)
             markChildren(parent)
         }
+        #if BOINK_TEST
+        noteSearchFocus("the records and views")
+        #endif
+        syncWindows()
+        #if BOINK_TEST
+        noteSearchFocus("the windows")
+        #endif
+        syncPanes()
+        #if BOINK_TEST
+        noteSearchFocus("the panes")
+        #endif
+        syncToolbars()
+        syncStatusItems()
+        dockTile.sync()
+        showEdited()
+        presentLostTexts()
     }
 
     /// Make the views of `n` and the nodes under it that have none, each with its
     /// attributes in their ATTRDEF order. A list's rows are the table's (`realize`).
-    private func build(_ n: Node) {
+    func build(_ n: Node) {
+        if Host.isMenuElement(n) || Host.isDialogPart(n) || Host.isToolbarPart(n) || n.name == Host.dockTileName { return }
         if n.view == nil, n.name != nil {
             makeView(n)
             relayout = true
@@ -470,7 +553,9 @@ extension Host {
             // The table loads its rows from the node tree at the batch's end.
             (n.view as? ListBox)?.cleared()
         }
-        if n.view is ListBox { return }
+        // A list's or an outline's rows are the table's, tiles are the collection's (Tiles.swift),
+        // and a menu button's items are its menu's.
+        if n.view is ListBox || n.view is OutlineBox || n.view is TilesBox || n.name == Host.menuButtonName { return }
         for child in n.children { build(child) }
     }
 
@@ -517,9 +602,20 @@ extension Host {
     /// an `every` source runs on the fake clock, on `advance` (the Linux test host's rule).
     private func subscribe(_ block: UInt64, _ index: UInt32, _ kind: String, _ arg: String) {
         if kind == "media" {
-            // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
-            guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
-            media[Host.sourceKey(block, index)] = ""
+            // `FEATURE\nVALUE...`: the schema checks the feature (prefers-color-scheme, or one of the
+            // accessibility features of Host.mediaWord).
+            let feature = String(arg.split(separator: "\n", maxSplits: 1).first ?? "")
+            guard ["prefers-color-scheme", "prefers-reduced-motion", "prefers-contrast", "prefers-reduced-transparency", "inverted-colors"].contains(feature) else {
+                fatal("media: the feature of \(arg) is not one this host knows")
+            }
+            media[Host.sourceKey(block, index)] = Host.MediaSub(feature: feature, told: "")
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == RegionFormats.subKind {
+            regions[Host.sourceKey(block, index)] = ""
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif
@@ -535,22 +631,46 @@ extension Host {
             #endif
             return
         }
+        if kind == "paste" || kind == "open" {
+            addFileSub(kind, Host.sourceKey(block, index))
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "notification" {
+            // `<boink:notification>`: `drain` gives it the kept clicks (Notify.swift).
+            clickSubs.append(Host.sourceKey(block, index))
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
+        if kind == "window" {
+            // `<boink:window event="reopen">`, the only event (the schema checks): App.swift
+            // fires it (`reopen`).
+            reopenSubs.append(Host.sourceKey(block, index))
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
         if kind == "title" {
             // `<boink:title>`: the window shows the last mounted title; with none, the title it had.
             if titles.isEmpty { titleBase = window.title }
             let entry = (key: Host.sourceKey(block, index), text: arg, alive: true)
             if let i = titleGone { titles[i] = entry } else { titles.append(entry) }
             titleGone = nil
-            window.title = titles.last { $0.alive }?.text ?? titleBase
+            showTitle(titles.last { $0.alive }?.text ?? titleBase)
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif
             return
         }
         if kind == "leave" {
-            // An L3 `View.leave` (RT11): not on macOS yet (0.0.5: windowShouldClose,
-            // applicationShouldTerminate, isDocumentEdited, holding); the template element is
-            // refused by the schema. The host keeps no source for it.
+            // `<boink:leave>` (RT11): the engine counts the mounted guards (engine/nav.zig); the
+            // main window's edited dot (`showEdited`) and its close and Quit read the count
+            // (Windows.swift). The host keeps no source for it.
             #if BOINK_TEST
             fakeClock?.subs += 1
             #endif

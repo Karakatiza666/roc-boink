@@ -612,6 +612,10 @@ pub struct BlitzView {
     pub el: Option<(usize, NodeId)>,
     /// What the element asks for.
     pub attrs: WinAttrs,
+    /// The words of `<boink:status>`: the OS window has the focus, and shows (not minimized
+    /// or covered). Both true with no OS window.
+    pub focused: bool,
+    pub visible: bool,
     /// Ops were applied since the last `take_dirty`.
     dirty: bool,
     /// The dev mode's error overlay (`set_overlay`): an element after `<body>`.
@@ -662,6 +666,20 @@ fn esc_attr(t: &str) -> String {
     esc(t).replace('"', "&quot;")
 }
 
+/// The app's own stylesheets (`shell::app_css`) as the first `<style>` of the head.
+fn add_app_css(doc: &mut HtmlDocument) {
+    let css = crate::shell::app_css();
+    if css.is_empty() {
+        return;
+    }
+    let Some(head) = doc.query_selector("head").ok().flatten() else { return };
+    let mut m = doc.mutate();
+    let style = m.create_element(QualName::new(None, ns!(html), local_name!("style")), vec![]);
+    let text = m.create_text_node(css);
+    m.append_children(style, &[text]);
+    m.append_children(head, &[style]);
+}
+
 /// The document config every host document gets (embedded assets, our shell, the links, the
 /// fonts).
 pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> DocumentConfig {
@@ -690,6 +708,8 @@ impl BlitzView {
     pub fn new(shell: Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> BlitzView {
         let doc = HtmlDocument::from_html("<!DOCTYPE html><html><head></head><body></body></html>", config(&shell, w, h, scale, fonts));
         let body = doc.query_selector("body").ok().flatten().expect("the document has a body");
+        let mut doc = doc;
+        add_app_css(&mut doc);
         BlitzView {
             doc,
             shell,
@@ -700,6 +720,8 @@ impl BlitzView {
             protos: HashMap::new(),
             el: None,
             attrs: WinAttrs { resizable: true, ..Default::default() },
+            focused: true,
+            visible: true,
             dirty: true,
             overlay: None,
             list: None,

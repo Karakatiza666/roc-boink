@@ -1,0 +1,54 @@
+> start
+= TEMPLATE 1 PROTO 11 ATTRDEF 2 HANDLER 2 CLONE 1 TEXT 2 ATTR 1 | views 4 calls 3 blocks 1
+> click button "one"
+= | views 0 calls 0 blocks 1
+> frame 1000
+= TEXT 2 | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4"
+    (button "one")
+    (button "two")
+    (text :id "heard" "turns " "1" ", heard " "left" ".")))
+> frame 1016
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 0
+= | views 0 calls 0 blocks 1
+> click button "two"
+= | views 0 calls 0 blocks 1
+> frame-state
+frame-state: game 1 running 1
+= | views 0 calls 0 blocks 1
+> frame 1032
+= TEXT 2 | views 0 calls 0 blocks 1
+> frame 1048
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4"
+    (button "one")
+    (button "two")
+    (text :id "heard" "turns " "2" ", heard " "left||é b" ".")))
+> frame-visible 0
+= | views 0 calls 0 blocks 1
+> click button "one"
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4"
+    (button "one")
+    (button "two")
+    (text :id "heard" "turns " "2" ", heard " "left||é b" ".")))
+> frame-visible 1
+= | views 0 calls 0 blocks 1
+> frame 1080
+= TEXT 2 | views 0 calls 0 blocks 1
+> dump
+(window
+  (column :spacing "4"
+    (button "one")
+    (button "two")
+    (text :id "heard" "turns " "3" ", heard " "left||é b|left" ".")))

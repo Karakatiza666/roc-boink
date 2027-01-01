@@ -1,0 +1,47 @@
+> host-parts
+> start
+> visible
+visible: yes
+> await-work
+> frames dots 1000 50 6
+frames dots: 6 refreshes, 6 drawables
+> click button "show"
+> dump
+(window
+  (overlay :width "fixed:960" :height "fixed:540" :padding "8 8 8 8"
+    (gpu-surface :id "dots" :name "dots" :width "fill" :height "fill")
+    (box :anchor "top-leading" :fill "rgba:808080:128"
+      (hstack :spacing "8"
+        (text :id "status" "ready")
+        (text :id "shown" "no ship, no shots, audio running")
+        (button "show")))
+    (button :anchor "bottom" "play")))
+> capture dots title 8
+capture dots title: drawn
+> click button "play"
+> frames dots 1300 50 4
+frames dots: 4 refreshes, 4 drawables
+> mac-key 124 up
+> input focus 0 1
+> mac-key 124 down
+> mac-key 49 down
+> frames dots 1500 50 16
+frames dots: 16 refreshes, 16 drawables
+> mac-key 124 up
+> click button "show"
+> dump
+(window
+  (overlay :width "fixed:960" :height "fixed:540" :padding "8 8 8 8"
+    (gpu-surface :id "dots" :name "dots" :width "fill" :height "fill")
+    (box :anchor "top-leading" :fill "rgba:808080:128"
+      (hstack :spacing "8"
+        (text :id "status" "ready")
+        (text :id "shown" "right, shots, audio running")
+        (button "show")))))
+> capture dots play 8
+capture dots play: drawn
+> mac-key 49 up
+> frame-times dots 300
+frame-times dots: all refreshes, drawn
+> capture dots after 8
+capture dots after: drawn

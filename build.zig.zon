@@ -52,11 +52,59 @@
             .hash = "N-V-__8AAKZgKARMtJmCthVNy6bZfH7BQSXQ3x6Oh7fyHMY8",
             .lazy = true,
         },
+        // sha256 41fe9b8a375252e26427d98512499e28e9da8f163d45f28d359c19864a71ce74
+        .wgpu_ios_aarch64 = .{
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-ios-aarch64-release.zip",
+            .hash = "N-V-__8AAPa-igNGRbXcDniL_IPEnJV4ouLu0ooIe-NMiKgy",
+            .lazy = true,
+        },
+        // sha256 fd3c607168571dd059b56b9c644f9746a75d975701babfcb746f28546a74ca2f
+        .wgpu_ios_aarch64_simulator = .{
+            .url = "https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-ios-aarch64-simulator-release.zip",
+            .hash = "N-V-__8AAAodiQOTJvlUXTW_tQNqbejnzu2Aa3rBCTZzcnVi",
+            .lazy = true,
+        },
         // The source at the tag (commit 7c7558d93869a28edadf507c32cd3304a0b29dc9): its Cargo.lock is the
         // crate list of the license text (scripts/wgpu-licenses.py, zig build wgpu-licenses).
         .wgpu_native_src = .{
             .url = "https://github.com/Karakatiza666/wgpu-native/archive/7c7558d93869a28edadf507c32cd3304a0b29dc9.tar.gz",
             .hash = "N-V-__8AAHFeDABci6USlFReVHj3bS2vtGKu0_cPf1IHRZvI",
+            .lazy = true,
+        },
+        // The C decoders of hostlib/media (hostlib/media/PACKS-LICENSES.md, AUDIO-LICENSES.md), for the web platform's
+        // audio.decode.wasm and for libboink_packs and libboink_audio of the native hosts. stb is a commit of its branch `dev`.
+        .stb = .{
+            .url = "https://github.com/nothings/stb/archive/142a31d651b375e93e1c43db82b1c9b49d59c126.tar.gz",
+            .hash = "N-V-__8AAHWSVQBN50M4y88RbCJ3mgp3bOQF-lI35J-VNST7",
+        },
+        .dr_libs = .{
+            .url = "https://github.com/mackron/dr_libs/archive/dfbebc36e7a17a0f9511798c1bd77d96f0e74413.tar.gz",
+            .hash = "N-V-__8AAOM1GwBuN-Hmn39XgJrgp7gWL2F7pQKt-UnM-7OJ",
+        },
+        // libopus 1.6.1, the release file of Xiph.Org (hostlib/opus): the encoder of the tool boink-sound and
+        // the decoder of the apps with Opus sounds. Its SHA-256 is that of SHA256SUMS.txt beside it there.
+        // sha256 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+        .opus = .{
+            .url = "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+            .hash = "N-V-__8AAAmivwH7RvCrZo25NNu0lx2Sw-ogZhmqGXvorlHg",
+            .lazy = true,
+        },
+        // The sound device of libboink_audio on Linux, Windows and Android (hostlib/media/device.c). A
+        // commit of the branch `master`, after the fix of CVE-2026-32837.
+        .miniaudio = .{
+            .url = "https://github.com/mackron/miniaudio/archive/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6.tar.gz",
+            .hash = "N-V-__8AAOYywgAhjsrAElPOjbuG-0yZyujq-XyG4tf353h2",
+            .lazy = true,
+        },
+        // Lazy: the SQLite amalgamation 3.55.0 (public domain), linked by hostlib/sqlite into the hosts
+        // without a system SQLite (the Linux test host, DVUI; design 0010 mac-services 3.9). Only
+        // `zig build hostlib-sqlite-test` and those hosts fetch it. Apple hosts load the system
+        // library instead. SHA3-256 of the zip (sqlite.org/download.html):
+        // d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+        // sha256 c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
+        .sqlite_amalgamation = .{
+            .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+            .hash = "N-V-__8AAPRWtQD9EgYrDke0CIdhKw8pWf9S_s3ljxZ_gzhD",
             .lazy = true,
         },
         // In this repo (no fetch): the TLS record layer of the desktop host's wss://

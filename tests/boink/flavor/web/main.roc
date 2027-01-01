@@ -13,7 +13,7 @@ platform ""
 		# it with ./law/release/main.roc (scripts/roc-build-app.sh).
 		law: "./law/check/main.roc",
 		# The Roc nightly that this release is built and tested with.
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
 		# and the rest). Apps that name `Ws.*` types add the same URL.
 		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.9/6x7K92Jb2rHE9oVei1DSqTwfjNm9UBwzF2ewEkpBKH62.tar.zst",
@@ -30,6 +30,7 @@ platform ""
 		"roc_job": job_for_host,
 		"roc_keep_load": keep_load_for_host,
 		"roc_keep_save": keep_save_for_host,
+		"roc_keep_text": keep_text_for_host,
 		"roc_kernel": kernel_for_host,
 		"roc_render": render_for_host,
 		"roc_render_page": page_for_host,
@@ -58,7 +59,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_list", "stat_keys", "keep_save", "keep_put", "keep_status", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "fork_run", "lane_run", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_list", "stat_keys", "keep_save", "keep_put", "keep_status", "keep_text", "render_page", "anchor_places", "start", "dispatch", "run_job", "service", "fork_run", "lane_run", "render_static", "fire", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left", "frame", "anchor_kinds", "lazy_range", "lazy_pin", "lazy_find"],
 		},
 	}
 
@@ -207,6 +208,10 @@ keep_load_for_host = |text, b|
 		Ok(keep) => (keep.load)(text, Box.unbox(b)).map_ok(|m| Box.box(m))
 		Err(MissingField) => Err("no keep")
 	}
+
+# The model as text, for `boink ask APP state`.
+keep_text_for_host : Box(Model) -> Str
+keep_text_for_host = |b| Str.inspect(Box.unbox(b))
 
 # A job of `main.jobs` by name (`core.Worker`, kinds 140 to 142), in a lane's kept instance
 # (www/jobs.js), which never ran `roc_init`. The message is the name, a 0 byte and the input; the

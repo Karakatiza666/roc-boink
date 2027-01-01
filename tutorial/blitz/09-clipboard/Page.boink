@@ -21,6 +21,7 @@ open! = |io, status| {
 	match Desktop.open!(io, "https://www.roc-lang.org") {
 		Ok({}) => status.write!(|_| "Opened the page")
 		Err(OpenFailed(why)) => status.write!(|_| "Cannot open the page: ${why}")
+		Err(NotGranted) => status.write!(|_| "Cannot open the page: not granted")
 		Err(Canceled) => {}
 	}
 	Ok({})

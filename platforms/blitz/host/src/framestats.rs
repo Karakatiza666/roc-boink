@@ -12,11 +12,15 @@ pub const COPY_NAMES: [&str; 4] = ["list_bytes", "list_copied", "raw_bytes", "ra
 
 /// The report op of `FrameStats` (core `Frame.decode`).
 const REPORT_OP: u32 = 0x8008;
-const REPORT_LEN: u32 = 16;
+const REPORT_LEN: u32 = 28;
 
 pub struct Stats {
     n: [u32; 12],
-    last: [u32; 3],
+    /// The allocations, the bytes, whether the list moved and the largest request of the last
+    /// turn.
+    last: [u32; 4],
+    /// The time of the last `roc_frame`, ns.
+    cpu_ns: u64,
     ran: bool,
     ptr: usize,
     cap: usize,
@@ -25,7 +29,7 @@ pub struct Stats {
 
 impl Stats {
     const fn new() -> Self {
-        Stats { n: [0; 12], last: [0; 3], ran: false, ptr: 0, cap: 0, copies: [0; 4] }
+        Stats { n: [0; 12], last: [0; 4], cpu_ns: 0, ran: false, ptr: 0, cap: 0, copies: [0; 4] }
     }
 
     fn add(&mut self, k: usize, by: u32) {
@@ -70,7 +74,8 @@ impl Stats {
             if events.is_empty() {
                 events.extend_from_slice(&1u32.to_le_bytes());
             }
-            for w in [REPORT_OP | (REPORT_LEN / 4) << 16, self.last[0], self.last[1], self.last[2]] {
+            let [allocs, bytes, moved, largest] = self.last;
+            for w in [REPORT_OP | (REPORT_LEN / 4) << 16, allocs, bytes, moved, largest, self.cpu_ns as u32, (self.cpu_ns >> 32) as u32] {
                 events.extend_from_slice(&w.to_le_bytes());
             }
         }
@@ -99,7 +104,7 @@ impl Stats {
         self.n[7] = self.n[7].max(b);
         let big = if allocs == 0 { 0 } else { largest as u32 };
         self.n[11] = self.n[11].max(big);
-        self.last = [a, b, u32::from(moved)];
+        self.last = [a, b, u32::from(moved), big];
         self.ran = true;
     }
 }
@@ -116,14 +121,24 @@ fn with<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
 
 /// game.rs, before `roc_frame`: the turn's `readbacks` and `events` (the report goes onto it).
 pub fn given(arrival: bool, readbacks: &[u8], events: &mut Vec<u8>) {
-    crate::roc::LARGEST.store(0, std::sync::atomic::Ordering::Relaxed);
     with(|s| s.given(arrival, readbacks, events));
+}
+
+/// game.rs, right before `roc_frame`: the largest request counts from here, as the allocations
+/// and bytes do. The host's copies of the turn's lists into Roc blocks come before it.
+pub fn starts() {
+    crate::roc::LARGEST.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// game.rs, after `roc_frame`.
 pub fn done(allocs: u64, bytes: u64, len: usize, ptr: usize, cap: usize, holders: isize) {
     let largest = crate::roc::LARGEST.load(std::sync::atomic::Ordering::Relaxed);
     with(|s| s.done(allocs, bytes, largest, len, ptr, cap, holders));
+}
+
+/// game.rs: the time of the last `roc_frame`.
+pub fn timed(ns: u64) {
+    with(|s| s.cpu_ns = ns);
 }
 
 /// The turn was followed by a labeled refresh of the view.
@@ -166,9 +181,10 @@ mod tests {
         // No report before the first turn.
         assert_eq!(events.len(), 16);
         s.done(3, 40, 24, 8, 100, 16, 2);
+        s.cpu_ns = 5 << 32 | 6;
         let mut none = Vec::new();
         s.given(true, &[], &mut none);
-        assert_eq!(none, [1, 0, 0, 0, 0x08, 0x80, 4, 0, 3, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(none, [1, 0, 0, 0, 0x08, 0x80, 7, 0, 3, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 6, 0, 0, 0, 5, 0, 0, 0]);
         s.done(2, 90, 90, 8, 200, 16, 3);
         s.given(false, &[], &mut Vec::new());
         s.done(1, 1, 1, 0, 0, 0, 0);

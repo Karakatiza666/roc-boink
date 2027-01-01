@@ -1,0 +1,4 @@
+description = "What a Boink package does only in boink dev, at no cost to a release build"
+tags = ["boink", "dev", "reload"]
+license = "UPL-1.0"
+docs = "https://github.com/Karakatiza666/roc-boink/tree/master/packages/devmode"

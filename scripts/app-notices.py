@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NOTICES.md of a platform: the license texts of the code that each app of the platform has in it.
-`boink build`, apk.sh and ios.sh put the file into each app as `licenses/boink.md`. wgpu-native, which
-only some apps have, has a file of its own beside it.
+`boink build`, apk.sh and ios.sh put the file into each app as `licenses/boink.md`. The libraries that
+only some apps have (asset packs, sounds, wgpu-native) have files of their own beside it.
 
     app-notices.py --write                  write platforms/P/NOTICES.md for each P of COMMITTED
     app-notices.py --check                  write nothing, fail when one of these files differs

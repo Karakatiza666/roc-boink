@@ -20,6 +20,7 @@ class WireTest {
         assertEquals(Wire.LENGTH, group("LENGTH"))
         assertEquals(Wire.HALIGN, group("HALIGN"))
         assertEquals(Wire.VALIGN, group("VALIGN"))
+        assertEquals(Wire.ANCHOR_WORDS, group("ANCHOR"))
         assertEquals(Wire.COLOR, group("COLOR"))
         assertEquals(Wire.STYLE_WORDS, group("STYLE"))
         assertEquals(Wire.VARIANT, group("VARIANT"))

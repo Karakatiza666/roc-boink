@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The ELF gate of libboink_app.so (experiments/skip-cross-compile PLAN.md A8, risks 3, 7, 8).
 
-  elf_gate.py SO ABI NDK API [--nobti] [--app APP_A --engine ENGINE_A] [--stripped ROOT]
+  elf_gate.py SO ABI NDK API [--app APP_A] [--stripped ROOT] [--times]
 
 SO is the NDK clang link of scripts/android-apk.sh. The checks:
   1. ELF64, DYN, the machine of ABI, SONAME libboink_app.so, no RPATH or RUNPATH;
@@ -10,11 +10,11 @@ SO is the NDK clang link of scripts/android-apk.sh. The checks:
   4. the exports (.dynsym, defined, global or weak) are exactly JNI_OnLoad (libboink_app.map);
   5. no text relocation (no TEXTREL tag or flag);
   6. each PT_LOAD has p_align 16 KiB or more (16 KiB pages; the Pixel 8 Pro has 4 KiB pages);
-  7. arm64-v8a: the BTI property. --nobti (TODO(bti), https://github.com/roc-lang/roc/issues/13939):
-     the .so has none, the app archive has none (the cause), the engine archive has it;
-     without --nobti the .so must have it;
+  7. arm64-v8a: the BTI property, which the link gives only when each object has it;
   8. with --app: no dev mode (A6): no `roc_dev`, `dev.on` or `dev.onTerm` (the SIGTERM handler);
-  9. with --stripped ROOT: no .symtab, no .debug_* section, and no build path (ROOT, $HOME).
+  9. with --app: the connections of `pf.WebSocket` exactly when APP_A opens one;
+  10. the report of frame times (libboink_times) exactly with --times;
+  11. with --stripped ROOT: no .symtab, no .debug_* section, and no build path (ROOT, $HOME).
 Exit 1 with a message for each problem."""
 import os, re, subprocess, sys
 
@@ -22,6 +22,10 @@ NEEDED = ["libc.so", "libdl.so", "liblog.so", "libm.so"]
 EXPORTS = {"JNI_OnLoad"}
 MACHINE = {"arm64-v8a": ("AArch64", "aarch64-linux-android"), "x86_64": ("Advanced Micro Devices X86-64", "x86_64-linux-android")}
 DEV = {"roc_dev", "dev.on", "dev.onTerm"}
+SOCKET_MARK = b"boink:pf.WebSocket.connect!"
+SOCKET_NAME = re.compile(r"boink_engine_socket|boink_jni_socket|tasks\.(sockets?[A-Z]|openSockets)|sockets\.|jni\.(jSocket|socketAsk|socket_methods)")
+TIMES_TEXT = b" turns/s, skipped "
+SOCKET_TEXT = b"another task waits for this connection"
 
 
 def tool(ndk, name, *args):
@@ -48,9 +52,9 @@ def main():
         sys.exit(__doc__)
     so, abi, ndk, api = a[:4]
     opts = a[4:]
-    nobti = "--nobti" in opts
+    has_times = "--times" in opts
     val = lambda k: opts[opts.index(k) + 1] if k in opts else None
-    app, engine, root = val("--app"), val("--engine"), val("--stripped")
+    app, root = val("--app"), val("--stripped")
     if abi not in MACHINE:
         sys.exit(f"elf_gate.py: unknown ABI {abi}")
     machine, triple = MACHINE[abi]
@@ -96,20 +100,22 @@ def main():
     if outside:
         bad.append(f"undefined names outside bionic API {api}: {outside[:20]}")
     # BTI (risk 8).
-    if abi == "arm64-v8a":
-        if nobti:
-            if has_bti(ndk, so):
-                bad.append("the BTI property is there: the --nobti exemption is stale (remove it, TODO(bti))")
-            if app and has_bti(ndk, app):
-                bad.append("the app archive has BTI: the --nobti exemption is stale")
-            if engine and not has_bti(ndk, engine):
-                bad.append("the engine archive has no BTI property (Zig code must keep its landing pads)")
-        elif not has_bti(ndk, so):
-            bad.append("no BTI property")
+    if abi == "arm64-v8a" and not has_bti(ndk, so):
+        bad.append("no BTI property")
     if app:
         dev = DEV & nm_names(ndk, so)
         if dev:
             bad.append(f"dev mode is linked in: {sorted(dev)} (the APK is a production build, A6)")
+        # Only functions: LLVM merges small variables on arm64, so the 72 bytes of `tasks.sockets` and its two pointers stay.
+        data = open(so, "rb").read()
+        names = sorted(n for n in nm_names(ndk, so) if SOCKET_NAME.search(n))
+        opens = SOCKET_MARK in open(app, "rb").read()
+        if opens and not (names and SOCKET_TEXT in data):
+            bad.append(f"the app opens a WebSocket, and its connections are not linked in: {names}")
+        if not opens and (names or SOCKET_TEXT in data):
+            bad.append(f"no WebSocket in the app, but in the library: {names}, text {SOCKET_TEXT in data}")
+    if (TIMES_TEXT in open(so, "rb").read()) != has_times:
+        bad.append("no report of frame times" if has_times else "a report of frame times that the build did not ask for")
     if root:
         sections = tool(ndk, "llvm-readelf", "-S", "-W", so)
         if re.search(r"\]\s+(\.symtab|\.debug_\w+)\s", sections):
@@ -123,7 +129,7 @@ def main():
     if bad:
         sys.exit(1)
     kind = "stripped" if root else "linked"
-    print(f"[android-apk] elf {abi} {kind}: {os.path.getsize(so)} B, NEEDED {' '.join(needed)}, {len(undef)} names from bionic, exports JNI_OnLoad, p_align >= 16 KiB, BTI {'exempt (TODO(bti))' if nobti else 'on' if abi == 'arm64-v8a' else 'n/a'}")
+    print(f"[android-apk] elf {abi} {kind}: {os.path.getsize(so)} B, NEEDED {' '.join(needed)}, {len(undef)} names from bionic, exports JNI_OnLoad, p_align >= 16 KiB, BTI {'on' if abi == 'arm64-v8a' else 'n/a'}")
 
 
 main()

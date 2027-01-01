@@ -26,7 +26,9 @@
 //   131 texture: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
 //       DEPTH\tSAMPLES\tGENERATE" (tags by their Roc names), `body` the bytes of 6.4: levels, slices,
 //       tight rows. core checks the wrong values (9); 3 for a format, usage or sample count that
-//       WebGPU core does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
+//       the device does not give, bytes in a depth format, GENERATE on a format with no CPU mips.
+//       With a tenth field "SURFACE SCALE" the texture follows the surface. Then `num` is 0 and
+//       `text` of the answer is "W\tH". A resize of the surface replaces the texture and keeps its id.
 //   132 to 135 (sampler, Target surface, render pipeline, bind group): render.js (the page's
 //   add-on `render`); 136 command list, 137 limits and the frame loop of an app with a `game` (0,
 //   from runtime.js), 138 wait for a sent list: game.js (the add-on `game`). Both on this table.
@@ -84,8 +86,14 @@ function bindCache() {
   return c;
 }
 
-// The default view of the texture of handle `x`, made once for its texture.
-const view = (x) => (x.view ??= x.obj.createView());
+// The view of handle `x` for a kernel, made once for its texture. It has the dimension that the app
+// declared (`x.dim`). The default dimension of WebGPU depends on the count of layers: it is `2d` for
+// an array of one layer.
+const view = (x) => (x.view ??= x.obj.createView({ dimension: x.dim }));
+
+// The dimension of that view. WGSL has no storage cube, so a cube that a kernel writes is an array
+// of its faces.
+const viewDimension = (dim, layers, storage) => ({ D2: '2d', D2Array: '2d-array', D3: '3d' })[dim] ?? (storage ? '2d-array' : layers > 1 ? 'cube-array' : 'cube');
 
 export function gpu(files, prefix, root, module, signal, addon) {
   // The device (a promise of the GPUDevice, or of an answer when there is none), its loss.
@@ -130,8 +138,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
     if (!a) return [6, 'WebGPU: no adapter'];
     // The adapter's buffer limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
     const { maxBufferSize, maxStorageBufferBindingSize } = a.limits;
-    // Timestamps, where the adapter has them, give `wait!` the GPU time of a list.
-    const requiredFeatures = a.features.has('timestamp-query') ? ['timestamp-query'] : [];
+    // `wait!` and `time_sections` need the timestamps. `Render.caps!` tells the app of the others.
+    const requiredFeatures = ['timestamp-query', 'texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', 'rg11b10ufloat-renderable'].filter((f) => a.features.has(f));
     const d = await a.requestDevice({ requiredFeatures, requiredLimits: { maxBufferSize, maxStorageBufferBindingSize } });
     // The adapter for kind 120's `text` (GPUAdapterInfo; native hosts give theirs too).
     const i = a.info || {};
@@ -148,26 +156,11 @@ export function gpu(files, prefix, root, module, signal, addon) {
     return d;
   }
 
-  // Run `f(device)` in a validation and out-of-memory error scope: its answer, or 9 or 8.
-  async function scoped(d, f) {
-    d.pushErrorScope('out-of-memory');
-    d.pushErrorScope('validation');
-    let r;
-    try {
-      r = await f(d);
-    } catch (e) {
-      r = [9, msg(e)];
-    }
-    const v = await d.popErrorScope();
-    const m = await d.popErrorScope();
-    if (m) return [8, m.message];
-    if (v) return [9, v.message];
-    return r;
-  }
-
   // A new handle `x` with owner text `o`; a task owner frees it at the end of the task's scope.
-  function add(x, o, task) {
-    const id = next++;
+  // A pipeline and a surface take their number with `reserve` before the first wait, so the
+  // numbers follow the order of the calls and not of what is ready first: a tape needs that.
+  const reserve = () => next++;
+  function add(x, o, task, id = reserve()) {
     h.set(id, x);
     x.id = id;
     x.owner = o.split(' ')[0];
@@ -209,7 +202,8 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   const BUF = [1, 2, 4, 8, 16, 32, 64].map((b, i) => [b, ['STORAGE', 'UNIFORM', 'VERTEX', 'INDEX', 'COPY_SRC', 'COPY_DST', 'INDIRECT'][i]]);
-  const TEX = [1, 2, 4, 8, 16].map((b, i) => [b, ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT', 'COPY_SRC', 'COPY_DST'][i]]);
+  // An older browser has no `TRANSIENT_ATTACHMENT`: the texture is then an ordinary target.
+  const TEX = [1, 2, 4, 8, 16, 32].map((b, i) => [b, ['TEXTURE_BINDING', 'STORAGE_BINDING', 'RENDER_ATTACHMENT', 'COPY_SRC', 'COPY_DST', 'TRANSIENT_ATTACHMENT'][i]]);
   const bits = (n, table, flags) => table.reduce((u, [b, name]) => (n & b ? u | flags[name] : u), 0);
   const pad4 = (n) => Math.ceil(n / 4) * 4;
 
@@ -230,36 +224,67 @@ export function gpu(files, prefix, root, module, signal, addon) {
     }
     s.w = w;
     s.h = hh;
-    // A new texture under the same id: a new generation, and no old view or bind group.
-    s.gen = (s.gen ?? 0) + 1;
-    s.view = null;
-    if (old) bcache.drop(s.id);
+    if (old) remade(s);
+    fit(s);
   }
 
-  async function surface(d, name, task, ac) {
+  // Handle `x` has a new texture and the same id. A new generation gives the bind groups of game.js
+  // a new key, and render.js makes its bind groups again (`obj` null).
+  function remade(x) {
+    x.gen = (x.gen ?? 0) + 1;
+    x.view = x.drawn = null;
+    bcache.drop(x.id);
+    for (const g of h.values()) if (g.kind === 'group' && g.uses.includes(x)) g.obj = null;
+  }
+
+  // Replace the textures that follow surface `s`, which has a new size.
+  function fit(s) {
+    for (const x of s.owned.map((id) => h.get(id))) {
+      if (!x?.make) continue;
+      const [w, hh] = followed(s, x.scale);
+      if (w === x.obj.width && hh === x.obj.height) continue;
+      x.obj.destroy();
+      x.obj = x.make(w, hh);
+      remade(x);
+    }
+  }
+
+  // Kind 128, and kind 133 of render.js: the surface of the canvas `name`, once it is laid out.
+  // `t` is the format of a Target surface. Its canvas is the target of a pass, so it has no storage
+  // texture. A Storage surface has no `t`.
+  async function surface(d, name, ac, t) {
     if (names.has(name)) {
       const s = h.get(names.get(name));
-      if (s.t) return [9, 'Target surface'];
-      return [200, `${s.w}\t${s.h}`, undefined, names.get(name)];
+      if (s.t && !t) return [9, 'Target surface'];
+      if (t && !s.t) return [9, `"${name}" is a Storage surface`];
+      return shown(s);
     }
+    const id = reserve();
     const find = () => root.querySelector(`canvas[data-gpu="${CSS.escape(name)}"]`);
     if (!(await until(() => find()?.clientWidth > 0 && find().clientHeight > 0, ac))) return [2];
-    if (names.has(name)) return surface(d, name, task, ac);
+    if (names.has(name)) return surface(d, name, ac, t);
     const canvas = find();
     const ctx = canvas.getContext('webgpu');
     if (!ctx) return [9, `the canvas "${name}" has another context`];
-    ctx.configure({ device: d, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+    ctx.configure({ device: d, format: t ?? 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | (t ? 0 : GPUTextureUsage.COPY_DST), alphaMode: 'opaque' });
+    const pixels = (n) => Math.max(1, Math.round(n * devicePixelRatio));
+    const s = { kind: 'surface', name, canvas, ctx, t, obj: null, w: 0, h: 0, waiters: [], owned: [] };
+    const size = (w, hh) => {
+      if (!t) return sizeTexture(d, s, w, hh);
+      [s.w, s.h] = [w, hh];
+      fit(s);
+    };
     const r = canvas.getBoundingClientRect();
-    const s = { kind: 'surface', name, canvas, ctx, obj: null, w: 0, h: 0, waiters: [], owned: [] };
-    sizeTexture(d, s, Math.max(1, Math.round(r.width * devicePixelRatio)), Math.max(1, Math.round(r.height * devicePixelRatio)));
+    size(pixels(r.width), pixels(r.height));
+    if (t) [canvas.width, canvas.height] = [s.w, s.h];
     // The size in device pixels; a new size makes a new texture, wakes `resized!` and runs an idle
     // frame loop of this surface.
     s.ro = new ResizeObserver(([e]) => {
       const b = e.devicePixelContentBoxSize?.[0];
-      const w = Math.max(1, b ? b.inlineSize : Math.round(e.contentRect.width * devicePixelRatio));
-      const hh = Math.max(1, b ? b.blockSize : Math.round(e.contentRect.height * devicePixelRatio));
-      if (h.get(id) !== s || (w === s.w && hh === s.h)) return;
-      sizeTexture(d, s, w, hh);
+      const w = b ? Math.max(1, b.inlineSize) : pixels(e.contentRect.width);
+      const hh = b ? Math.max(1, b.blockSize) : pixels(e.contentRect.height);
+      if (h.get(s.id) !== s || (w === s.w && hh === s.h)) return;
+      size(w, hh);
       for (const f of s.waiters.splice(0)) f();
       root[Symbol.for('boink.services')]?.sized?.(name);
     });
@@ -268,15 +293,15 @@ export function gpu(files, prefix, root, module, signal, addon) {
     } catch {
       s.ro.observe(canvas);
     }
-    const id = add(s, 'app');
-    names.set(name, id);
+    names.set(name, add(s, 'app', undefined, id));
     // A surface whose element goes is freed, with what it owns.
     watch ??= new MutationObserver(() => {
       for (const [, sid] of names) if (!h.get(sid).canvas.isConnected) free(sid);
     });
     watch.observe(root, { childList: true, subtree: true });
-    return [200, `${s.w}\t${s.h}`, undefined, id];
+    return shown(s);
   }
+  const shown = (s) => [200, [s.w, s.h, s.t].filter(Boolean).join('\t'), undefined, s.id];
 
   async function pipeline(d, contract, source, layout) {
     if (contract !== 1) return [9, `kernel contract ${contract}: not 1`];
@@ -285,13 +310,14 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // The key is the whole layout (entry, workgroup, bindings) and the source.
     const key = `${text}\0${source}`;
     if (cache.has(key)) return [200, '', undefined, cache.get(key)];
+    const id = reserve();
     return scoped(d, async () => {
       const module = d.createShaderModule({ code: source });
       const errs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
       if (errs.length) return [9, errs.map((m) => `${m.lineNum}:${m.linePos}: ${m.message}`).join('\n')];
       const obj = await d.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: entry } });
       const binds = lines.filter(Boolean).map((l) => l.split(' ')).map(([slot, access, stride]) => ({ slot: +slot, access, stride: +stride }));
-      const id = add({ kind: 'pipeline', obj, key, wg: +wg || 1, binds }, 'app');
+      add({ kind: 'pipeline', obj, key, wg: +wg || 1, binds }, 'app', undefined, id);
       cache.set(key, id);
       return [200, '', undefined, id];
     });
@@ -379,13 +405,20 @@ export function gpu(files, prefix, root, module, signal, addon) {
   }
 
   function texture(d, num, text, body, task) {
-    const [name, usage, mipText, o, dim, ...counts] = text.split('\t');
-    const [mips, layers, depth, samples, generate] = [mipText, ...counts].map(Number);
-    const w = Math.floor(num / 2 ** 32);
-    const hh = num % 2 ** 32;
-    const f = FORMATS[name];
+    const [name, usage, mipText, o, dim, ...rest] = text.split('\t');
+    const follow = rest[4]?.split(' ').map(Number);
+    const s = follow && get(follow[0], 'surface');
+    if (follow && !s) return stale(follow[0]);
+    if (follow && !(follow[1] > 0)) return [9, `scale ${follow[1]}`];
+    const [mips, layers, depth, samples, generate] = [mipText, ...rest.slice(0, 4)].map(Number);
+    const [w, hh] = follow ? followed(s, follow[1]) : [Math.floor(num / 2 ** 32), num % 2 ** 32];
+    const screen = name === 'Screen' && follow && Object.values(FORMATS).find(([f]) => f === (s.t ?? 'rgba8unorm'));
+    const f = screen || FORMATS[name];
     if (!f || ![mips, layers, depth, samples].every((n) => n >= 1) || !['D2', 'D2Array', 'Cube', 'D3'].includes(dim)) return [9, `texture ${text}`];
-    const [format, px, can] = f;
+    const [format, px, can, feature] = f;
+    const block = feature?.startsWith('texture') ? 4 : 1;
+    if (block > 1 && (!d.features.has(feature) || +usage & 6 || dim === 'D3')) return [3, `a ${name} texture: not on this device`];
+    if (name === 'Rg11b10Float' && (+usage & 4 || samples > 1) && !d.features.has(feature)) return [3, 'a Rg11b10Float target: not on this device'];
     if (body.length && !px) return [3, `${name}: no initial data`];
     if (+usage & 2 && !can.includes('s')) return [3, `a ${name} storage texture: not in WebGPU core`];
     if (samples > 1 && (samples !== 4 || !can.includes('m'))) return [3, `${samples} samples of ${name}: WebGPU core has 1 or 4`];
@@ -393,39 +426,51 @@ export function gpu(files, prefix, root, module, signal, addon) {
     // Slices at level i: the layers, 6 a cube, or the depth of the level (D3).
     const slices = (i) => (dim === 'D3' ? lv(depth, i) : dim === 'D2' ? 1 : dim === 'Cube' ? 6 * layers : layers);
     const sent = generate ? 1 : mips;
+    // The texels (or the blocks of a compressed format) on a side of `n` texels at level i.
+    const units = (n, i) => Math.ceil(lv(n, i) / block);
+    const bytes = (i) => units(w, i) * units(hh, i) * slices(i) * px;
     let len = 0;
-    for (let i = 0; i < sent; i++) len += lv(w, i) * lv(hh, i) * slices(i) * px;
+    for (let i = 0; i < sent; i++) len += bytes(i);
     if (body.length && body.length !== len) return [9, `${body.length} bytes for a ${name} texture of ${len} bytes`];
-    const obj = d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
+    const make = (w, hh) => d.createTexture({ size: [w, hh, slices(0)], dimension: dim === 'D3' ? '3d' : '2d', format, mipLevelCount: mips, sampleCount: samples, usage: bits(+usage, TEX, GPUTextureUsage) | (body.length ? GPUTextureUsage.COPY_DST : 0) });
+    const obj = make(w, hh);
+    const kernelDim = viewDimension(dim, layers, +usage & 2);
     const levels = [];
     if (body.length) {
       let off = 0;
       for (let i = 0; i < sent; i++) {
-        const n = lv(w, i) * lv(hh, i) * slices(i) * px;
-        levels.push(body.subarray(off, off + n));
-        off += n;
+        levels.push(body.subarray(off, off + bytes(i)));
+        off += bytes(i);
       }
       for (let i = 1; generate && i < mips; i++) levels.push(halve(levels[i - 1], lv(w, i - 1), lv(hh, i - 1), slices(i - 1), dim === 'D3', px, name.endsWith('Srgb')));
-      levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: lv(w, i) * px, rowsPerImage: lv(hh, i) }, [lv(w, i), lv(hh, i), slices(i)]));
+      levels.forEach((l, i) => d.queue.writeTexture({ texture: obj, mipLevel: i }, l, { bytesPerRow: units(w, i) * px, rowsPerImage: units(hh, i) }, [units(w, i) * block, units(hh, i) * block, slices(i)]));
     }
-    return [200, '', undefined, add({ kind: 'texture', obj }, o, task)];
+    // `px` and `side`: the bytes of a texel or of a block, and its texels on a side.
+    const x = { kind: 'texture', obj, dim: kernelDim, px, side: block };
+    if (follow) return [200, `${w}\t${hh}`, undefined, add({ ...x, make, scale: follow[1] }, o, task)];
+    return [200, '', undefined, add(x, o, task)];
   }
 
+  // What the other add-ons of the page use. game.js and render.js get it with the task of the call,
+  // assets.js reads it from the handler.
+  const env = { h, get, device, names, add, reserve, surface, scoped, addon, lost: () => lost, root, cache: bcache, view, errors, staging };
   // Kind 127 answers at once (no promise): runtime.js calls it from the plain import js_io.
-  return (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
+  const handler = (k, num, text, body, task, ac) => (k === 127 ? (free(num), [200]) : wait(k, num, text, body, task, ac));
+  handler.env = env;
+  return handler;
 
   function device() {
     return (dev ??= open().catch((e) => [11, msg(e)]));
   }
   async function wait(k, num, text, body, task, ac) {
     if (!k) game = true;
-    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, { h, get, device, names, free, addon, task, lost: _ => lost, root, cache: bcache, view, errors, staging });
+    if (!k || k > 131 && k < 139) return (await addon(k && k < 136 ? 'render' : 'game')).game(k, num, text, body, ac, Object.create(env, { task: { value: task } }));
     if (k > 131) return [3, `no GPU kind ${k}`];
     const d = await device();
     if (Array.isArray(d)) return d;
     if (k === 120) return [200, adapter, undefined, 1];
     if (lost) return [11, lost];
-    if (k === 128) return surface(d, text, task, ac);
+    if (k === 128) return surface(d, text, ac);
     if (k === 129) {
       const s = get(num, 'surface');
       if (!s) return stale(num);
@@ -460,8 +505,12 @@ export function gpuStats() {
   return out;
 }
 
-// Kind 131 formats by Roc name: the WebGPU format, bytes per texel (0: depth, no bytes), and what
-// WebGPU core gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU).
+// The size of a texture that follows surface `s`.
+const followed = (s, scale) => [s.w, s.h].map((n) => Math.max(1, Math.floor(n * scale)));
+
+// Kind 131 formats by Roc name: the WebGPU format, bytes per texel or block (0: depth, no bytes),
+// what the device gives besides Sampled and Target (s storage, m 4 samples, g mips made on the CPU),
+// and a device feature. A block format always needs its feature, Rg11b10Float only as a target.
 const FORMATS = {
   R8: ['r8unorm', 1, 'mg'],
   Rg8: ['rg8unorm', 2, 'mg'],
@@ -475,6 +524,13 @@ const FORMATS = {
   Rgba32Float: ['rgba32float', 16, 's'],
   Depth32: ['depth32float', 0, 'm'],
   Depth24Stencil8: ['depth24plus-stencil8', 0, 'm'],
+  Rg11b10Float: ['rg11b10ufloat', 4, 'm', 'rg11b10ufloat-renderable'],
+  Bc5: ['bc5-rg-unorm', 16, '', 'texture-compression-bc'],
+  Bc7: ['bc7-rgba-unorm', 16, '', 'texture-compression-bc'],
+  Bc7Srgb: ['bc7-rgba-unorm-srgb', 16, '', 'texture-compression-bc'],
+  Astc4x4: ['astc-4x4-unorm', 16, '', 'texture-compression-astc'],
+  Astc4x4Srgb: ['astc-4x4-unorm-srgb', 16, '', 'texture-compression-astc'],
+  EacRg11: ['eac-rg11unorm', 16, '', 'texture-compression-etc2'],
 };
 // Size n at level i (6.4).
 const lv = (n, i) => Math.max(1, Math.floor(n / 2 ** i));
@@ -503,6 +559,25 @@ function halve(src, w, h, n, volume, px, srgb) {
           out[((z * h2 + y) * w2 + x) * px + c] = Math.round(lin ? toSrgb(m) : m);
         }
   return out;
+}
+
+// Run `f()` in a validation and out-of-memory error scope: its answer, or 9 or 8. The scopes end
+// before the first `await`, so they have only the errors of the calls that `f` makes at once.
+// Several `scoped` can run at the same time.
+async function scoped(d, f) {
+  d.pushErrorScope('out-of-memory');
+  d.pushErrorScope('validation');
+  let r;
+  try {
+    r = f();
+  } catch (e) {
+    r = [9, msg(e)];
+  }
+  const scopes = [d.popErrorScope(), d.popErrorScope()];
+  r = await Promise.resolve(r).catch((e) => [9, msg(e)]);
+  const [v, m] = await Promise.all(scopes);
+  if (m) return [8, m.message];
+  return v ? [9, v.message] : r;
 }
 
 const aborted = (ac) => new Promise((r) => (ac.signal.aborted ? r(false) : ac.signal.addEventListener('abort', () => r(false), { once: true })));

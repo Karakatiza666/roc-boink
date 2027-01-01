@@ -8,8 +8,10 @@ import core.App
 import core.Ctx
 import core.View
 import core.Io
+import core.Encoder
 import core.Gpu
 import core.GpuDevice
+import core.Render
 import html.Html exposing [attr, el, on_click_latest, text, text_of]
 
 # GPU compute on the web (docs/design/gpu-worker-design.md 10.1): a WGSL kernel writes a gradient
@@ -120,8 +122,81 @@ doubler = Str.join_with(
 	"\n",
 )
 
+# Samples a texture of two texels between them, and left of the first one.
+sample_shape : Render.Shape
+sample_shape = {
+	contract: 1,
+	source: Str.join_with(
+		[
+			"@group(0) @binding(0) var tex : texture_2d<f32>;",
+			"@group(0) @binding(1) var smp : sampler;",
+			"@vertex fn vs(@builtin(vertex_index) n : u32) -> @builtin(position) vec4<f32> {",
+			"  return vec4<f32>(f32(n & 1u) * 4.0 - 1.0, f32(n >> 1u) * 4.0 - 1.0, 0.0, 1.0);",
+			"}",
+			"@fragment fn fs() -> @location(0) vec4<f32> {",
+			"  let middle = textureSampleLevel(tex, smp, vec2<f32>(0.5, 0.5), 0.0).r;",
+			"  let outside = textureSampleLevel(tex, smp, vec2<f32>(-0.25, 0.5), 0.0).r;",
+			"  return vec4<f32>(middle, outside, 0.0, 1.0);",
+			"}",
+		],
+		"\n",
+	),
+	vertex: "vs",
+	fragment: "fs",
+	buffers: [],
+	groups: [[{ binding: 0, stages: FragmentStage, kind: Texture2d }, { binding: 1, stages: FragmentStage, kind: Sampler }]],
+	topology: Triangles,
+	cull: None,
+	depth: NoDepth,
+	color_targets: [{ format: Rgba8, blend: Replace }],
+}
+
+# Writes the red and the green of the one texel of `t`, from 0 to 255.
+texel : Gpu.Kernel
+texel = {
+	contract: 1,
+	source: Str.join_with(
+		[
+			"@group(0) @binding(0) var t : texture_2d<f32>;",
+			"@group(0) @binding(1) var<storage, read_write> out : array<u32>;",
+			"@compute @workgroup_size(1) fn main() {",
+			"  let c = textureLoad(t, vec2<u32>(0u, 0u), 0);",
+			"  out[0] = u32(round(c.r * 255.0));",
+			"  out[1] = u32(round(c.g * 255.0));",
+			"}",
+		],
+		"\n",
+	),
+	entry: "main",
+	workgroup: 1,
+	bindings: [{ slot: 0, access: Surface, stride: 0 }, { slot: 1, access: ReadWrite, stride: 4 }],
+}
+
+# The texels have red 100 and 200. `Linear` gives 150 in the middle, and `Clamp` 100 outside.
+sampled! : GpuDevice(Model), Gpu(Model) => Try(Str, GpuDevice.Error)
+sampled! = |device, gpu| {
+	render = Render.on(device)
+	pair = device.texture!({ width: 2, height: 1, format: Rgba8, usage: [Sampled], owner: App }, [100, 0, 0, 255, 200, 0, 0, 255])?
+	target = device.texture!({ width: 1, height: 1, format: Rgba8, usage: [Target, Sampled], owner: App }, [])?
+	sampler = device.sampler!({ filter: Linear, wrap: Clamp })?
+	pipeline = render.pipeline!(sample_shape)?
+	group = render.bind_group!(pipeline, 0, [Tex(pair), Samp(sampler)])?
+	_ = render.submit!(
+		Encoder.new({})
+			.begin_pass(Image(target), Clear({ r: 0, g: 0, b: 0, a: 1 }), NoDepth)
+			.pipeline(pipeline)
+			.bind_group(0, group, [])
+			.draw({ vertices: 3 })
+			.end_pass(),
+	)?
+	out = gpu.buffer!({ size: 8, usage: [Storage], owner: App })?
+	gpu.dispatch!(gpu.pipeline!(texel)?, [Tex(target), Buf(out)], 1)?
+	words = gpu.read!(out, 0, 8)?
+	Ok("${(words.get(0) ?? 0).to_str()},${(words.get(4) ?? 0).to_str()}")
+}
+
 # One round trip of the buffer and texture kinds: upload, write, read, a texture, a stale
-# handle (`Invalid`), a stage 2 kind (`Unsupported`), a doubling kernel, and one source with two
+# handle (`Invalid`), a draw through a sampler, a doubling kernel, and one source with two
 # layouts: two pipelines, each checked against its own bindings.
 self_check! : Io(Model) => Try({}, [Canceled])
 self_check! = |io| {
@@ -149,12 +224,8 @@ check_kinds! = |io| {
 			Err(Invalid(_)) => "invalid"
 			_ => "not invalid"
 		}
-	stage2 =
-		match device.sampler!({ filter: Linear, wrap: Clamp }) {
-			Err(Unsupported(_)) => "unsupported"
-			_ => "not unsupported"
-		}
 	gpu = Gpu.on(device)
+	sampled = sampled!(device, gpu)?
 	k4 = { contract: 1, source: doubler, entry: "main", workgroup: 64, bindings: [{ slot: 0, access: ReadWrite, stride: 4 }] }
 	p4 = gpu.pipeline!(k4)?
 	p8 = gpu.pipeline!({ ..k4, bindings: [{ slot: 0, access: ReadWrite, stride: 8 }] })?
@@ -167,7 +238,7 @@ check_kinds! = |io| {
 			_ => "stride not invalid"
 		}
 	pipelines = if (p4.id == p8.id) "one pipeline" else "two pipelines"
-	Ok("read ${Str.join_with(bytes.map(|x| x.to_str()), ",")}; stale ${stale}; sampler ${stage2}; doubled ${Str.join_with(doubled.map(|x| x.to_str()), ",")}; ${pipelines}, ${layout}")
+	Ok("read ${Str.join_with(bytes.map(|x| x.to_str()), ",")}; stale ${stale}; sampled ${sampled}; doubled ${Str.join_with(doubled.map(|x| x.to_str()), ",")}; ${pipelines}, ${layout}")
 }
 
 view : View(Model)

@@ -35,9 +35,9 @@ const page = await browser.newPage({ viewport: { width: 600, height: 420 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-// `turns` has the time, the gap and the arrival number of each turn, from the 37 words of input that
-// game.js writes. The frame after an arrival turn gets a time 10 us after the frame before it, as on
-// a busy page: earlier than the arrival turn.
+// `turns` has the time, the gap and the arrival number of each turn, from the input block that
+// game.js writes: word 0 is the version 1, word 1 the number of words. The frame after an arrival
+// turn gets a time 10 us after the frame before it, as on a busy page: earlier than the arrival turn.
 await page.addInitScript(() => {
   window.turns = [];
   let last = 0;
@@ -51,7 +51,7 @@ await page.addInitScript(() => {
     });
   const set = Uint32Array.prototype.set;
   Uint32Array.prototype.set = function (from, at) {
-    if (from instanceof Uint32Array && from.length === 37 && from[0] === 1 && from[1] === 37) {
+    if (from instanceof Uint32Array && from.length > 20 && from[0] === 1 && from[1] === from.length) {
       const wide = (i) => from[i] + from[i + 1] * 2 ** 32;
       window.turns.push({ now: wide(4), gap: wide(8), arrival: from[13] });
       early = from[13] > 0;
@@ -145,7 +145,7 @@ for (let i = 0; i < 5; i++) {
 }
 const turns = await page.evaluate(() => window.turns);
 const wrong = turns.findIndex((t, i) => i > 0 && (t.now < turns[i - 1].now || t.gap !== t.now - turns[i - 1].now));
-check(wrong < 0, `the time never goes back, and the gap is the time since the last turn (${JSON.stringify(turns.slice(Math.max(wrong - 1, 0), wrong + 1))})`);
+check(turns.length > 0 && wrong < 0, `the time never goes back, and the gap is the time since the last turn (${JSON.stringify(turns.slice(Math.max(wrong - 1, 0), wrong + 1))})`);
 const stood = turns.filter((t, i) => i > 0 && !t.arrival && turns[i - 1].arrival && t.now === turns[i - 1].now).length;
 check(stood > 0, `a frame with an earlier time than the arrival turn before it has the time of that turn (${stood})`);
 check(errors.length === 0, `no page error (${errors.join('; ')})`);

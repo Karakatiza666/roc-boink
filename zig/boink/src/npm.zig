@@ -26,6 +26,7 @@ const importsm = @import("imports.zig");
 const jsfilem = @import("jsfile.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const cat = bundlem.cat;
@@ -454,7 +455,7 @@ const Run = struct {
         try argv.append(r.a, r.program);
         try argv.appendSlice(r.a, args);
         if (args[0][0] != '-') try argv.appendSlice(r.a, t.always);
-        const res = std.process.run(r.a, r.io, .{
+        const res = limitm.run(r.a, r.io, .{ .name = try cat(r.a, &.{ "`", r.program, "`" }) }, .{
             .argv = argv.items,
             .cwd = .{ .path = try r.at(top) },
             .environ_map = &r.env,

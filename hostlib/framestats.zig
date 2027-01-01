@@ -29,13 +29,16 @@ pub inline fn note(len: usize) void {
     if (len > Largest.v) Largest.v = len;
 }
 
-/// The report op of `FrameStats` (core `Frame.decode`): allocations, bytes, moved of the last turn.
+/// The report op of `FrameStats` (core `Frame.decode`): allocations, bytes, moved, the largest
+/// request and the ns (2 words) of the last turn.
 pub const report_op: u32 = 0x8008;
-pub const report_len = 16;
+pub const report_len = 28;
 
 pub const Stats = struct {
     n: [N]u32 = @splat(0),
-    last: [3]u32 = @splat(0),
+    last: [4]u32 = @splat(0),
+    /// The time of the last `roc_frame`. The host sets it before `report`; 0 is unknown.
+    cpu_ns: u64 = 0,
     ran: bool = false,
     ptr: usize = 0,
     cap: usize = 0,
@@ -53,7 +56,7 @@ pub const Stats = struct {
     pub fn report(s: *const Stats) ?[report_len]u8 {
         if (!s.ran) return null;
         var out: [report_len]u8 = undefined;
-        const words = [4]u32{ report_op | (report_len / 4) << 16, s.last[0], s.last[1], s.last[2] };
+        const words = [report_len / 4]u32{ report_op | (report_len / 4) << 16, s.last[0], s.last[1], s.last[2], s.last[3], @truncate(s.cpu_ns), @truncate(s.cpu_ns >> 32) };
         for (words, 0..) |w, i| std.mem.writeInt(u32, out[i * 4 ..][0..4], w, .little);
         return out;
     }
@@ -107,7 +110,7 @@ pub const Stats = struct {
         // before `given` only when no `given` ran (a test).
         const big: u32 = if (allocs == 0) 0 else @truncate(Largest.v);
         s.n[@backingInt(Name.largest)] = @max(s.get(@backingInt(Name.largest)), big);
-        s.last = .{ a, b, @intFromBool(moved) };
+        s.last = .{ a, b, @intFromBool(moved), big };
         s.ran = true;
     }
 
@@ -227,7 +230,8 @@ test "the counts of two turns, a report and a reset" {
     s.done(1, 1, 0, 0, 0, 0);
     s.refreshed();
     try std.testing.expectEqualSlices(u32, &.{ 3, 2, 1, 2, 2, 2, 3, 90, 1, 1, 1, 90 }, &s.n);
-    try std.testing.expectEqualSlices(u8, &.{ 0x08, 0x80, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 }, &s.report().?);
+    s.cpu_ns = 5 << 32 | 6;
+    try std.testing.expectEqualSlices(u8, &.{ 0x08, 0x80, 7, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 5, 0, 0, 0 }, &s.report().?);
     s.reset();
     s.given(false, "", "");
     note(1);

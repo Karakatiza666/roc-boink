@@ -4,8 +4,8 @@ package dev.boink.host
 
 class FrameLoop(
     private val engine: Engine,
-    /** Calls back at the next vsync with its time (Android: Choreographer, `System.nanoTime` base). */
-    private val post: ((Long) -> Unit) -> Unit,
+    /** Calls back at the next vsync with its time and the time when its frame shows, 0 when that is not known (Android: Choreographer, `System.nanoTime` base). */
+    private val post: ((Long, Long) -> Unit) -> Unit,
     /** True while the session may enter the engine. */
     private val alive: () -> Boolean,
     /** ns between two refreshes of the display. */
@@ -14,6 +14,8 @@ class FrameLoop(
     private val scale: () -> Float,
     /** Runs an engine entry as a turn, which applies its batch (Host.call). */
     private val turn: ((Engine) -> Int) -> Unit,
+    /** Runs before each vsync turn, outside the engine: the state of the gamepads. */
+    private val before: () -> Unit = {},
 ) {
     private var waiting = false
 
@@ -24,11 +26,12 @@ class FrameLoop(
         post(::vsync)
     }
 
-    private fun vsync(time: Long) {
+    private fun vsync(time: Long, shown: Long) {
         waiting = false
         if (!alive()) return
-        val present = time + period()
+        val present = if (shown > time) shown else time + period()
         val pixels = scale()
+        before()
         turn {
             it.frameVsync(time, present, pixels)
             1

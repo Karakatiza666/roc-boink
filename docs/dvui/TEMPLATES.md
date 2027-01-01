@@ -33,7 +33,8 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | static numbers | `pad="8"` (all sides) or `pad="8 4 8 4"` (left, top, right, bottom; not the order of CSS) | `UNKNOWN VALUE` |
 | typed value | `width={Fill}`, `pad={Xy(8, 4)}`, `fg={Token(TextMuted)}`, `gap={8}`, `wrap={Words}`, `cursor={Pointer}`: the value goes through the encoder of the prop (`Style.size_wire`, `Style.wrap_wire`, `Color.to_wire`, `U32.to_str`; the list is `packages/dvui/boink.zon`, `typed`) | a `roc check` type mismatch at the `.boink` line |
 | `xs = xs.swap(i, j)`, `append`, `prepend`, `drop_at`, ... in a handler | an edit statement (docs/BOINK_WRITES.md 3.4): the handler reports each edit (`Ctx.edit!`), the platform passes it to the engine (`Host.edit!`), and the each moves, mounts or frees its items with no keys call. Example: examples/dvui/swap, also with item awaits (SW1: before it the platform dropped the reports, so the list kept its old items and the check reported "a key of an each changed"). The `swap` steps of examples/dvui/rows and of the golden tests/boink/target_dvui_await_item call no hole (SW1b; before SW1b they used a named function, a plain write of the list, and called the holes in the list's scope) | as on the other targets |
-| `bind:value={p}` | `text_input`, `text_area` (`Str`, the input event); `slider` (`F64`, the change event) | `BIND` on another element: the message names the elements |
+| `bind:value={p}` | `text_input`, `text_area`, `code_editor` (`Str`, the input event); `slider` (`F64`, the change event) | `BIND` on another element: the message names the elements |
+| `bind:selection={p}` | `code_editor` (`Editor.Selection`) | the same |
 | `bind:checked={p}` | `checkbox`, `toggle` (`Bool`) | the same |
 | `bind:selected={p}` | `select`, `radio_group`, `tabs` (`Str`, the key) | the same |
 | `class="..."`, `class:name={cond}` | the classes of the host's stylesheet | - |
@@ -42,6 +43,51 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | `{#each users as (id, u), i (id)}`, `{#each tags as t (t)}`, `{#each 0..<n as k (k)}` | an each over any value with `iter` (docs/TEMPLATES_DESIGN.md 5.12a, GUIDE "Lists of any value"), with tuple and record patterns. Read-only: the DVUI view reads an item by making the list from the source, O(n) for each item read, so it is fine up to a few hundred items; a List field with a plain item name keeps its O(1) reads and its writable items. The same template on web, Blitz and macOS reads the same way | `EACH WRITE` (a write to an item or a name of a pattern, `bind:`, `drop`, `select=`), `EACH PATTERN` (a pattern that can fail), `WINDOW` as on the other targets |
 
 A typed value needs the package alias `dvui` in `app.roc`: the generated module imports `dvui.Style` and `dvui.Color`.
+
+## A code editor
+
+`<code_editor>` shows a text in a font of fixed width with line numbers, and does not wrap lines. The app holds the text, the selection, the colours, the marks and the steps of undo, with the types of core `Editor`:
+
+```html
+<script lang="roc">
+import core.Ctx
+import core.Editor
+
+Model : { text : Str, history : Editor.History, selection : Editor.Selection }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { text: "", history: Editor.History.new({}), selection: { anchor: 0, caret: 0 } }
+
+undo : Model -> Model
+undo = |m| match m.history.undo(m.text) {
+	Ok(u) => { text: u.text, history: u.history, selection: u.selection }
+	Err(NothingToUndo) => m
+}
+</script>
+
+<window title="Notes">
+	<code_editor height="fill" indent={Spaces(4)}
+		bind:value={text} bind:selection={selection}
+		onedit={|e| history = history.push(e)} />
+	<button onclick={|_| model = undo(model)}>Undo</button>
+</window>
+```
+
+| Attribute | Type | Meaning |
+|---|---|---|
+| `bind:value` | `Str` | The text. An edit that the app does not take is undone in the editor. |
+| `onedit={\|e\| ...}` | `Editor.Edit` | One edit: `added` in place of `removed`, at the byte `at`. With `bind:value`, the text has the edit when this handler runs. |
+| `bind:selection`, `onselect` | `Editor.Selection` | `anchor` and `caret`. The editor scrolls to a caret that the app moves. |
+| `spans` | `List(Editor.Span)` | Colours by meaning (`Keyword`, `String`, ...), in the order of the text. |
+| `marks` | `List(Editor.Mark)` | A line under a part of the text, a dot at its line number, and a message under the pointer. |
+| `indent` | `Editor.Indent` | What Tab inserts: `Tabs` (the default) or `Spaces(n)`. |
+
+- All places are offsets in UTF-8 bytes. An offset in the middle of a character means the start of that character, and one past the end means the end.
+- The editor moves the spans and marks along with each edit until the app gives new ones.
+- Tab indents the lines of the selection, and Shift+Tab moves them back. Escape, then Tab, moves the focus out of the editor.
+- The host does not undo by itself. Bind Ctrl+Z to `History.undo`, as with the button above.
+- boink adds `editor: {}` to the app when a template has a `<code_editor>`. An app that calls `Dvui.code_editor` and is built without boink writes the field in `main = App.{ ... }`. An app without the field does not contain the editor.
+- Other targets have no `<code_editor>`. In HTML, use `<textarea wrap="off">`. `Editor.change(old, new)` gives the edit for `History.push`.
 
 ## Animation directives
 
@@ -89,6 +135,7 @@ FLIP (`animate:flip` on the root element of a keyed `each` item; in L3 `Dvui.ani
 | `Dvui.on_click_remove({})` in an item | `onclick={\|_\| drop(todo)}` |
 | `Dvui.title_of(\|m\| "Todos (${left(m).to_str()})")` | `title="Todos ({left(model)})"` |
 | `Dvui.table([Dvui.on_sort(f)], lens, key, cols)` | `<table col_sizes="fit fill" onsort={\|e\| rows = sorted(rows, e)}>` with a `<table_head>` of `<th>`, then the `<tr>` rows in a `<column>` in a `<scroll>`. `e` is a `Dvui.SortEvent`: `column` (from 0) and `direction` (`Asc` or `Desc`). Lesson: tutorial `dvui/06-tables` |
+| `Dvui.canvas([...], \|m\| shapes(m))` | `<canvas shapes={Dvui.shapes_wire(shapes(model))} />` |
 | `Dvui.scroll(Vertical, [...], [...])` | `<scroll axis="y">...</scroll>` (or `axis={Vertical}`, a hole) |
 | `Dvui.style(Style.new.pad(16).gap(8).bg(Token(Surface)))` | `pad="16" gap="8" bg="@surface"` |
 | `Dvui.styled(\|st\| ... if st.hovered Token(PrimaryWeak) ...)` | `hover:bg="@primary_weak"` (the prefixes `hover:`, `pressed:`, `focused:`, `disabled:`) |

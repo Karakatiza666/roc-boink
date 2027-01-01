@@ -1,0 +1,213 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# One window of the app's own (`<window>`): its title follows the note's name, the edited dot
+# shows unsaved text, and the window tells the app when it becomes the main window and when
+# the user minimizes, zooms or enters full screen. A close request is counted: the window stays
+# until the app unmounts it, and this app never does. A quit asks the window first while its text
+# is not saved (`Quit`): with "Save when quitting" the app saves it and the quit goes on, else the
+# quit stops. The Details button opens a popover: Escape asks it to close, and Done unmounts it.
+#
+# Its dialogs and sheets (`<dialog>`, `<sheet>`) are up while they are mounted.
+#
+# New window adds a note window (an `{#each}` of `<window>`): each mounted one is a window of its
+# own. A close request of a note window unmounts it; a quit saves it with "Save when quitting".
+# Command-S saves the note of the key window only: a `shortcut` in a window applies while that
+# window is the key window. `ctx.focus!` brings the window of its element to the front.
+Note : { id : U64, text : Str, saved : Str }
+
+Model : {
+	name : Str,
+	text : Str,
+	saved : Str,
+	main : Bool,
+	state : Mac.WindowState,
+	asked : U64,
+	quits : U64,
+	save_on_quit : Bool,
+	details : Bool,
+	deleting : Bool,
+	about : Bool,
+	counted : U64,
+	answer : Str,
+	adding : Bool,
+	tagging : Bool,
+	contact : Str,
+	news : U64,
+	notes : List(Note),
+	next_note : U64,
+	quit_order : Str,
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	name: "Untitled",
+	text: "",
+	saved: "",
+	main: Bool.False,
+	state: Normal,
+	asked: 0,
+	quits: 0,
+	save_on_quit: Bool.False,
+	details: Bool.False,
+	deleting: Bool.False,
+	about: Bool.False,
+	counted: 0,
+	answer: "none",
+	adding: Bool.False,
+	tagging: Bool.False,
+	contact: "",
+	news: 0,
+	notes: [],
+	next_note: 1,
+	quit_order: "",
+}
+
+# The words of the quit order, joined by commas.
+then_word : Str, Str -> Str
+then_word = |order, word| if order.is_empty() word else "${order}, ${word}"
+
+typed : List(Note), U64, Str -> List(Note)
+typed = |notes, id, text| notes.map(|n| if n.id == id { ..n, text } else n)
+
+saved_note : List(Note), U64 -> List(Note)
+saved_note = |notes, id| notes.map(|n| if n.id == id { ..n, saved: n.text } else n)
+
+# A close request of a note window: a close unmounts it; a quit saves it when the user asked
+# for that, else keeps it edited, so the quit stops.
+closed_note : List(Note), U64, Mac.CloseReason, Bool -> List(Note)
+closed_note = |notes, id, why, save|
+	match why {
+		Close => notes.keep_if(|n| n.id != id)
+		Quit => if save saved_note(notes, id) else notes
+	}
+
+is_quit : Mac.CloseReason -> Bool
+is_quit = |why|
+	match why {
+		Quit => Bool.True
+		Close => Bool.False
+	}
+
+state_text : Mac.WindowState -> Str
+state_text = |state|
+	match state {
+		Normal => "normal"
+		Minimized => "minimized"
+		Zoomed => "zoomed"
+		FullScreen => "full screen"
+	}
+</script>
+
+<window title={name} subtitle={if text == saved "Saved" else "Not saved"} size={{ width: 480, height: 320 }}
+	min-size={{ width: 360, height: 240 }} max-size={{ width: 1200, height: 900 }} position={Centered}
+	remember="notes" title-bar={Transparent} background={WindowBackground} state={Normal}
+	edited={text != saved} onclose={|why| {
+		asked = if (is_quit(why)) asked else asked + 1
+		quits = if (is_quit(why)) quits + 1 else quits
+		saved = if (is_quit(why) and save_on_quit) text else saved
+		quit_order = if (is_quit(why)) then_word(quit_order, "main") else quit_order
+	}} onactivate={|on| main = on} onstate={|s| state = s}>
+	<text-field id="name" bind:value={name} placeholder="Name" aria-label="Name" />
+	<text-area bind:value={text} aria-label="Note" height={Fill} />
+	<hstack>
+		<button enabled={text != saved} onclick={|_| saved = text}>Save</button>
+		<spacer />
+		<text color={SecondaryLabel}>{if main "Main window" else "Not the main window"}, {state_text(state)}</text>
+	</hstack>
+	<checkbox title="Save when quitting" bind:checked={save_on_quit} />
+	<text color={SecondaryLabel}>Close requests: {asked.to_str()}, quit requests: {quits.to_str()}</text>
+	<hstack>
+		<box>
+			<button onclick={|_| details = !details}>Details</button>
+			{#if details}
+				<popover edge={Bottom} aria-label="Note details" onclose={|_| details = Bool.False}>
+					<text>{text.count_utf8_bytes().to_str()} bytes of text</text>
+					<button onclick={|_| details = Bool.False}>Done</button>
+				</popover>
+			{/if}
+		</box>
+		<spacer />
+	</hstack>
+	<hstack>
+		<button onclick={|_| deleting = Bool.True}>Delete note</button>
+		<button onclick={|_| about = Bool.True}>About</button>
+		<button onclick={|_| adding = Bool.True}>New contact</button>
+		<button onclick={|_| {
+			adding = Bool.True
+			tagging = Bool.True
+		}}>Contact and tags</button>
+	</hstack>
+	<text color={SecondaryLabel}>Answer: {answer}. New notes: {news.to_str()}</text>
+	<hstack>
+		<button onclick={|_| {
+			notes = notes.append({ id: next_note, text: "", saved: "" })
+			next_note = next_note + 1
+		}}>New window</button>
+		<button onclick={|_, ctx| ctx.focus!("#note-1")}>Show note 1</button>
+		<button onclick={|_, ctx| ctx.focus!("#name")}>Show main</button>
+	</hstack>
+	<text color={SecondaryLabel}>Note windows: {notes.len().to_str()}. Quit order: {if quit_order.is_empty() "none" else quit_order}</text>
+	<shortcut keys={[Cmd(N)]} onkey={|_| news = news + 1} />
+	{#if deleting}
+		<dialog title="Delete {name}?" style={Warning} onclose={|_| deleting = Bool.False}>
+			<text>You cannot undo this.</text>
+			<button role={Destructive} onclick={|_| {
+				answer = "deleted"
+				deleting = Bool.False
+			}}>Delete</button>
+			<button role={Cancel} onclick={|_| {
+				answer = "kept"
+				deleting = Bool.False
+			}}>Keep</button>
+		</dialog>
+	{/if}
+	{#if about}
+		<dialog title="Notes" onclose={|_| {
+			answer = "closed"
+			about = Bool.False
+		}}>
+			<text>Counted {counted.to_str()} times.</text>
+			<button onclick={|_| counted = counted + 1}>Count</button>
+		</dialog>
+	{/if}
+	{#if adding}
+		<sheet aria-label="New contact" onclose={|_| adding = Bool.False}>
+			<form padding={All(20)} onsubmit={|_| {
+				answer = "added ${contact}"
+				adding = Bool.False
+			}}>
+				<text-field bind:value={contact} placeholder="Contact" aria-label="Contact" />
+				<hstack>
+					<spacer />
+					<button role={Cancel} onclick={|_| {
+						answer = "cancelled"
+						adding = Bool.False
+					}}>Cancel</button>
+					<button role={Default} submit>Add</button>
+				</hstack>
+			</form>
+		</sheet>
+	{/if}
+	{#if tagging}
+		<sheet aria-label="Tags" onclose={|_| tagging = Bool.False}>
+			<vstack padding={All(20)}>
+				<text>No tags yet</text>
+				<button onclick={|_| tagging = Bool.False}>Done</button>
+			</vstack>
+		</sheet>
+	{/if}
+</window>
+{#each notes as note (note.id)}
+	<window id={"note-${note.id.to_str()}"} title={"Note ${note.id.to_str()}"} size={{ width: 360, height: 240 }}
+		edited={note.text != note.saved} onclose={|why| {
+			quit_order = if (is_quit(why)) then_word(quit_order, "note ${note.id.to_str()}") else quit_order
+			notes = closed_note(notes, note.id, why, save_on_quit)
+		}}>
+		<text-area value={note.text} aria-label={"Note ${note.id.to_str()} text"} oninput={|t| notes = typed(notes, note.id, t)} height={Fill} />
+		<text color={SecondaryLabel}>{if note.text == note.saved "Saved" else "Not saved"}</text>
+		<button onclick={|_| notes = saved_note(notes, note.id)}>Save note {note.id}</button>
+		<shortcut keys={[Cmd(S)]} onkey={|_| notes = saved_note(notes, note.id)} />
+	</window>
+{/each}

@@ -42,7 +42,8 @@
 //! (`n<handle>`, from the last frame). An event step waits until the loop is quiet (the
 //! frame asked for no other frame, no task runnable; with a frame subscription, two frames
 //! with no work but its ticks, no task runnable) and must make its node's widget
-//! dispatch the event. Implies `BOINK_CHECK=1`. Lines (the script language of
+//! dispatch the event. Implies `BOINK_CHECK=1`, unless `BOINK_CHECK=0` is set: the law renders
+//! the whole view in each turn, so a script that measures time runs without it. Lines (the script language of
 //! `script.zig` where they overlap; `# ` comments, "quoted" tokens, `@n` picks):
 //!
 //!     click SEL [@n]  toggle SEL [@n]  type SEL "text" [@n]  submit SEL [@n]
@@ -64,6 +65,7 @@
 //!                                  (batch 3B: a window without `on_close` just gets the request)
 //!     quit                         an SDL quit (as SIGTERM gives): ends the run even with `on_close`
 //!     scheme light|dark            the system color scheme changes (overrides SDL's)
+//!     device ...                   gamepads and touches (devices_script.zig)
 //!     window_focus true|false      (widgets 3) the main window's OS focus (overrides SDL's;
 //!                                  a scripted run starts focused)
 //!     motion reduce|full           (widgets 3) reduced motion (overrides BOINK_REDUCED_MOTION)
@@ -110,7 +112,7 @@ const tasks = @import("tasks.zig");
 const walk_mod = @import("walk.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const hosted = @import("hosted.zig");
 const devmod = @import("dev.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--boink-test`).
@@ -128,6 +130,9 @@ const widgets3 = @import("widgets3.zig");
 const motion_os = @import("motion.zig");
 /// Window decorations: the video choice, the app-drawn title bar (Wayland decorations).
 const decor = @import("decor.zig");
+/// Gamepads, key labels and event times (core `Controls`).
+const devices_sdl = @import("devices_sdl.zig");
+const devices_script = @import("devices_script.zig");
 
 const Sdl = dvui.backend;
 const c = Sdl.c;
@@ -483,6 +488,7 @@ fn frame() u32 {
     // so it wakes the loop): `theme_auto` and the base theme follow it live.
     st.walker.dark = st.scheme orelse windows.schemeFromEnv() orelse if (st.back.preferredColorScheme()) |p| p == .dark else null;
     syncWindowState();
+    devices_sdl.applyFocus();
     // DVUI's window draws no background of its own (the SDL backend clears to
     // transparent black): the theme's window fill under everything (a window's
     // `surface` token, or DVUI's base theme).
@@ -700,7 +706,7 @@ pub fn run(args_in: []const []const u8) u8 {
     }
     const video = chooseVideo();
     st = .{ .tree = Tree.init(gpa) catch oom() };
-    st.check = envOn("BOINK_CHECK") or input_path != null;
+    st.check = if (envStr("BOINK_CHECK") == null) input_path != null else envOn("BOINK_CHECK");
     st.log_dispatch = envOn("BOINK_LOG_DISPATCH");
     // Widgets 3: a scripted run is focused unless its `window_focus` says otherwise (the
     // dispatch log must not depend on where the desktop's focus is).
@@ -769,6 +775,7 @@ pub fn run(args_in: []const []const u8) u8 {
     st.win.open_flag = &st.open;
     // Batch 3B: file drops (DVUI's SDL backend ignores them).
     _ = c.SDL_AddEventWatch(&dropWatch, null);
+    devices_sdl.install();
     // A scripted run takes no keyboard input from the desktop: its keys and text come from
     // the script (DVUI's event API, never SDL's queue), and a key typed elsewhere on a live
     // desktop reached the newly focused test window and its dispatch log (2026-11-21:
@@ -823,6 +830,11 @@ pub fn run(args_in: []const []const u8) u8 {
         if (E.Core.COUNTERS and devmod.on()) E.Core.devBigEach();
         if (devmod.on()) switch (devmod.poll(&E.devSwap)) {
             1, 3 => dvui_at = 0,
+            4 => {
+                if (st.shot) |old| gpa.free(old);
+                st.shot = gpa.dupe(u8, devmod.picture_path) catch oom();
+                dvui_at = 0;
+            },
             2 => {
                 devmod.window_place = windowPlace();
                 devmod.save(E.Core.MODEL);
@@ -844,6 +856,7 @@ pub fn run(args_in: []const []const u8) u8 {
             if (Sdl.takeExposed()) tasks.gameExposed();
             if (Sdl.takeThrottled()) tasks.gameThrottled();
         }
+        devices_sdl.poll();
         tasks.gameTick();
         // While the frame loop runs the display paces the frames, not DVUI's cap.
         const looping = gpu_host and tasks.gameLoops();
@@ -920,6 +933,7 @@ pub fn run(args_in: []const []const u8) u8 {
     tasks.deinit();
     hosted.dropStarted();
     st.walker.deinit();
+    devices_sdl.uninstall();
     c.SDL_RemoveEventWatch(&dropWatch, null);
     for (drops_ready.items) |*d| d.paths.deinit(gpa);
     drops_ready.deinit(gpa);
@@ -1620,6 +1634,12 @@ const Input = struct {
             dvui.refresh(&st.win, @src(), null);
             return in.event(NONE, "", &.{.{ .text = "" }});
         }
+        // Virtual gamepads, synthetic touches and checks of the input block.
+        if (eq(u8, cmd, "device") and w.len >= 2) {
+            if (devices_script.run(w[1..])) |why| return in.fail("device: {s}", .{why});
+            dvui.refresh(&st.win, @src(), null);
+            return in.event(NONE, "", &.{.{ .text = "" }});
+        }
         // Batch 3B.
         if (eq(u8, cmd, "hover") and w.len == 2) {
             const h = in.pick(w[1], nth, false) orelse return;
@@ -1931,6 +1951,6 @@ const Input = struct {
     /// At the end of the run: the whole dispatch log and the result line.
     fn finish(in: *Input) void {
         say("dispatch log ({d} records):\n{s}", .{ in.events, in.all_log.items });
-        say("{s}: {d} events, law after every turn and handler; {d} action(s) retried (widget not visible yet)\n", .{ if (in.failed) "FAILED" else "passed", in.events, in.retries });
+        say("{s}: {d} events, {s}; {d} action(s) retried (widget not visible yet)\n", .{ if (in.failed) "FAILED" else "passed", in.events, if (st.check) "law after every turn and handler" else "no law (BOINK_CHECK=0)", in.retries });
     }
 };

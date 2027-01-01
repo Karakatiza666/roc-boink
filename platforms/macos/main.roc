@@ -32,7 +32,7 @@ platform ""
 		# `packages/macos` and the platform see one nominal `View`, `Ctx` and `Template`.
 		core: "../../packages/core/main.roc",
 		# The Roc nightly that this platform is built and tested with.
-		roc: "nightly-2026-12-16-0107675",
+		roc: "nightly-2026-12-28-23ebd0a",
 	}
 	provides {
 		"roc_drop_diff": drop_diff_for_host,
@@ -61,6 +61,7 @@ platform ""
 		"roc_edit": Host.edit!,
 		"roc_env": Host.env!,
 		"roc_fail": Host.fail!,
+		"roc_grants": Host.grants!,
 		"roc_log": Host.log!,
 		"roc_model": Host.model!,
 		"roc_services": Host.services!,
@@ -75,12 +76,12 @@ platform ""
 		inputs_dir: "targets/",
 		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
 		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries (Core, Dispatch, ObjectiveC; the Foundation overlay is in Foundation.tbd)
-		# and the frameworks of AppKit, as .tbd stubs. In a checkout `scripts/macos.sh host`
+		# and the frameworks of AppKit, UserNotifications, Quartz (Quick Look), CoreMedia and AVFoundation (media), as .tbd stubs. In a checkout `scripts/macos.sh host`
 		# copies them from the Mac's own SDK. The release bundle has stubs generated from the
 		# names libhost.a references (`scripts/release-macos.sh`, `scripts/macos-stub-gen.py`),
 		# so a user's link needs no SDK; roc's own libSystem.tbd covers libSystem.
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "CoreText.tbd", "Foundation.tbd", "QuartzCore.tbd", "UserNotifications.tbd", "Quartz.tbd", "CoreMedia.tbd", "AVFoundation.tbd"],
 			output: Exe,
 		},
 		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig
@@ -93,6 +94,8 @@ platform ""
 	}
 
 import core.App
+import core.Grant
+import core.Io
 import core.View
 import core.Ctx
 import core.Out
@@ -108,10 +111,34 @@ import Worker
 # model layout. A boxed function takes one record and consumes it: the host adds
 # a reference to the model first when it keeps the model.
 
+# The app's `grants`, if it has them, checked before `init!`: a list that is not valid stops
+# the app with the reason. The host gets the names of the grants and the granted origins, a line
+# each, to check what the guard does not see (elements, redirects).
+check_grants! : {} => {}
+check_grants! = |{}|
+	match main.?grants {
+		Ok(grants) =>
+			match Grant.check(grants) {
+				Ok({}) => Host.grants!(Str.join_with(grants.map(Grant.name).concat(Grant.origins(grants)), "\n"))
+				Err(problem) => crash Grant.describe(problem)
+			}
+		Err(MissingField) => {}
+	}
+
+# Every host operation of the app goes through here: with `grants`, the guard refuses what they
+# do not allow.
+guarded_call! : U32, U64, Str, List(U8) => Io.Answer
+guarded_call! = |kind, num, text, bytes|
+	match main.?grants {
+		Ok(grants) => (Grant.guard(grants, |k, n, t, b| Host.call!(k, n, t, b)))(kind, num, text, bytes)
+		Err(MissingField) => Host.call!(kind, num, text, bytes)
+	}
+
 # The root block has handle 0, so replies of `init!` go to the root. A dev build first turns
 # on the host's dev mode (`Host.dev!`); a production build never names `roc_dev`.
 init_for_host! : Str => Box(Model)
 init_for_host! = |flags| {
+	check_grants!({})
 	match main.?dev {
 		Ok(_) => Host.dev!({})
 		Err(MissingField) => {}
@@ -296,9 +323,10 @@ ctx_for = |block| {
 			# `ctx.port_send!`: only the router's port has a host here (RT6, `engine/nav.zig`); its
 			# command (`a` the port, `b` the text) moves the history, and the event comes back on
 			# the app's `<boink:port name="boink.nav">` after the handler.
-			6 => if (a == "boink.nav") nav!(92, b)
+			# `boink.tell` is `Frame.tell!` of core.
+			6 => if (a == "boink.nav") nav!(92, b) else if (a == "boink.tell") nav!(95, b)
 			# `ctx.scroll_to!` (WN): `a` the selector, `b` "k KEY ALIGN" or "i INDEX ALIGN"; the host
-			# scrolls the first lazy list at or in the first match, after the turn.
+			# scrolls the first lazy list or tiles at or in the first match, after the turn.
 			3 => nav!(94, "${a}\n${b}")
 			# `ctx.focus!` (FM11): `#id` or `[invalid]`; the host moves the first responder after the turn.
 			9 => nav!(93, "${b}\n${a}")
@@ -316,9 +344,9 @@ ctx_for = |block| {
 	},
 }
 
-# The router and focus asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a command
-# of the port `boink.nav`) or 93 (a focus selector), answered at once; the host reads the effect
-# after the turn.
+# The router, focus and game asks of a handler (`Ctx.say!` kinds 6 and 9): `Host.call!` of kind 92 (a
+# command of the port `boink.nav`), 93 (a focus selector) or 95 (a text of `Frame.tell!`), answered at
+# once; the host reads the effect after the turn.
 nav! : U32, Str => {}
 nav! = |kind, text| {
 	_answer = Host.call!(kind, 0, text, [])
@@ -338,7 +366,7 @@ pointer! = |kind, text| {
 # canceled task (status 2) writes nothing.
 call_task! : Block, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
 call_task! = |block, r, kind, num, text, bytes| {
-	a = Host.call!(kind, num, text, bytes)
+	a = guarded_call!(kind, num, text, bytes)
 	if a.status != 2 {
 		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status: a.status, headers: [], body: a.body, time: a.num.to_i64_wrap(), value: a.text })))
 	}
@@ -355,7 +383,7 @@ await_for = |block|
 			if kind == 99 {
 				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
 			} else if kind >= 100 {
-				r = Host.call!(kind - 100, n, a, c)
+				r = guarded_call!(kind - 100, n, a, c)
 				text = r.text.to_utf8()
 				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
 			} else {

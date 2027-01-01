@@ -463,6 +463,9 @@ The older spellings still work: `--script FILE` (one run, no child process), `--
 `--input FILE` (window), and the environment variables `BOINK_SIM_SEED`, `BOINK_CHECK`, `BOINK_TRACE`
 and `BOINK_GOLDEN_WRITE`. A flag sets the same thing as its variable.
 
+To measure the time of frames with `--input`, set `BOINK_CHECK=0`. Without it, a script renders the
+whole view once more in each turn, for the render law, and that can take longer than the frame.
+
 ### The JSON report
 
 `--boink-report FILE.json` writes one record per file, run and step, for a program to read (CI, an

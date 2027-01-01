@@ -79,13 +79,15 @@ The key is built in a buffer that the cache keeps, so a hit does not allocate.
 
 `Service.listStats()` gives them on the native hosts. The test "a repeated frame list makes no bind group the second time" of `gpu_test.zig` checks 0 on the second list.
 
-## 8. Error scopes of frame lists (P7)
+## 8. The errors of command lists (P7)
+
+G pushes no error scope. A device of wgpu-native has one stack of them for all threads, and helpers make pipelines while G works (`hostlib/gpu/pipes.zig`). `Sink` of `gpu.zig` takes the errors of one thread.
 
 | List | Errors |
 | --- | --- |
-| Frame list, release build | No error scope. G sets a thread-local sink while it encodes and submits the list. The uncaptured-error callback writes to the sink when it runs on G (wgpu-native calls it in the call that failed). An error before the submission: nothing is submitted, the report is `CommandInvalid(0xFFFFFFFF, text)`, the reads answer 9, the new bind groups of the list go. An error that only the submission finds: the same report and status 9. |
-| Frame list, Debug build | Two error scopes, as before (`Options.frame_scopes`, null: on in Debug). |
-| Task list (kinds 125, 136) | Two error scopes, as before. |
+| Frame list, release build | G sets a thread-local sink while it encodes and submits the list. The uncaptured-error callback writes to the sink when it runs on G (wgpu-native calls it in the call that failed). An error before the submission: nothing is submitted, the report is `CommandInvalid(0xFFFFFFFF, text)`, the reads answer 9, the new bind groups of the list go. An error that only the submission finds: the same report and status 9. |
+| Frame list, Debug build | The sink ends before the submission. An error of the submission counts in `Service.uncapturedErrors` (`Options.frame_scopes`, null: on in Debug). |
+| Task list (kinds 125, 136) | As in a Debug build. |
 
 Errors in the sink do not count in `Service.uncapturedErrors`.
 

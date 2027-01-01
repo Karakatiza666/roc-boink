@@ -1,131 +1,92 @@
+import assets.Library
+import core.Gpu
 import core.GpuDevice
 import core.Io
 import core.Render
-import draw.Draw
-import draw.Solid
-import draw.Sprites
+import draw.Models
+import gpu.Gfx
+import stage.Stage
 
-## The GPU objects of a game's scene, made in a load task, and the resizes of its surface.
+## The GPU objects of the engine packages. Each package describes its objects as a `Gfx.Kit`, and
+## `make!` makes them.
 ##
 ## ```roc
-## scene! = |io| {
-##     screen = RoccoGpu.open!(io, "board")?
-##     made = RoccoGpu.solid!(screen, { limits: [16, 256], clear: { r: 0, g: 0, b: 0, a: 1 } })?
-##     io.write!(|m| { ..m, solid: m.solid.ready(made.scene), size: screen.size })
-##     RoccoGpu.follow_solid!(io, screen, made.scene, |m, t| { ..m, solid: m.solid.retarget(t.target, t.depth), size: t.size })
-## }
-##
-## init! = |_, ctx| {
-##     ctx.run!(|io| RoccoGpu.run!(io, scene!, |m, message| { ..m, note: message }))
-##     ...
-## }
+## screen = RoccoGpu.open!(io, "board")?
+## { config, parts } = RoccoGpu.stage!(screen, Scenery.desktop.config())?
+## stage = Stage.new(config).install(parts)
 ## ```
 RoccoGpu :: [].{
 
-	## The device, the render handle and the surface of a canvas, and the size of the surface.
-	Screen(s) : { device : GpuDevice(s), render : Render(s), surface : GpuDevice.Surface, size : RoccoGpu.Size }
+	Screen(s) : { device : GpuDevice(s), render : Render(s), surface : GpuDevice.Surface }
 
-	## The size of a surface in device pixels.
-	Size : { width : U32, height : U32 }
-
-	## A new target after a resize, with its depth texture for a 3D scene (0 for a 2D one).
-	Target : { target : U64, depth : U64, size : RoccoGpu.Size }
-
-	## Open the device and draw into the canvas `<canvas data-gpu="NAME">`.
+	## Open the device and the canvas `<canvas data-gpu="NAME">`. It waits until the canvas has a
+	## size.
 	open! : Io(s), Str => Try(RoccoGpu.Screen(s), GpuDevice.Error)
 	open! = |io, canvas| {
 		device = GpuDevice.open!(io)?
-		render = Render.on(device)
 		surface = device.target!(canvas)?
-		Ok({ device, render, surface, size: RoccoGpu.size_of(surface) })
+		Ok({ device, render: Render.on(device), surface })
 	}
 
-	## The size of a surface.
-	size_of : GpuDevice.Surface -> RoccoGpu.Size
-	size_of = |sf| { width: sf.width, height: sf.height }
+	## Make all objects of a kit. The surface owns the buffers and the textures.
+	make! : RoccoGpu.Screen(s), Gfx.Kit => Try(Gfx.Made, GpuDevice.Error)
+	make! = |screen, kit| {
+		pipelines = if (kit.shapes.is_empty()) [] else screen.render.pipelines!(kit.shapes)?
+		RoccoGpu.make_with!(screen, kit, pipelines)
+	}
 
-	## The GPU objects of `draw.Solid` on the screen: the built-in meshes, the camera and
-	## instance buffers for batches of `limits`, the pipeline of `Solid.shape`, its bind group 0
-	## and a depth texture. `scene` goes to `Solid.ready`; `camera` is the camera buffer, for the
-	## bind groups of the app's own pipelines (`Solid.list_shape`). The app owns every object.
-	solid! : RoccoGpu.Screen(s), { limits : List(U32), clear : { r : F32, g : F32, b : F32, a : F32 } } => Try({ scene : Solid.Scene, camera : GpuDevice.Buffer }, GpuDevice.Error)
-	solid! = |screen, o| {
-		{ device, render, surface, size: _ } = screen
-		meshes = Solid.meshes({})
-		vertices = device.upload!({ usage: [Vertex], owner: App }, meshes.vertices)?
-		indices = device.upload!({ usage: [Index], owner: App }, meshes.indices)?
-		camera = device.buffer!({ size: Solid.camera_bytes, usage: [Uniform], owner: App })?
-		instances = device.buffer!({ size: Solid.instance_bytes(o.limits), usage: [Vertex], owner: App })?
-		pipeline = render.pipeline!(Solid.shape(Screen))?
-		group = render.bind_group!(pipeline, 0, [Buf(camera, 0, 0)])?
-		depth = RoccoGpu.depth!(device, surface)?
-		scene = {
-			target: surface.id,
-			depth: depth.id,
-			pipeline: pipeline.id,
-			group: group.id,
-			camera: camera.id,
-			instances: instances.id,
-			vertices: vertices.id,
-			indices: indices.id,
-			clear: o.clear,
+	## Make the objects of a kit whose pipelines exist, in the order of its shapes.
+	make_with! : RoccoGpu.Screen(s), Gfx.Kit, List(Render.Pipeline) => Try(Gfx.Made, GpuDevice.Error)
+	make_with! = |{ device, render, surface }, kit, pipelines| {
+		var $buffers = []
+		for b in kit.buffers {
+			made = if (b.data.is_empty()) device.buffer!({ size: b.size, usage: b.usage, owner: Surface(surface) })? else device.upload!({ usage: b.usage, owner: Surface(surface) }, b.data)?
+			$buffers = $buffers.append(made.id)
 		}
-		Ok({ scene, camera })
-	}
-
-	## A depth texture of the size of the surface.
-	depth! : GpuDevice(s), GpuDevice.Surface => Try(GpuDevice.Texture, GpuDevice.Error)
-	depth! = |device, sf| device.texture!({ width: sf.width, height: sf.height, format: Depth32, usage: [Target], owner: App }, [])
-
-	## The GPU objects of `draw.Draw` with the pipeline of `Sprites.shape`: the atlas texture
-	## (`Sprites.atlas`, `cells` cells in a row), a sampler, the view and instance buffers for
-	## batches of `limits`, and bind group 0. The result goes to `Draw.ready`.
-	sprites! : RoccoGpu.Screen(s), { limits : List(U32), cells : U32, atlas : { width : U32, height : U32, bytes : List(U8) }, clear : { r : F32, g : F32, b : F32, a : F32 } } => Try(Draw.Scene, GpuDevice.Error)
-	sprites! = |screen, o| {
-		{ device, render, surface, size: _ } = screen
-		texture = device.texture!({ width: o.atlas.width, height: o.atlas.height, format: Rgba8, usage: [Sampled], owner: App }, o.atlas.bytes)?
-		sampler = device.sampler!({ filter: Linear, wrap: Clamp })?
-		view = device.buffer!({ size: Sprites.view_bytes, usage: [Uniform], owner: App })?
-		instances = device.buffer!({ size: Draw.instance_bytes(o.limits), usage: [Storage], owner: App })?
-		pipeline = render.pipeline!(Sprites.shape(Screen))?
-		group = render.bind_group!(pipeline, 0, [Buf(view, 0, 0), Buf(instances, 0, 0), Tex(texture), Samp(sampler)])?
-		Ok({ target: surface.id, pipeline: pipeline.id, group: group.id, view: view.id, instances: instances.id, cells: o.cells, clear: o.clear })
-	}
-
-	## Wait for each resize of the surface and give the model the new target. It returns only
-	## with an error (`Canceled` when the task ends), so it is the last step of a load task.
-	follow! : Io(s), RoccoGpu.Screen(s), (s, RoccoGpu.Target -> s) => Try({}, GpuDevice.Error)
-	follow! = |io, screen, put| {
-		var $surface = screen.surface
-		while Bool.True {
-			$surface = screen.device.resized!($surface)?
-			next = { target: $surface.id, depth: 0, size: RoccoGpu.size_of($surface) }
-			io.write!(|m| put(m, next))
-		}
-	}
-
-	## `follow!` of a 3D scene: a new depth texture at each resize. The depth texture of the
-	## size before is freed at the next resize, so no list of a frame names a freed texture.
-	follow_solid! : Io(s), RoccoGpu.Screen(s), Solid.Scene, (s, RoccoGpu.Target -> s) => Try({}, GpuDevice.Error)
-	follow_solid! = |io, screen, scene, put| {
-		var $surface = screen.surface
-		var $depth = scene.depth
-		var $old = 0.U64
-		while Bool.True {
-			$surface = screen.device.resized!($surface)?
-			if $old != 0 {
-				screen.device.free!($old)
+		var $textures = []
+		for t in kit.textures {
+			made = match t.size {
+				Follow(scale) => device.follow!(surface, { scale, format: t.format, usage: t.usage, samples: t.samples, mips: t.mips })?
+				Fixed({ width, height }) => device.texture!({ width, height, format: t.format, usage: t.usage, dimension: if (t.layers > 0) D2Array else D2, layers: t.layers.max(1), mips: t.mips, samples: t.samples, owner: Surface(surface) }, t.data)?
 			}
-			$old = $depth
-			made = RoccoGpu.depth!(screen.device, $surface)?
-			$depth = made.id
-			next = { target: $surface.id, depth: made.id, size: RoccoGpu.size_of($surface) }
-			io.write!(|m| put(m, next))
+			$textures = $textures.append(made.id)
 		}
+		var $samplers = []
+		for s in kit.samplers {
+			made = device.sampler!({ filter: s.filter, wrap: s.wrap, compare: compare_of(s.compare), anisotropy: s.anisotropy, lod_min: s.?lod_min ?? 0 })?
+			$samplers = $samplers.append(made.id)
+		}
+		parts = { buffers: $buffers, textures: $textures, samplers: $samplers }
+		var $groups = []
+		for g in kit.groups {
+			pipeline = pipelines.get(g.shape) ? |_| Invalid("a group of a kit names shape ${g.shape.to_str()} of ${pipelines.len().to_str()}")
+			made = render.bind_group!(pipeline, g.group, g.entries.map(|e| entry_of(parts, e)))?
+			$groups = $groups.append(made.id)
+		}
+		Ok({ pipelines: pipelines.map(|p| p.id), buffers: parts.buffers, textures: parts.textures, samplers: parts.samplers, groups: $groups })
 	}
 
-	## Run the load task `body!` and give its GPU error to the model as one line (`note`).
-	## A canceled task stays canceled.
+	## The stage of a canvas for a game that runs its own loop: `picture` fitted to the device,
+	## and the parts for `Stage.install` of `Stage.new(config)`.
+	stage! : RoccoGpu.Screen(s), Stage.Config => Try({ config : Stage.Config, parts : Stage.Parts }, GpuDevice.Error)
+	stage! = |screen, picture| {
+		config = Stage.fit(picture, screen.render.caps!()?)
+		made = RoccoGpu.make!(screen, Stage.kit(config))?
+		Ok({ config, parts: Stage.parts(config, screen.surface.id, made) })
+	}
+
+	## The buffers and pipelines of `Models`, with the meshes of the built-in models in them.
+	## `config` and `parts` are those of `stage!`, and `room` sizes the buffers.
+	models! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Library.Config => Try(Models.Handles, GpuDevice.Error)
+	models! = |screen, config, parts, room| {
+		pose = Gpu.on(screen.device).pipeline!(Models.pose_kernel)?
+		handles = Models.handles(parts, RoccoGpu.make!(screen, Models.kit(config, room))?, pose.id)
+		filled = Models.fill(Stage.new(config).install(parts).turn(), handles).finish()
+		RoccoGpu.submit!(screen, filled.commands())?
+		Ok(handles)
+	}
+
+	## The body of a load task for `ctx.run!`: a GPU error goes to the model through `note`.
 	run! : Io(s), (Io(s) => Try({}, GpuDevice.Error)), (s, Str -> s) => Try({}, [Canceled])
 	run! = |io, body!, note|
 		match body!(io) {
@@ -136,6 +97,58 @@ RoccoGpu :: [].{
 				Ok({})
 			}
 		}
+
+	## Run a command list from a task. It waits until the GPU has finished.
+	submit! : RoccoGpu.Screen(s), List(U8) => Try({}, GpuDevice.Error)
+	submit! = |{ device, render: _, surface: _ }, commands| {
+		_ = device.op!(136, 0, "", commands)?
+		Ok({})
+	}
+
+	## A handle as a value of core, for calls that read the handle only.
+	buffer_of : U64 -> GpuDevice.Buffer
+	buffer_of = |id| { id, len: 0 }
+
+	pipeline_of : U64 -> Render.Pipeline
+	pipeline_of = |id| { id: id }
+
+	texture_of : U64 -> GpuDevice.Texture
+	texture_of = |id| { id, width: 0, height: 0, format: Rgba8 }
 }
 
-expect RoccoGpu.size_of({ id: 3, width: 640, height: 480, mode: Target }) == { width: 640, height: 480 }
+compare_of : [NoCompare, LessEqual, GreaterEqual] -> GpuDevice.Compare
+compare_of = |c|
+	match c {
+		NoCompare => None
+		LessEqual => LessEqual
+		GreaterEqual => GreaterEqual
+	}
+
+entry_of : { buffers : List(U64), textures : List(U64), samplers : List(U64) }, Gfx.Entry -> Render.Entry
+entry_of = |made, e| {
+	at = |list, i| list.get(i) ?? 0
+	match e {
+		Buf(i) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), 0, 0)
+		BufPart(i, offset, size) => Buf(RoccoGpu.buffer_of(at(made.buffers, i)), offset, size)
+		Tex(i) => Tex(RoccoGpu.texture_of(at(made.textures, i)))
+		Samp(i) => Samp({ id: at(made.samplers, i) })
+		OldBuf(id) => Buf(RoccoGpu.buffer_of(id), 0, 0)
+		OldBufPart(id, offset, size) => Buf(RoccoGpu.buffer_of(id), offset, size)
+		OldTex(id) => Tex(RoccoGpu.texture_of(id))
+		OldSamp(id) => Samp({ id: id })
+	}
+}
+
+words : Render.Entry -> (Str, U64, U64, U64)
+words = |e|
+	match e {
+		Buf(b, offset, size) => ("buf", b.id, offset, size)
+		Tex(t) => ("tex", t.id, 0, 0)
+		Samp(s) => ("samp", s.id, 0, 0)
+	}
+
+expect {
+	made = { buffers: [7, 8], textures: [9], samplers: [5] }
+	[Buf(1), BufPart(1, 256, 16), Tex(0), Samp(0), OldBuf(3), OldBufPart(3, 4, 8), OldTex(2), OldSamp(6)].map(|e| words(entry_of(made, e)))
+		== [("buf", 8, 0, 0), ("buf", 8, 256, 16), ("tex", 9, 0, 0), ("samp", 5, 0, 0), ("buf", 3, 0, 0), ("buf", 3, 4, 8), ("tex", 2, 0, 0), ("samp", 6, 0, 0)]
+}

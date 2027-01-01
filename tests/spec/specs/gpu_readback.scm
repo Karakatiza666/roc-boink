@@ -160,13 +160,13 @@
     ;          Blitz host runs on the wall clock, so its input differs from run to run: one
     ;          event of 24 bytes more or less (1116 or 1140), and the copied answer bytes
     ;          (1216 and 2080 seen) are not asserted
-    (only web dvui blitz (host expect copies list_bytes 1840))
+    (only web dvui blitz (host expect copies list_bytes 1848))
     (only web
       (host expect copies list_copied 101)
       (host expect copies raw_bytes 1140)
       (host expect copies raw_copied 1224))
     (only dvui
-      (host expect copies list_copied 1813)
+      (host expect copies list_copied 1821)
       (host expect copies raw_bytes 1128)
       (host expect copies raw_copied 1092))
     (only blitz

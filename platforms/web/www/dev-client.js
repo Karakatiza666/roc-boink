@@ -1,7 +1,7 @@
 // The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). boink's server (devserve.zig)
 // adds it to the page as /__boink/dev.js?build=N; a release page does not have it. It listens to
 // /__boink/events:
-//   hello  {build, error, specs, nokeep}  a page of an older build loads again; else show
+//   hello  {build, error, specs, nokeep, pages, server}  a page of an older build loads again; else show
 //                                  the error, if any, and apply the specs, if any
 //   reload {build, nokeep}         a new good build: load the page again (level 1; level 3
 //                                  keeps the model, below)
@@ -13,6 +13,23 @@
 //                                  same. The page takes its text from its own file (`fresh` of
 //                                  pages.js), with no load, so all of its state stays. `hello` has the
 //                                  number too, and so has the URL of this file (none: 0)
+//   assets {paths}                 files of `assets/` changed, with no new build: assets.js gets
+//                                  the paths (`boink:assets`). When no task of the app takes
+//                                  them, the page loads again
+//   mended {}                      a plugin takes its sources again, after a `fail` of assets: the
+//                                  report goes
+//   ask    {n, line}               `boink ask` (zig/boink/src/ask.zig): the page sends its answer to
+//                                  /__boink/answer?n=N, "1" and the bytes, or "0" and why not
+//   css    {path}                  a component stylesheet has a new text: its `<link>` loads it again, with
+//                                  no reload of the page
+//   server {server}                the app server of a full-stack app is ready (number `server`). The
+//                                  502 page that the dev server gives while it starts or restarts has
+//                                  `down=N` in the URL of this file; it loads again when the number is
+//                                  higher. `hello` has the number too
+// In a project of many apps the URL of this file has `app=NAME`: the page listens to the events of
+// that app only.
+// A page of the app server has `ssr=1` in the URL of this file. When its model is kept, the runtime
+// replaces the server's render (no node matches the kept render): this file says so at level info.
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -25,14 +42,21 @@
 // `data-boink-lazy`, in document order), the place of the first row in view and the pixels of it
 // that are above the box, in sessionStorage as `boink-dev-lazy`, and the next page scrolls each box back
 // (`app.lazy(box, place)`, the runtime's hook of the spec runner).
+// A crash of the app goes to the terminal too: `the app crashed: <message>` (once for each message of a
+// page load), so that an editor that runs `boink dev --stdio` can show it.
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
-const events = new EventSource('/__boink/events');
+// The server number of the 502 page (null: not that page), and whether the app server wrote the page.
+const down = new URL(import.meta.url).searchParams.get('down');
+const ssr = new URL(import.meta.url).searchParams.has('ssr');
+// The app of a project of many apps ("": the one app). Its events and its saved state are its own.
+const appName = new URL(import.meta.url).searchParams.get('app') ?? '';
+const events = new EventSource(appName ? `/__boink/events?app=${appName}` : '/__boink/events');
 let seq = 0;
-const KEY = 'boink-dev-keep';
-const LAZY = 'boink-dev-lazy';
-const TOLD = 'boink-dev-told';
+const KEY = appName ? `boink-dev-keep:${appName}` : 'boink-dev-keep';
+const LAZY = appName ? `boink-dev-lazy:${appName}` : 'boink-dev-lazy';
+const TOLD = appName ? `boink-dev-told:${appName}` : 'boink-dev-told';
 const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
@@ -75,6 +99,7 @@ function triple(x, p) {
 
 // Save the model for the next page (a reload or a refresh).
 addEventListener('pagehide', () => {
+  if (fresh) return sessionStorage.removeItem(KEY);
   const x = window.app?.exports;
   if (!x?.keep_save) return;
   let entry;
@@ -159,6 +184,8 @@ async function report() {
   if (s.code === 1) {
     line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
     sessionStorage.removeItem(TOLD);
+    // The check flavor logs the mismatch of hydration once; here it is expected.
+    if (ssr) console.info('boink dev: kept model: the server render is replaced');
   } else {
     const why = nokeep || (s.code === 2 ? s.text : entry.ok ? 'the host did not load it' : entry.text);
     line = `not kept: ${why}; fresh start`;
@@ -172,6 +199,154 @@ async function report() {
   fetch('/__boink/keep', { method: 'POST', body: line }).catch(() => {});
   if (s.code === 1) arrive();
 }
+
+// The runtime prints the message of a crash, and then starts the app again or ends it. `app` counts both.
+const tellCrash = (() => {
+  let last = '';
+  const told = new Set();
+  const { log } = console;
+  console.log = (...args) => {
+    if (typeof args[0] === 'string' && !args[0].startsWith('boink: ')) last = args[0];
+    log.apply(console, args);
+  };
+  return (text = last) => {
+    if (told.has(text)) return;
+    told.add(text);
+    fetch('/__boink/keep', { method: 'POST', body: `the app crashed: ${text}` }).catch(() => {});
+  };
+})();
+// A package tells the author something with `io.eprint!("boink dev: ..")`: the terminal gets it too.
+{
+  const { error } = console;
+  console.error = (...args) => {
+    error.apply(console, args);
+    const [line] = args;
+    if (typeof line === 'string' && line.startsWith('boink dev: ') && !line.startsWith('boink dev: build failed'))
+      fetch('/__boink/keep', { method: 'POST', body: line.slice(11) }).catch(() => {});
+  };
+}
+
+let restarts = 0;
+let failures = 0;
+setInterval(() => {
+  const a = window.app;
+  if (!a?.taskFailures) return;
+  if (a.restarts > restarts || (a.fatal && restarts !== Infinity)) tellCrash();
+  restarts = a.fatal ? Infinity : a.restarts;
+  for (; failures < a.taskFailures.length; failures++) tellCrash(a.taskFailures[failures]);
+}, 250);
+
+// `boink ask`. devserve.zig puts two calls of `hold` into game.js: `hold(t, tick)` before each frame gives the time of
+// the frame, or -1 when there is none, and `hold()` says whether the loop stands still.
+let paused = false;
+let steps = 0;
+let ran = 0;
+// The picture of the frame at which the loop stands still. A frame for it would run a turn of the game.
+let still = null;
+// The time of the last frame, 0 before the first one, and the `tick` that waits.
+let last = 0;
+let next = null;
+// Run after the next frame, while its canvas has the picture.
+let after = [];
+// A tape starts with a new game.
+let fresh = false;
+const FRAME_MS = 1000 / 60;
+globalThis[Symbol.for('boink.hold')] = (t, tick) => {
+  if (!tick) return paused;
+  if (paused && !steps) return (next = tick), -1;
+  if (!paused) last = t;
+  else (last += FRAME_MS), steps--, ran++;
+  queueMicrotask(() => after.splice(0).forEach((f) => f()));
+  return last;
+};
+function wake() {
+  const tick = next;
+  next = null;
+  if (tick) requestAnimationFrame(tick);
+}
+// After the next frame: true. False when none comes in `ms`, such as in a game that waits for input.
+const frame = (ms) => new Promise((done) => (after.push(() => done(true)), setTimeout(done, ms, false)));
+// The largest canvas as a PNG, or null. Only right after a frame it surely has the picture.
+const shoot = () => {
+  const all = [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height);
+  return new Promise((done) => (all[0] ? all[0].toBlob(done) : done(null)));
+};
+
+function game() {
+  if (!last) throw new Error('the app has drawn no frame of a game');
+}
+// The model as text, or nothing when no app runs.
+async function model() {
+  const x = (await app())?.exports;
+  return x?.keep_text ? triple(x, x.keep_text()).text : undefined;
+}
+// A game of `Kit` (rocconstein) that did not load shows its start values. Its record has `status` just before `told`.
+const NOT_LOADED = /\bstatus: (?:Loading\(([^)]*)\)|Failed\("((?:[^"\\]|\\.)*)"\)), told: (?:Nothing|View|Net)\b/;
+function loaded(text) {
+  const [found, part, why] = NOT_LOADED.exec(text ?? '') ?? [];
+  if (!found) return text;
+  const how = why === undefined ? `the load is at ${Math.round(100 * part)} %` : `the load failed: ${why}`;
+  throw new Error(`the game has not loaded: ${how}. Its state has only start values`);
+}
+const asks = {
+  async state() {
+    const text = loaded(await model());
+    if (text === undefined) throw new Error('the app does not run');
+    return text;
+  },
+  async picture() {
+    loaded(await model());
+    if (!paused) await frame(500);
+    const png = await (paused ? still : shoot());
+    if (!png) throw new Error('the page has no canvas with a picture, and a page cannot take a picture of its text');
+    return png;
+  },
+  async pause() {
+    game();
+    if (!paused) {
+      await frame(500);
+      paused = true;
+      still = shoot();
+    }
+    return 'the game stands still';
+  },
+  async go() {
+    game();
+    paused = false;
+    wake();
+    return 'the game goes on';
+  },
+  async step(n) {
+    loaded(await model());
+    game();
+    if (!paused) throw new Error('the game runs: pause it first');
+    steps = Number(n);
+    ran = 0;
+    wake();
+    while (steps && (await frame(1000)));
+    steps = 0;
+    if (ran) still = shoot();
+    return `${ran} frames`;
+  },
+  async tape(what) {
+    if (what === 'start') return (fresh = true), 'the game starts again and records';
+    const tape = globalThis[Symbol.for('boink.tape')]?.now;
+    if (!tape) throw new Error('no tape runs: ask `tape start`');
+    return tape.bytes();
+  },
+};
+events.addEventListener('ask', async (e) => {
+  const { n, line } = JSON.parse(e.data);
+  const [what, arg] = line.split(' ');
+  let body;
+  try {
+    body = ['1', await asks[what](arg)];
+  } catch (why) {
+    body = ['0', why.message];
+  }
+  await fetch(`/__boink/answer?n=${n}`, { method: 'POST', body: new Blob(body) }).catch(() => {});
+  if (fresh) location.reload();
+});
 
 // The page's app (index.html sets window.app when its mount is done). Before that,
 // window.app is the element with id "app" (the root), so wait for `exports`.
@@ -221,8 +396,29 @@ async function newPages(n) {
   console.info(`boink dev: pages ${n}: new text, the same app`);
 }
 
+// The link of the component stylesheet `path` (below _boink/css/) loads it again. The old link stays
+// until the new one is there, so the page has no frame without the styles.
+let sheetSeq = 0;
+function swapSheet(path) {
+  for (const old of document.querySelectorAll('link[rel=stylesheet]')) {
+    const url = new URL(old.href);
+    if (!url.pathname.endsWith(`/_boink/css/${path}`)) continue;
+    url.searchParams.set('v', ++sheetSeq);
+    const next = old.cloneNode();
+    next.href = url.href;
+    next.onload = next.onerror = () => old.remove();
+    old.after(next);
+  }
+}
+
+// The 502 page loads again when the app server is ready after it.
+function serverReady(n) {
+  if (down !== null && n > Number(down)) location.reload();
+}
+
 events.addEventListener('hello', (e) => {
   const s = JSON.parse(e.data);
+  serverReady(s.server);
   if (s.build !== build) location.reload();
   else {
     if (nokeep === null) {
@@ -245,5 +441,13 @@ events.addEventListener('fail', (e) => {
   console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
+events.addEventListener('css', (e) => swapSheet(JSON.parse(e.data).path));
+events.addEventListener('server', (e) => serverReady(JSON.parse(e.data).server));
 events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
+events.addEventListener('assets', (e) => {
+  const { paths } = JSON.parse(e.data);
+  console.info(`boink dev: assets changed with no build: ${paths.join(', ')}`);
+  if (dispatchEvent(new CustomEvent('boink:assets', { detail: paths, cancelable: true }))) location.reload();
+});
+events.addEventListener('mended', () => show(''));
 events.addEventListener('specs', (e) => applySpecs(JSON.parse(e.data)));

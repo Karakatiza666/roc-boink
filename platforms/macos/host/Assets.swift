@@ -1,7 +1,9 @@
 // From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
-// Assets: the files an app ships in its `assets/` directory, found by name.
+// Assets: the files an app ships in its `assets/` directory, found by name, and the view
+// that draws one of them or a picked file.
 
 import AppKit
+import CoreText
 
 // MARK: - Finding an asset
 
@@ -70,7 +72,7 @@ enum Assets {
     static func image(_ name: String) -> NSImage {
         if let image = images[name] { return image }
         let file = path(name)
-        guard let image = NSImage(contentsOfFile: file), image.isValid, image.size.width > 0, image.size.height > 0 else {
+        guard let image = NSImage(contentsOfFile: file), image.isDrawable else {
             fatal("asset \"\(name)\" is not an image AppKit can read (\(file))")
         }
         images[name] = image
@@ -93,16 +95,55 @@ enum Assets {
     }
 }
 
+// MARK: - Fonts
+
+extension Assets {
+    /// Registers every TTF and OTF file of `assets/fonts/` for this process, at the first
+    /// `face` the app shows.
+    private static let registeredFonts: Void = {
+        guard let directory else { return }
+        let folder = "\(directory)/fonts"
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+            let lower = name.lowercased()
+            guard lower.hasSuffix(".ttf") || lower.hasSuffix(".otf") else { continue }
+            let url = NSURL(fileURLWithPath: "\(folder)/\(name)") as CFURL
+            if !CTFontManagerRegisterFontsForURL(url, .process, nil) {
+                fputs("boink-macos: Core Text does not register the font file assets/fonts/\(name)\n", __stderrp)
+            }
+        }
+    }()
+
+    private static var unknownFonts: Set<String> = []
+
+    /// The font of the PostScript name `name` among the app's and the system's, or nil (logged
+    /// once for a name).
+    static func font(_ name: String, size: CGFloat) -> NSFont? {
+        _ = registeredFonts
+        if let font = NSFont(name: name, size: size) { return font }
+        if unknownFonts.insert(name).inserted {
+            fputs("boink-macos: no font has the PostScript name \"\(name)\" (a face of assets/fonts/): the system font is used\n", __stderrp)
+        }
+        return nil
+    }
+}
+
 // MARK: - The view
 
-/// `ui-asset-image`: an image from the app's assets, drawn in its frame.
+private extension NSImage {
+    /// AppKit read it as an image with a size. Not on `Picture`: it is asked off the main thread too.
+    var isDrawable: Bool { isValid && size.width > 0 && size.height > 0 }
+}
+
+/// `ui-asset-image`: an image from the app's assets (`asset`) or of a file (`src`, a
+/// `file://` URL of `file_url!`), drawn in its frame; `src` wins.
 /// Its natural size is the image's size in points. With only one side
 /// bound it keeps the image's aspect ratio (a constraint at 760, above the
 /// 750 the view hugs and resists with); `scaling` decides how it fits a
 /// frame of another shape. `aria-label` names it to VoiceOver; without one it is
 /// decorative and VoiceOver skips it.
 final class Picture: NSView {
-    private(set) var name = ""
+    private var asset = ""
+    private var src = ""
     private(set) var image: NSImage?
     private var aspect: NSLayoutConstraint?
     var scaling = "fit" { didSet { needsDisplay = true } }
@@ -119,18 +160,54 @@ final class Picture: NSView {
 
     required init?(coder: NSCoder) { fatal("Picture is not archived") }
 
-    /// Show the asset `name`.
-    func show(_ name: String) {
-        if name == self.name, image != nil { return }
-        let image = Assets.image(name)
-        self.name = name
+    /// Show the asset `name`, unless the view has a `src`.
+    func show(asset name: String) {
+        asset = name
+        if src.isEmpty { showAsset() }
+    }
+
+    /// Show the file of the URL `url`, read off the main thread; empty: the asset again. A
+    /// URL that is not `file://`, or a file that is no image, shows nothing and is logged.
+    func show(src url: String) {
+        if url == src { return }
+        src = url
+        if url.isEmpty { return showAsset() }
+        display(nil)
+        guard url.hasPrefix("file://") else {
+            fputs("boink-macos: asset-image src \"\(url)\" is not a file:// URL (file_url! gives one)\n", __stderrp)
+            return
+        }
+        // `file_url!` does not percent-encode the path, so it is not parsed as a URL.
+        let file = URL(fileURLWithPath: String(url.dropFirst("file://".count)))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let loaded = NSImage(contentsOf: file).flatMap { $0.isDrawable ? $0 : nil }
+            DispatchQueue.main.async {
+                // A later `src` may have replaced this one while the file was read.
+                guard let self, self.src == url else { return }
+                if loaded == nil {
+                    fputs("boink-macos: asset-image src \"\(url)\" is not an image AppKit can read\n", __stderrp)
+                }
+                self.display(loaded)
+            }
+        }
+    }
+
+    private func showAsset() {
+        display(asset.isEmpty ? nil : Assets.image(asset))
+    }
+
+    private func display(_ image: NSImage?) {
+        if image === self.image { return }
         self.image = image
         aspect?.isActive = false
-        let ratio = image.size.width / image.size.height
-        aspect = widthAnchor.constraint(equalTo: heightAnchor, multiplier: ratio)
-        aspect?.priority = .init(760)
-        aspect?.isActive = true
-        appkitCount("constraints")
+        aspect = nil
+        if let image {
+            let ratio = image.size.width / image.size.height
+            aspect = widthAnchor.constraint(equalTo: heightAnchor, multiplier: ratio)
+            aspect?.priority = .init(760)
+            aspect?.isActive = true
+            appkitCount("constraints")
+        }
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }

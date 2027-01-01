@@ -1,8 +1,12 @@
 # Mutants of the services of `core.Worker` on the native hosts (hostlib/jobs/jobs.zig): each edit
 # must fail the module's tests. Run by zig build macos-engine-test, which gives the argument:
 # python3 -I tests/jobs/mutants.py ZIG
-# Exits 1 when a mutant survives, does not apply or does not compile.
-import os, shutil, subprocess, sys
+# Exits 1 when the tests fail with no mutant, or a mutant survives, does not apply or does not compile.
+import os, shutil, sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 F = "hostlib/jobs/jobs.zig"
 muts = [
@@ -21,6 +25,8 @@ muts = [
     ("a job answer is copied", "    job.body = r.out;\n    job.hold = r.hold;", "    job.body = gpa().dupe(u8, r.out) catch oom();\n    job.hold = r.hold;"),
     ("a held answer never goes", "    if (hold) |h| return cfg.drop.?(h);", "    if (hold) |_| return;"),
     ("the Roc allocations of a service step are not counted", "service_stats.add(step_roc[0], step_roc[1]);", "service_stats.add(0, step_roc[1]);"),
+    ("an answered job holds a quit", "j.holds_quit and j.state != .done", "j.holds_quit"),
+    ("a Finish port holds no quit", "n += @intFromBool(p.holds_quit);", "_ = p;"),
 ]
 
 
@@ -28,26 +34,20 @@ def main():
     zig = sys.argv[1]
     work = os.path.join(".tmp", "jobs-mutants")
     cache = os.path.join(work, "cache")
-    text = open(F, encoding="utf-8").read()
-    killed = 0
-    for name, old, new in muts:
-        if text.count(old) != 1:
-            print("NOT APPLIED:", name)
-            continue
-        os.makedirs(work, exist_ok=True)
-        path = os.path.join(work, "jobs.zig")
-        open(path, "w", encoding="utf-8").write(text.replace(old, new))
-        cmd = [zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "-Msched=platforms/dvui/host/sched.zig"]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-        # A failed or aborted test run; a compile error has no test command.
-        failed = r.returncode != 0 and "the following test command" in r.stderr
-        killed += failed
-        print("killed  " if failed else "SURVIVED" if r.returncode == 0 else "BROKEN  ", name, flush=True)
-        if not failed and r.returncode != 0:
-            print(r.stderr[-2000:])
+    with open(F, encoding="utf-8") as h:
+        text = h.read()
+    os.makedirs(work, exist_ok=True)
+    path = os.path.join(work, "jobs.zig")
+    shutil.copy("hostlib/jobs/heap.zig", os.path.join(work, "heap.zig"))
+
+    def test(m, _):
+        with open(path, "w", encoding="utf-8") as h:
+            h.write(mutant.edited(text, m[1], m[2], F) if m else text)
+        return mutant.zig_test([zig, "test", "-OReleaseSafe", "--cache-dir", cache, "-lc", "--dep", "sched", "-Mroot=" + path, "--dep", "hostio", "-Msched=platforms/dvui/host/sched.zig", "-Mhostio=hostlib/io/root.zig"], 240)
+
+    code = mutant.check("the services", muts, test)
     shutil.rmtree(work, ignore_errors=True)
-    print(f"jobs mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    return code
 
 
 if __name__ == "__main__":

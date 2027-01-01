@@ -1,0 +1,66 @@
+> start
+= TEMPLATE 1 PROTO 10 ATTRDEF 6 HANDLER 3 CLONE 1 TEXT 1 ATTR 3 | views 6 calls 4 blocks 1
+> click button "setup"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 gpu 120: 200
+  @0 t1 gpu 133: asked
+  @0 t1 gpu 133: 200
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> dump
+(window
+  (vstack :spacing "4"
+    (gpu-surface :id "screen" :name "screen" :width "fixed:240" :height "fixed:120")
+    (button "setup")
+    (button "draw or not")
+    (button "show")
+    (text :id "shown" "open")))
+> drawables screen 0
+drawables screen: 0
+= | views 0 calls 0 blocks 1
+> frame 1000
+= | views 0 calls 0 blocks 1
+> drawables screen 1
+drawables screen: 1
+= | views 0 calls 0 blocks 1
+> frame 1016
+= | views 0 calls 0 blocks 1
+> drawables screen 2
+drawables screen: 2
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> drawables screen 3
+drawables screen: 3
+= | views 0 calls 0 blocks 1
+> click button "draw or not"
+= | views 0 calls 0 blocks 1
+> frame 1048
+= | views 0 calls 0 blocks 1
+> drawables screen 3
+drawables screen: 3
+= | views 0 calls 0 blocks 1
+> click button "draw or not"
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> drawables screen 4
+drawables screen: 4
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "4"
+    (gpu-surface :id "screen" :name "screen" :width "fixed:240" :height "fixed:120")
+    (button "setup")
+    (button "draw or not")
+    (button "show")
+    (text :id "shown" "fault none")))
+> capture screen
+= | views 0 calls 0 blocks 1

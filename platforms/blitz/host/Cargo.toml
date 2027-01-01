@@ -49,6 +49,8 @@ accesskit_xplat = { git = "https://github.com/DioxusLabs/blitz", rev = "6636442d
 anyrender = "0.15.0"
 anyrender_vello = "0.16.0"
 anyrender_vello_cpu = "0.19.0"
+# Kind 149 (text.rs): the glyphs of a sheet, at the version anyrender_vello_cpu brings.
+vello_cpu = { version = "0.4", features = ["std", "text"] }
 # `<canvas data-gpu>` (gpu_surface.rs): the wgpu and device types anyrender_vello uses.
 wgpu = "30"
 peniko = "0.6"
@@ -76,7 +78,11 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # Call kind 16 (digest).
 sha1 = "0.10"
 sha2 = "0.10"
+# Call kind 4 (random bytes): the random source of the operating system.
+getrandom = "0.4"
 libc = "0.2"
+# libboink_media, loaded at its first use (media.rs).
+libloading = "0.8"
 # The system clipboard in a window (headless runs use an in-memory one); no image support.
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 # File dialogs in a window: the xdg-desktop-portal (zenity as rfd's fallback), on an IO

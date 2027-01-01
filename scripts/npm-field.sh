@@ -33,7 +33,7 @@ command -v timeout > /dev/null 2>&1 || limit=(perl -e 'alarm shift; exec @ARGV o
 # bad <what>: the log too, one time.
 bad() {
 	echo "FAIL npm-field: $*"
-	cmp -s "$work/log" "$work/shown" || { cp "$work/log" "$work/shown"; sed 's/^/    /' "$work/log"; }
+	cmp -s "$work/log.txt" "$work/shown" || { cp "$work/log.txt" "$work/shown"; sed 's/^/    /' "$work/log.txt"; }
 	fail=1
 }
 
@@ -113,13 +113,13 @@ run() {
 	local want=$1 text=$2 what="$tag: $3"
 	shift 3
 	NODE_OPTIONS=--no-such-option npm_config_ignore_scripts=false YARN_ENABLE_SCRIPTS=true \
-		"${limit[@]}" 170 "$boink" "$1" --roc="$roc" "${@:2}" "$dir/app.roc" > "$work/log" 2>&1
+		"${limit[@]}" 170 "$boink" "$1" --roc="$roc" "${@:2}" "$dir/app.roc" > "$work/log.txt" 2>&1
 	local code=$?
 	[ "$code" = "$want" ] || { bad "$what: exit code $code, not $want"; return; }
-	if [ -n "$text" ]; then grep -qF -- "$text" "$work/log" || bad "$what: no \"$text\""; else ! grep -qE '^npm: |NPM ' "$work/log" || bad "$what: a message"; fi
+	if [ -n "$text" ]; then grep -qF -- "$text" "$work/log.txt" || bad "$what: no \"$text\""; else ! grep -qE '^npm: |NPM ' "$work/log.txt" || bad "$what: a message"; fi
 }
 has() { [ "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$dir/.boink/node_modules/tiny/package.json" 2>/dev/null)" = "$1" ] || bad "$tag: $2: tiny is not $1"; }
-fresh_clone() { rm -rf "$dir/.boink"; home; : > "$work/requests"; }
+fresh_clone() { rm -rf "$dir/.boink"; home; : > "$work/requests.txt"; }
 
 for tag; do
 	case $tag in Npm) lock=package-lock.json ;; Pnpm) lock=pnpm-lock.yaml ;; Yarn) lock=yarn.lock ;; Bun) lock=bun.lock ;; *) echo "npm-field: no tool $tag" >&2; exit 1 ;; esac
@@ -128,17 +128,17 @@ for tag; do
 	app "$tag"
 	run 1 "NPM LOCK" 'no lock file and --locked' check --locked
 	run 0 "npm: added " 'the first install' check
-	grep -q "tiny 1.0.0 (MIT).*Commit \`$lock\`" "$work/log" || bad "$tag: the report of the first install"
+	grep -q "tiny 1.0.0 (MIT).*Commit \`$lock\`" "$work/log.txt" || bad "$tag: the report of the first install"
 	has 1.0.0 'the first install'
 	[ -f "$dir/$lock" ] || bad "$tag: no $lock"
-	: > "$work/requests"
+	: > "$work/requests.txt"
 	run 0 "" 'nothing has changed' check --locked
-	[ ! -s "$work/requests" ] || bad "$tag: an install with no change"
+	[ ! -s "$work/requests.txt" ] || bad "$tag: an install with no change"
 	fresh_clone
 	cp "$dir/$lock" "$work/lock"
 	run 0 "" 'a fresh clone' check --locked
 	has 1.0.0 'a fresh clone'
-	grep -q '^tiny 1.0.0$' "$work/requests" || bad "$tag: a fresh clone took tiny from a cache"
+	grep -q '^tiny 1.0.0$' "$work/requests.txt" || bad "$tag: a fresh clone took tiny from a cache"
 
 	field "$tag" 1.1.0
 	run 1 "NPM LOCK" 'a new version and --locked' check --locked
@@ -174,22 +174,22 @@ case " $* " in *' Npm '*) ;; *) exit $fail ;; esac
 tag=Npm dir=$work/Npm/app
 # There is no registry now. `boink dev` with no packages and no way to get them ends.
 dev() {
-	"${limit[@]}" 100 "$boink" dev --roc="$roc" --port=$((port + 1)) --max-seconds=90 "$dir/app.roc" > "$work/log" 2>&1 &
+	"${limit[@]}" 100 "$boink" dev --roc="$roc" --port=$((port + 1)) --max-seconds=90 "$dir/app.roc" > "$work/log.txt" 2>&1 &
 	server_dev=$!
 	pids+=("$server_dev")
 }
 # logged <text>: wait until boink dev prints it.
-logged() { for _ in $(seq 400); do grep -qF -- "$1" "$work/log" && return; sleep 0.1; done; bad "boink dev: no \"$1\""; }
+logged() { for _ in $(seq 400); do grep -qF -- "$1" "$work/log.txt" && return; sleep 0.1; done; bad "boink dev: no \"$1\""; }
 dev
 wait "$server_dev"
 code=$?
-[ "$code" = 1 ] && grep -q 'NPM INSTALL' "$work/log" || bad "boink dev with no registry: exit code $code, not 1"
+[ "$code" = 1 ] && grep -q 'NPM INSTALL' "$work/log.txt" || bad "boink dev with no registry: exit code $code, not 1"
 
 registry
 fresh_clone
-for n in 1 2; do "${limit[@]}" 170 "$boink" check --roc="$roc" "$dir/app.roc" > "$work/log$n" 2>&1 & two[n]=$!; done
-for n in 1 2; do wait "${two[n]}" || { cp "$work/log$n" "$work/log"; bad "two at once: number $n"; }; done
-[ "$(grep -c '^tiny 1.1.0$' "$work/requests")" = 1 ] || bad 'two at once: not one install'
+for n in 1 2; do "${limit[@]}" 170 "$boink" check --roc="$roc" "$dir/app.roc" > "$work/log$n.txt" 2>&1 & two[n]=$!; done
+for n in 1 2; do wait "${two[n]}" || { cp "$work/log$n.txt" "$work/log.txt"; bad "two at once: number $n"; }; done
+[ "$(grep -c '^tiny 1.1.0$' "$work/requests.txt")" = 1 ] || bad 'two at once: not one install'
 
 dev
 logged 'build 1 ok'

@@ -11,7 +11,7 @@
 release_dirty() {
   local root=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)} tracked sources
   tracked=$(git -C "$root" status --porcelain --untracked-files=no) || return 1
-  sources=$(git -C "$root" status --porcelain -- packages platforms hostlib zig licenses scripts templates examples editors) || return 1
+  sources=$(git -C "$root" status --porcelain -- packages programs platforms hostlib zig licenses scripts templates examples editors) || return 1
   printf '%s\n' "$tracked" "$sources" | sed '/^$/d' | awk '!seen[$0]++'
 }
 
@@ -33,6 +33,12 @@ release_guard() {
   printf '%s\n' "$changes" | head -n 5 >&2
   echo "release: a release needs a clean tree (RELEASE_ALLOW_DIRTY=1 for a local experiment)" >&2
   return 1
+}
+
+# dist_rustflags ROOT: CARGO_ENCODED_RUSTFLAGS of a release's Rust hosts, built from the
+# checkout ROOT: no path of the build machine is in them.
+dist_rustflags() {
+  printf '%s' "--remap-path-prefix=$1=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037'
 }
 
 # zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options
@@ -130,7 +136,7 @@ new_home() {
   rm -rf "$1"
   mkdir -p "$to"
   [ "${RELEASE_NO_SEED:-}" != 1 ] || return 0
-  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc); do
+  for url in $(grep -ho 'https://[^" ]*\.tar\.zst' platforms/web/main.roc packages/core/main.roc examples/ssr/server.roc programs/rocl/main.roc plugins/markdown/main.roc); do
     hash=${url##*/}
     hash=${hash%.tar.zst}
     if [ -d "$from/$hash" ] && [ -f "$from/$hash.deps" ]; then
@@ -140,11 +146,38 @@ new_home() {
   done
 }
 
-# roc_in HOME ARG...: roc with that home and its Roc cache.
+# roc_again ARG...: `$roc` with these arguments (`check` or `build` first). After a crash of the compiler it
+# runs again: with no cache, then also with one job, because the jobs of one run can race
+# (roc-lang/roc#14541). An error that roc reports never runs again. stdout has the output of the last
+# run, and each crash goes to the stderr of the script (7), because the callers keep that of roc.
+roc_again() {
+  local out code more
+  for more in '' --no-cache '--no-cache --jobs=1'; do
+    code=0
+    # shellcheck disable=SC2086
+    out=$("$roc" "$1" $more "${@:2}" 2>&1) || code=$?
+    roc_crashed "$code" "$out" || break
+    printf '%s\n' "$out" "roc $1 ${more:-with its defaults}: the Roc compiler crashed (exit $code)" >&7
+  done
+  printf '%s\n' "$out"
+  return "$code"
+}
+exec 7>&2
+
+# roc_crashed CODE OUTPUT: whether a signal of a fault ended roc, or its handler of crashes wrote so.
+# A run that a limit of time or memory stopped (124, 137, 143) is no crash.
+roc_crashed() {
+  case $1 in 132 | 133 | 134 | 135 | 136 | 138 | 139) return 0 ;; esac
+  case $2 in *'in the Roc compiler'*) return 0 ;; esac
+  return 1
+}
+
+# roc_in HOME ARG...: roc with that home and its Roc cache; `check` and `build` with roc_again.
 roc_in() {
-  local home=$1
+  local home=$1 run=("$roc")
   shift
-  HOME="$home" XDG_CACHE_HOME="$home/.cache" "$roc" "$@"
+  case ${1:-} in check | build) run=(roc_again) ;; esac
+  HOME="$home" XDG_CACHE_HOME="$home/.cache" "${run[@]}" "$@"
 }
 
 # fetch HOME WORK FILE package|platform: download the bundle FILE of the served directory into
@@ -170,15 +203,21 @@ fetch() {
   fi
 }
 
+# The rows of urls.txt that are no bundle of a release: the packages of the server of
+# `boink new --ssr` (zig/boink/src/new.zig `third_party`). No check serves or fetches them.
+THIRD_PARTY="basic-webserver http"
+
 # fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
 # kind that DIST/manifest.json gives it. Roc has a smaller size limit for a package than for a
 # platform, so a wrong kind can fail a large platform. An allow-list: only the kinds platform
 # and package are fetched, and a row of any other kind (tool: a boink archive; app: the boink
 # app bundle that Talon builds, scripts/release-boink-tool.sh; editor) is skipped, because no
-# app header names it. A row with no kind fails.
+# app header names it. A row of THIRD_PARTY is skipped too: Roc downloads it from its own
+# release. Any other row with no kind fails.
 fetch_all() {
   local name url kind
   while read -r name url; do
+    [[ " $THIRD_PARTY " != *" $name "* ]] || continue
     kind=$(python3 -I -c '
 import json, sys
 kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
@@ -340,6 +379,46 @@ bundle() {
   printf '%s\n' "$1-$(basename "${got[0]}")"
 }
 
+# rocconstein_urls MAIN URLS: each path to a package of rocconstein in the header of MAIN becomes
+# the URL of its bundle in URLS, the urls.txt of a rocconstein release.
+rocconstein_urls() {
+  python3 -I - "$1" "$2" <<'PY' || die "the header of $1"
+import re, sys
+main, urls = sys.argv[1:]
+known = dict(l.split() for l in open(urls) if l.strip())
+def sub(m):
+    if m.group(1) not in known:
+        sys.exit(f"{urls}: no row of the rocconstein package {m.group(1)}, which {main} names")
+    return f'"{known[m.group(1)]}"'
+text = re.sub(r'"(?:\.\./)+(?:\.tmp/rocconstein/)?packages/([^/"]+)/main\.roc"', sub, open(main).read())
+open(main, "w").write(text)
+PY
+}
+
+# rocconstein_fetch HOME URLS: the bundles that lie beside URLS, the urls.txt of a rocconstein
+# release, into the Roc cache of HOME, in the order of that file (dependencies first). They are
+# served from a folder of `new` that is removed again: they are no part of this release. Without
+# them, Roc downloads.
+rocconstein_fetch() {
+  local dir name url file n=0 rows=0
+  dir=$(dirname "$2")
+  while read -r name url; do
+    [ -n "$name" ] || continue
+    rows=$((rows + 1))
+    [ ! -f "$dir/${url##*/}" ] || n=$((n + 1))
+  done <"$2"
+  [ "$n" -ne 0 ] || return 0
+  [ "$n" -eq "$rows" ] || die "$dir holds $n of the $rows bundles of $2: all or none"
+  mkdir -p "$new/rocconstein"
+  while read -r name url; do
+    [ -n "$name" ] || continue
+    file=${url##*/}
+    cp "$dir/$file" "$new/rocconstein/"
+    fetch "$1" "$stage" "rocconstein/$file" package || die "cannot fetch the rocconstein bundle $file"
+  done <"$2"
+  rm -rf "$new/rocconstein"
+}
+
 # mobile_stage DIR CORE_URL: the stage of roc-boink-mobile (packages/mobile, core by its URL). The
 # Android and iOS halves of a release both bundle it, so its bytes are the same.
 mobile_stage() {
@@ -381,6 +460,49 @@ strip_runtime() {
   "${boink:-${BOINK:-zig-out/bin/boink}}" strip-js "$src" "$1" || die "the comments of $src were not stripped"
 }
 
+# browser_list NAME: the words of the list NAME (addon_names, addon_parts) of zig/boink/src/site.zig.
+browser_list() {
+  python3 -I - "$1" <<'PY' || die "no list $1 in zig/boink/src/site.zig"
+import re, sys
+m = re.search(r"pub const " + sys.argv[1] + r" = \[_\]\[\]const u8\{([^}]*)\}", open("zig/boink/src/site.zig").read())
+names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+print(*names)
+sys.exit(not names)
+PY
+}
+
+# keep_targets MAIN TARGET...: the `targets` section of MAIN with only these targets (each
+# `\t\tNAME: {` ... `\t\t},` block of another target goes, with the comment lines just above it).
+keep_targets() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+path, keep = sys.argv[1], sys.argv[2:]
+lines = open(path).read().split("\n")
+out, i, section, seen = [], 0, False, []
+while i < len(lines):
+    l = lines[i]
+    if l.startswith("\ttargets: {"):
+        section = True
+    elif section and l == "\t}":
+        section = False
+    m = re.match(r"^\t\t([a-z0-9]+): \{$", l) if section else None
+    if m:
+        if m.group(1) not in keep:
+            while out and out[-1].startswith("\t\t#"):
+                out.pop()
+            while not lines[i].startswith("\t\t},"):
+                i += 1
+            i += 1
+            continue
+        seen.append(m.group(1))
+    out.append(l)
+    i += 1
+if sorted(seen) != sorted(keep):
+    sys.exit(f"{path}: the targets section has {seen}, not all of {keep}")
+open(path, "w").write("\n".join(out))
+PY
+}
+
 # notices DIR: the license files into DIR (a bundle or the release itself): LICENSE,
 # THIRD_PARTY_NOTICES.md and licenses/.
 # notices DIR --only [HEADING...]: LICENSE, and only when HEADING is given, a
@@ -407,4 +529,27 @@ if missing:
 head = "# Third-party notices\n\nThis bundle contains code of the projects below. Its own code is under the Universal Permissive License 1.0 (`LICENSE`).\n\n"
 open(out, "w").write(head + "".join(p.rstrip("\n") + "\n\n" for p in keep).rstrip("\n") + "\n")
 PY
+}
+
+# media_libs STAGE TARGET...: the libraries of hostlib/media and hostlib/opus of each target in media/T/,
+# where `boink build` takes them from (media.zig), and their licenses.
+media_libs() {
+  local st=$1 t lib part
+  shift
+  for t in "$@"; do
+    case $t in
+    x64glibc) lib=x86_64-linux/libboink_media.so ;;
+    arm64glibc) lib=aarch64-linux/libboink_media.so ;;
+    x64mingw) lib=x86_64-windows/boink_media.dll ;;
+    arm64mac) lib=aarch64-macos/libboink_media.dylib ;;
+    *) die "no libboink_media for $t" ;;
+    esac
+    mkdir -p "$st/media/$t"
+    cp "zig-out/media/$lib" "$st/media/$t/" || die "no libboink_media of $t (zig build media-libs)"
+    for part in packs audio opus; do
+      cp "zig-out/media/${lib/boink_media/boink_$part}" "$st/media/$t/" || die "no libboink_$part of $t (zig build media-libs)"
+    done
+  done
+  cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$st/media/"
+  cp hostlib/opus/LICENSE.md "$st/media/OPUS-LICENSE.md"
 }

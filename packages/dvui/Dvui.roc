@@ -6,6 +6,7 @@ import core.Ctx
 import core.Io
 import core.Input
 import core.Lazy
+import core.Editor
 import Prop
 import Color
 import Style
@@ -13,6 +14,7 @@ import Theme
 import Icon
 import Asset
 import Tween
+import EditorWire
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
 ## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
@@ -26,9 +28,9 @@ import Tween
 ## so `Dvui.button([Dvui.on_slide(..)], ..)` is a compile error naming
 ## `accepts_slide` and `Dvui.Button`. Capabilities: `box` (sizes, pad, radius,
 ## shadow, opacity), `paint` (bg, fg, border), `children` (gap, align, justify,
-## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `text_flow`
-## (wrap, selectable), `edit` (value, placeholder, input events), `submit`,
-## `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
+## equal), `click`, `hover`, `font` (font, font_size, weight, italic), `wrap`, `text_flow`
+## (selectable, text_align), `edit` (value, placeholder, input events), `submit`,
+## `code` (the props of `code_editor`), `check`, `slide`, `pick`, `focus` (disabled, tab order, autofocus, focus
 ## events), `window`. Props any node takes (`id`, `class`, `tooltip`,
 ## `align_self`, `anchor`, `on_with`) have no capability. The types are erased
 ## when the view is built: the wire output is the same as untyped attributes.
@@ -111,6 +113,8 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_text_flow : Label -> {}
 		accepts_text_flow = |_| {}
+		accepts_wrap : Label -> {}
+		accepts_wrap = |_| {}
 		accepts_pointer : Label -> {}
 		accepts_pointer = |_| {}
 	}
@@ -161,7 +165,23 @@ Dvui :: [].{
 		accepts_font = |_| {}
 		accepts_edit : TextArea -> {}
 		accepts_edit = |_| {}
+		accepts_wrap : TextArea -> {}
+		accepts_wrap = |_| {}
 		accepts_focus : TextArea -> {}
+		accepts_focus = |_| {}
+	}
+
+	## The marker of `code_editor`.
+	CodeEditor := [].{
+		accepts_box : CodeEditor -> {}
+		accepts_box = |_| {}
+		accepts_paint : CodeEditor -> {}
+		accepts_paint = |_| {}
+		accepts_font : CodeEditor -> {}
+		accepts_font = |_| {}
+		accepts_code : CodeEditor -> {}
+		accepts_code = |_| {}
+		accepts_focus : CodeEditor -> {}
 		accepts_focus = |_| {}
 	}
 
@@ -394,7 +414,7 @@ Dvui :: [].{
 
 	## What `onsort` of a `<table>` gives its handler: the column of the clicked header,
 	## from 0, and the direction (the host flips it on a second click).
-	SortEvent : { column : U64, direction : Dvui.SortDir }
+	SortEvent : Input.SortEvent
 
 	## Batch 3B. A column of a `table`: its header, its width (`Px`, `Fill`, `Fit`,
 	## `Pct`) and the view of its cell (of a row's item).
@@ -737,7 +757,9 @@ Dvui :: [].{
 	italic : {} -> Prop(s, w) where [w.accepts_font : w -> {}]
 	italic = |{}| Prop.static("italic", "")
 
-	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	## What happens to a line that is wider than its label. In a `text_area`, `Clip` keeps
+	## each line whole and the area scrolls sideways; the default breaks lines at words.
+	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_wrap : w -> {}]
 	wrap = |wr| Prop.static("wrap", Style.wrap_wire(wr))
 
 	## The text's place in a label wider than it (a `Fill` or `Px` width).
@@ -778,6 +800,74 @@ Dvui :: [].{
 	## A multi-line text field. Enter adds a line; no `submit`.
 	text_area : List(Prop(s, Dvui.TextArea)) -> View(s)
 	text_area = |props| View.node("text_area", flat(props), [])
+
+	## A code editor with line numbers. The app holds the text, and with it the selection, the
+	## colours and the steps of undo (core `Editor`):
+	##
+	## ```roc
+	## Dvui.code_editor([
+	##     Dvui.code_of(|m| m.text),
+	##     Dvui.on_edit(|edit, m| { ..m, text: Editor.apply(m.text, edit), history: m.history.push(edit) }),
+	##     Dvui.spans_of(|m| m.spans),
+	## ])
+	## ```
+	##
+	## The editor shows the app's text: an edit that `on_edit` does not apply is undone. Tab
+	## indents, and Escape then Tab leaves the editor. The font is the mono font of the theme
+	## unless `font_family` names another one of fixed width.
+	##
+	## `main` needs the field `editor: {}` (core `App`). boink adds it to an app that it builds.
+	code_editor : List(Prop(s, Dvui.CodeEditor)) -> View(s)
+	code_editor = |props| View.node("code_editor", flat(props), [])
+
+	code_of : (s -> Str) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	code_of = |f| Prop.one(Hole(12, "value", View.str_fn(f)))
+
+	## Each edit of the user. Several keys that came in one frame are one edit.
+	on_edit : (Editor.Edit, s -> s) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	on_edit = |k| Prop.one(On("edit", 0, Pure(|s, _, _, ev| k(EditorWire.edit(ev), s))))
+
+	## The selection. The editor scrolls to the caret when the app moves it.
+	selection_of : (s -> Editor.Selection) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	selection_of = |f| Prop.one(Hole(11, "selection", View.str_fn(|s| EditorWire.selection(f(s)))))
+
+	on_select : (Editor.Selection, s -> s) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	on_select = |k| Prop.one(On("select", 0, Pure(|s, _, _, ev| k(EditorWire.selection_data(ev), s))))
+
+	## The colours, for the text of the same model, in the order of the text. The editor moves
+	## the spans that it has with each edit until the app gives new ones.
+	spans_of : (s -> List(Editor.Span)) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	spans_of = |f| Prop.one(Hole(11, "spans", View.str_fn(|s| EditorWire.spans(f(s)))))
+
+	## Messages at places of the text, moved with an edit as `spans_of`.
+	marks_of : (s -> List(Editor.Mark)) -> Prop(s, w) where [w.accepts_code : w -> {}]
+	marks_of = |f| Prop.one(Hole(11, "marks", View.str_fn(|s| EditorWire.marks(f(s)))))
+
+	## What Tab inserts: a tab, or spaces up to the next multiple of their number (at most 16).
+	tab_key : Editor.Indent -> Prop(s, w) where [w.accepts_code : w -> {}]
+	tab_key = |i| Prop.static("indent", EditorWire.indent(i))
+
+	# What boink writes for the attributes and events of a `<code_editor>` (packages/dvui/boink.zon).
+	edited : Str, Str -> Str
+	edited = |old, ev| Editor.apply(old, EditorWire.edit(ev))
+
+	edit_data : Str -> Editor.Edit
+	edit_data = |ev| EditorWire.edit(ev)
+
+	selection_wire : Editor.Selection -> Str
+	selection_wire = |s| EditorWire.selection(s)
+
+	selection_data : Str -> Editor.Selection
+	selection_data = |ev| EditorWire.selection_data(ev)
+
+	spans_wire : List(Editor.Span) -> Str
+	spans_wire = |list| EditorWire.spans(list)
+
+	marks_wire : List(Editor.Mark) -> Str
+	marks_wire = |list| EditorWire.marks(list)
+
+	indent_wire : Editor.Indent -> Str
+	indent_wire = |i| EditorWire.indent(i)
 
 	## Show each character of a `text_input` as a dot.
 	password : {} -> Prop(s, w) where [w.accepts_submit : w -> {}]
@@ -1311,7 +1401,11 @@ Dvui :: [].{
 	## Retained drawing: the shapes of the model, drawn every frame from the hole's
 	## last value (the hole runs only when the model changes).
 	canvas : List(Prop(s, Dvui.Canvas)), (s -> List(Dvui.Shape)) -> View(s)
-	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Str.join_with(shapes(m).map(shape_wire), "\n")))), [])
+	canvas = |props, shapes| View.node("canvas", flat(props).append(Hole(11, "shapes", View.str_fn(|m| Dvui.shapes_wire(shapes(m))))), [])
+
+	## The shapes for the markup of a template: `<canvas shapes={Dvui.shapes_wire(shapes)} />`.
+	shapes_wire : List(Dvui.Shape) -> Str
+	shapes_wire = |shapes| Str.join_with(shapes.map(shape_wire), "\n")
 
 	## The GPU surface of a canvas: `GpuDevice.surface!(name)` of the app gets a surface of the
 	## canvas's size in device pixels, and the canvas draws its picture at each `frame!`, under
@@ -1432,13 +1526,13 @@ Dvui :: [].{
 	## item's start): the host sends the move and the list behind `lens` is written.
 	reorder : List(Prop(s, Dvui.Container)), Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	reorder = |props, lens, key, item| {
-		moved = |s, _, _, ev|
-			match ev.split_on("\t") {
-				[f, t] => lens.modify(s, |l| move_item(l, U64.from_str(f) ?? 0, U64.from_str(t) ?? 0))
-				_ => s
-			}
+		moved = |s, _, _, ev| lens.modify(s, |l| Input.apply_reorder(l, reorder_event(ev)))
 		View.node("reorder", flat(props).append(On("reorder", 0, Pure(moved))), [Lift.each_eq(lens, key, item)])
 	}
+
+	## The move of the event text of the host: what `onreorder` of a `<reorder>` gets.
+	reorder_data : Str -> Input.Reorder
+	reorder_data = |ev| reorder_event(ev)
 
 	## Notifications in a corner of the window, over everything: one per item of the
 	## list behind `lens` (the model owns them; a `task` can remove one after a delay).
@@ -1910,18 +2004,6 @@ set_width = |l, i, px| {
 	$out.set(i, px) ?? $out
 }
 
-# Batch 3B: move item `from` to before index `before` (indices of the old list).
-move_item : List(a), U64, U64 -> List(a)
-move_item = |l, from, before|
-	match l.get(from) {
-		Err(_) => l
-		Ok(x) => {
-			rest = l.drop_at(from)
-			at = if (before > from) before - 1 else before
-			rest.take_first(at).append(x).concat(rest.drop_first(at))
-		}
-	}
-
 # A color on the shapes wire: `-` for Default (spaces split the fields).
 cw : Color -> Str
 cw = |c| {
@@ -2080,7 +2162,19 @@ anchor_str = |a|
 		BottomRight => "1 1"
 	}
 
-# Event data of a key: key, code and flags, split by tabs (as `Html`).
+# Event data of a reorder: "<from>\t<to>" (one row; `to` in the list before the move).
+reorder_event : Str -> Input.Reorder
+reorder_event = |ev|
+	match ev.split_on("\t") {
+		[f, t] =>
+			match (U64.from_str(f), U64.from_str(t)) {
+				(Ok(from), Ok(to)) => { from: [from], to }
+				_ => { from: [], to: 0 }
+			}
+		_ => { from: [], to: 0 }
+	}
+
+# Event data of a sort: "<column>\t<asc or desc>".
 sort_event : Str -> Dvui.SortEvent
 sort_event = |ev|
 	match ev.split_on("\t") {
@@ -2088,6 +2182,7 @@ sort_event = |ev|
 		_ => { column: 0, direction: Asc }
 	}
 
+# Event data of a key: key, code and flags, split by tabs (as `Html`).
 key_event : Str -> Dvui.KeyEvent
 key_event = |ev| {
 	parts = ev.split_on("\t")
@@ -2197,7 +2292,10 @@ expect View.render(Dvui.column([Dvui.style_of(|m| Style.new.pad(m))], []), 4) ==
 expect View.render(Dvui.button([Dvui.style_if(|m| m, Style.new.bg(Token(Primary)), Style.new)], []), Bool.True) == "<button style=\"bg\t@primary\"></button>"
 expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if (st.hovered) Token(PrimaryHover) else Token(Primary)))], []), 3) == "<button style=\"bg\t@primary\nradius\t3\nhover:bg\t@primary_hover\"></button>"
 expect View.render(Dvui.grid_cols([Px(80), Fill, Fit, Pct(20)], [], []), {}) == "<grid cols=\"4\" col_sizes=\"80 fill fit 20%\"></grid>"
-expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4], 3, 0) == [4, 1, 2, 3] and move_item([1, 2, 3], 1, 3) == [1, 3, 2]
+expect Dvui.reorder_data("0\t3") == { from: [0], to: 3 }
+
+# Text that is not two places moves nothing.
+expect ["", "3", "a\t1", "1\tb", "-1\t2", "1\t2\t3"].map(Dvui.reorder_data) == List.repeat({ from: [], to: 0 }, 6)
 expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
 expect View.render(Dvui.canvas([Dvui.gpu("fractal")], |_| []), {}) == "<canvas gpu=\"fractal\" shapes=\"\"></canvas>"
 # EV8: the pointer handlers' events and mode bits (128 `|capture`, 256 samples, 512 `|lock`).

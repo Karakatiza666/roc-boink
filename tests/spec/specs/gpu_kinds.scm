@@ -10,6 +10,7 @@
     (hosts web blitz dvui))
   (steps
     (only dvui (host sim))
+    (only dvui (host gpu-surface pic 64 48))
     (click (css "#kinds"))
     (until 20000 (expect-text (css "#log") "read 1,2,30,4; doubled 2,4,60,8; grid ok; stride invalid; source invalid; stale invalid; 132 made; 133 made"))
     (expect-law)))

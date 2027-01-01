@@ -31,13 +31,16 @@
 # note: static export (by hand on d18a792c, no systemd-run, 2026-12-27): web/runtime.js.raw 98752 and .br 25600 (record 97714 / 25330), web/router.js.raw 9088 and .br 2880 (record 8984 / 2830), tool/boink.x86_64-linux 6112000 (record 6051432): the static content that the runtime keeps and the router fetches with the page, and the exporter in boink; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-27. The other rows were not recorded again.
 # note: JavaScript components (by hand on 1f6ab55d, no systemd-run, 2026-12-27): web/runtime.js.raw 103360 and .br 26880 (record 102309 / 26599), tool/boink.x86_64-linux 6272000 (record 6246248): the property values and events of web components in the runtime, and the component files in boink. web/js.js.raw 4096 and web/js.js.br 1344 (record 4050 / 1319): the new add-on that starts the components of `.js` files, which boink build puts in a site only for an app that uses one. The budgets are accepted by the user 2026-12-27. The other rows were not recorded again.
 # note: tool/boink.x86_64-linux 6406336 (by hand on 0931c014, no systemd-run, 2026-12-28; record 6359656, before 6246248): the bundle of component files that import packages (+38272), `boink bundle` for macOS (+27136), Build.roc on Windows and macOS (+16896), the DVUI fixes (+14976) and recursive snippets inside an each (+16128). The budget is accepted by the user 2026-12-28. The other rows were not recorded again.
+# note: game modules (2026-12-28, no systemd-run): the budgets of web/gpu.js, game.js, render.js, devices.js, text.js, audio.js, saves.js, send.js, audio.mixer.wasm, audio.decode.wasm (raw and .br) and tool/boink.x86_64-linux 6734464 are the measurement at 29078bb97 + 1 %, rounded up to 64 B. web/runtime.js.raw 89088 and .br 25856 are lower than before, because the release scripts have no indentation. All approved by the maintainer on 2026-12-28. web/assets.js and web/pictures.js have no budget yet.
 # note: tool/boink.x86_64-linux 6480320 (by hand on the rebased plugin-release, no systemd-run, 2026-12-28; record 6416104, before 6403432 with npm support): the runner and static export on five targets, the export file name check (case folding with the NTFS uppercase table), the Windows fixes; measured + 1 %, rounded up to 64 B, approved by the user on 2026-12-28. The other rows were not recorded again.
 # note: bundle/roc-boink-plugin.tar.zst 490383 (by hand on 91ccc2d0, 2026-12-28): the compressed roc-boink-plugin bundle of scripts/release-plugin.sh (normalized hosts, roc bundle --compression 19) with the runner hosts of five targets and kernel32.lib (P9); 2517768 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md Q7). perf-record.sh does not measure bundle/* rows and keeps them.
 # note: bundle/roc-boink-web.tar.zst 904547 (by hand on b43bf2ece, 2026-12-28): the compressed roc-boink-web bundle of scripts/release.sh (ROCCONSTEIN_URLS=none, roc bundle --compression 19) with the export hosts of five targets and kernel32.lib (P11); 6413517 B expanded. The four new targets add about 361000 B compressed (the same files with and without them, tar and zstd -19: 903543 / 542202) and 2055618 B expanded. A record with no budget, user decision (docs/design/plugin-hosts-design.md section 11). perf-record.sh does not measure bundle/* rows and keeps them.
+# note: web/packs.js, web/blocks.js, web/packs.decode.wasm and web/packs.heights.wasm (raw and .br, by hand on 522494480, no systemd-run, 2026-12-30): new rows for the files that load asset packs, measured + 1 %, rounded up to 64 B. The budgets wait for the user's acceptance.
+# note: tool/boink.x86_64-linux 5033224 (by hand on 522494480, no systemd-run, 2026-12-30; before 6748680): no std.mem.sort (-266752) and one function for the holes of messages and generated lines (-1448704). The budget is kept.
 # note: tool/boink.x86_64-linux 6488576 (by hand on boink-fixes, no systemd-run, 2027-01-01; record 6488552, before 6416104; master 6b4ada29d measures 6479592): indented scripts with the error INDENTATION (about 7.8 KB), the kept model of `boink dev` (about 1 KB), `/` in `class:` names. They did not fit in the 728 B that were left. The budget is the record rounded up to 64 B, approved by the user on 2027-01-01. The other rows were not recorded again.
-# commit: 2b865ebc dirty
-# date: 2026-12-27T11:35:39Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 31.38 26.30 31.36
+# commit: 1fb3279d3 with the budgets of this commit
+# date: 2026-12-29T00:05:32Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 47.25 67.29 75.48
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
@@ -46,44 +49,70 @@
 web/size/counter_l3.wasm	95484	96320
 web/size/jsbench_l3.wasm	119715	120832
 web/size/todomvc_l3.wasm	139381	140672
-web/size/stress_l3.wasm	183913	185664
-web/size/api_l3.wasm	521421	522688
-web/size/form.wasm	269914	272512
-web/size/storage_l3.wasm	170913	171000
+web/size/stress_l3.wasm	183911	185664
+web/size/api_l3.wasm	521056	522688
+web/size/form.wasm	269912	272512
+web/size/storage_l3.wasm	168621	171000
 web/size/shared_l3.wasm	119275	120384
 web/size/outer.wasm	94457	95296
 web/size/widgets_l3.wasm	260625	263168
 web/size/jsbench.wasm	111824	112832
 web/size/todomvc.wasm	118606	119680
 web/size/contacts.wasm	112263	113280
-web/size/routes.wasm	316955	320000
+web/size/routes.wasm	316953	320000
 web/speed/jsbench.wasm	129668	130816
 web/size/parts.wasm	123761	-
 web/size/slots_nested.wasm	124503	-
-web/size/render_value.wasm	108397	-
+web/size/render_value.wasm	108498	-
 web/size/tree.wasm	110196	111168
 web/size/tree.wasm.br	41716	42112
-web/runtime.js.raw	102309	103360
-web/runtime.js.br	26599	26880
-web/router.js.raw	8984	9088
-web/router.js.br	2830	2880
-web/stream.js.raw	4731	4800
-web/stream.js.br	1660	1664
-web/pointer.js.raw	3436	3500
-web/pointer.js.br	1186	1210
-web/locks.js.raw	901	960
-web/locks.js.br	414	448
-web/gpu.js.raw	18418	18624
-web/gpu.js.br	5743	5824
-web/game.js.raw	27358	27392
-web/game.js.br	8123	8192
-web/render.js.raw	13179	13184
-web/render.js.br	4321	4416
-web/controls.js.raw	3211	3264
-web/controls.js.br	1292	1344
-web/js.js.raw	4050	4096
-web/js.js.br	1319	1344
-tool/boink.x86_64-linux	6488552	6488576
+web/runtime.js.raw	88158	89088
+web/runtime.js.br	25566	25856
+web/router.js.raw	8258	9088
+web/router.js.br	2767	2880
+web/stream.js.raw	4079	4800
+web/stream.js.br	1588	1664
+web/pointer.js.raw	3152	3500
+web/pointer.js.br	1146	1210
+web/locks.js.raw	779	960
+web/locks.js.br	408	448
+web/gpu.js.raw	19303	19520
+web/gpu.js.br	6377	6464
+web/game.js.raw	27416	27712
+web/game.js.br	8467	8576
+web/send.js.raw	1626	1664
+web/send.js.br	812	832
+web/render.js.raw	14325	14528
+web/render.js.br	4625	4672
+web/controls.js.raw	3198	3264
+web/controls.js.br	1323	1344
+web/devices.js.raw	16381	16576
+web/devices.js.br	5491	5568
+web/assets.js.raw	11440	-
+web/assets.js.br	3749	-
+web/pictures.js.raw	5027	-
+web/pictures.js.br	1836	-
+web/packs.js.raw	3380	3456
+web/packs.js.br	1290	1344
+web/blocks.js.raw	35814	36224
+web/blocks.js.br	10664	10816
+web/text.js.raw	7469	7552
+web/text.js.br	2617	2688
+web/audio.js.raw	16709	16896
+web/audio.js.br	5090	5184
+web/saves.js.raw	3142	3200
+web/saves.js.br	1178	1216
+web/js.js.raw	3431	4096
+web/js.js.br	1265	1344
+web/audio.mixer.wasm.raw	58630	59264
+web/audio.mixer.wasm.br	21944	22208
+web/audio.decode.wasm.raw	134491	135872
+web/audio.decode.wasm.br	57139	57728
+web/packs.decode.wasm.raw	151534	153088
+web/packs.decode.wasm.br	39318	39744
+web/packs.heights.wasm.raw	12057	12224
+web/packs.heights.wasm.br	4485	4544
+tool/boink.x86_64-linux	5033224	6488576
 bundle/roc-boink-plugin.tar.zst	490383	-
 bundle/roc-boink-web.tar.zst	904547	-
 dvui/headless/libhost.a	4315504	-

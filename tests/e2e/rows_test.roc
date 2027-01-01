@@ -152,10 +152,10 @@ awaits = |k| "app.exports.stat_all(4 + ${k})"
 
 law! = |page, label| {
 	got = Browser.law!(page)?
-	if got.starts_with("ok ") Ok({}) else Err(RenderLaw(label, got))
+	if (got.starts_with("ok ")) Ok({}) else Err(RenderLaw(label, got))
 }
 
 expect_eq! = |page, js, want, label| {
 	got = Browser.eval!(page, js)?
-	if got == want Ok({}) else Err(Mismatch(label, got))
+	if (got == want) Ok({}) else Err(Mismatch(label, got))
 }

@@ -1,0 +1,107 @@
+> start
+= TEMPLATE 1 PROTO 16 ATTRDEF 21 HANDLER 2 CLONE 1 TEXT 1 ATTR 13 | views 10 calls 14 blocks 1
+> click button "setup"
+= | views 0 calls 0 blocks 1 tasks 1
+  @0 t1 start
+  @0 t1 gpu 120: asked
+> await-work
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 gpu 120: 200
+  @0 t1 gpu 133: asked
+  @0 t1 gpu 133: 200
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> drawables screen 0
+drawables screen: 0
+= | views 0 calls 0 blocks 1
+> frame 1000
+= | views 0 calls 0 blocks 1
+> drawables screen 1
+drawables screen: 1
+= | views 0 calls 0 blocks 1
+> devices-mac-press panel
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> input focus 0 1
+= | views 0 calls 0 blocks 1
+> frame 1016
+= | views 0 calls 0 blocks 1
+> devices-mac-press free
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> frame 1032
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (overlay :width "fixed:320" :height "fixed:200" :padding "8 8 8 8"
+    (gpu-surface :id "screen" :name "screen" :width "fill" :height "fill")
+    (box :id "panel" :anchor "top-leading" :fill "rgba:0000ff:128"
+      (text :id "score" "score"))
+    (text :id "free" :anchor "center" "free")
+    (vstack :id "open" :anchor "leading" :spacing "40"
+      (button "setup")
+      (button "show"))
+    (button :id "jump" :anchor "bottom-trailing" :data-control "3" "jump")
+    (text :id "shown" :anchor "bottom" "presses 1, jumps 0")))
+> devices-mac-press open
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> frame 1048
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (overlay :width "fixed:320" :height "fixed:200" :padding "8 8 8 8"
+    (gpu-surface :id "screen" :name "screen" :width "fill" :height "fill")
+    (box :id "panel" :anchor "top-leading" :fill "rgba:0000ff:128"
+      (text :id "score" "score"))
+    (text :id "free" :anchor "center" "free")
+    (vstack :id "open" :anchor "leading" :spacing "40"
+      (button "setup")
+      (button "show"))
+    (button :id "jump" :anchor "bottom-trailing" :data-control "3" "jump")
+    (text :id "shown" :anchor "bottom" "presses 2, jumps 0")))
+> devices-mac-press panel
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> frame 1064
+= | views 0 calls 0 blocks 1
+> devices-mac-press score
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> frame 1080
+= | views 0 calls 0 blocks 1
+> devices-mac-press jump
+= | views 0 calls 0 blocks 1
+> devices-mac-release
+= | views 0 calls 0 blocks 1
+> frame 1096
+= | views 0 calls 0 blocks 1
+> click button "show"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (overlay :width "fixed:320" :height "fixed:200" :padding "8 8 8 8"
+    (gpu-surface :id "screen" :name "screen" :width "fill" :height "fill")
+    (box :id "panel" :anchor "top-leading" :fill "rgba:0000ff:128"
+      (text :id "score" "score"))
+    (text :id "free" :anchor "center" "free")
+    (vstack :id "open" :anchor "leading" :spacing "40"
+      (button "setup")
+      (button "show"))
+    (button :id "jump" :anchor "bottom-trailing" :data-control "3" "jump")
+    (text :id "shown" :anchor "bottom" "presses 2, jumps 1")))
+> drawables screen 7
+drawables screen: 7
+= | views 0 calls 0 blocks 1
+> capture screen
+= | views 0 calls 0 blocks 1

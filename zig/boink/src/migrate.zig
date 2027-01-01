@@ -706,11 +706,7 @@ pub fn migrate(a: Allocator, inputs: []const Input, opts: Options) !Result {
         }
         if (plan) |p| try changed.append(a, p);
     }
-    std.mem.sort(Changed, changed.items, {}, struct {
-        fn lt(_: void, x: Changed, y: Changed) bool {
-            return std.mem.lessThan(u8, x.path, y.path);
-        }
-    }.lt);
+    sortm.unique(Changed, "path", changed.items);
     for (lib_dirs.keys(), lib_dirs.values()) |d, n| try notes.append(a, try std.fmt.allocPrint(a, "{s}: no app.roc here or above: {d} alias{s} of its templates {s} private now. `boink migrate --library` keeps them public.", .{ d, n, if (n == 1) "" else "es", if (n == 1) "is" else "are" }));
     return .{ .changed = changed.items, .notes = notes.items, .private_aliases = private_aliases };
 }
@@ -734,7 +730,7 @@ fn nearest(a: Allocator, by_path: *const std.StringHashMapUnmanaged(usize), dir:
 const Edit = struct { start: usize, end: usize, text: []const u8 };
 
 fn applyEdits(a: Allocator, src: []const u8, edits: []Edit) ![]const u8 {
-    std.mem.sort(Edit, edits, {}, struct {
+    std.sort.insertion(Edit, edits, {}, struct {
         fn lt(_: void, x: Edit, y: Edit) bool {
             return x.start < y.start or (x.start == y.start and x.end < y.end);
         }

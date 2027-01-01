@@ -1,14 +1,16 @@
-//! The GPU kinds 120 to 138 of the native hosts on `wgpu-native` (docs/design/gpu-worker-design.md
-//! 6.4, 6.5, 6.8): one shared implementation for Android, macOS and DVUI. It follows the wire forms
-//! of the web host (`platforms/web/www/gpu.js`).
+//! The GPU kinds 120 to 138, and the GPU half of 145, of the native hosts on `wgpu-native`
+//! (docs/design/gpu-worker-design.md 6.4, 6.5, 6.8): one shared implementation for Android, macOS
+//! and DVUI. It follows the wire forms of the web host (`platforms/web/www/gpu.js`). The interface
+//! of a host is in api.zig.
 //!
 //! Placement rule (6.8): this file imports nothing of an engine root and calls no Swift or JNI
 //! symbol. The host gives the allocator (thread-safe), a wake function and the native surfaces.
 //!
 //! Threads (6.2): every `wgpu-native` call runs on the one GPU thread of a `Service` (G), never on
 //! a fiber stack, or on the present thread P of the DVUI GPU host (`present.zig`), which takes the
-//! device locks (`DeviceLock`) where it needs them. The host thread calls `submit` (the request is copied), then waits for `wake(ctx,
-//! ticket)` (called on the GPU thread) and takes the answer with `take`. `free`, `endScope` and the
+//! device locks (`DeviceLock`) where it needs them. The host thread calls `submit`
+//! (the request is copied; `submitHeld` borrows the bytes), then waits for `wake(ctx, ticket)`
+//! (called on the GPU thread) and takes the answer with `take`. `free`, `endScope` and the
 //! surface events are queued in order with the requests, so the handle table, the owners and the
 //! pipeline cache (`table.zig`) belong to the GPU thread alone.
 //!
@@ -33,6 +35,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const table = @import("table.zig");
 const bindcache = @import("bindcache.zig");
+pub const times_api = @import("times_api.zig");
 pub const commands = @import("commands.zig");
 pub const c = @import("wgpu_c");
 
@@ -44,13 +47,13 @@ pub const uiframe = @import("uiframe.zig");
 pub const uirec = @import("uirec.zig");
 /// The start lines of the DVUI GPU host.
 pub const start = @import("start.zig");
+const pipes = @import("pipes.zig");
+pub const pipe_file = @import("pipe_file.zig");
 
 /// A native surface that the host gives for an element name (6.6). `none`: no window (a test or a
 /// headless host); `frame!` then draws into an offscreen screen texture.
 pub const Native = union(enum) {
     none,
-    /// Tests: one of several windows, with the offscreen screen of `none`.
-    unseen: u32,
     metal_layer: *anyopaque,
     android_window: *anyopaque,
     /// X11. Vulkan takes XCB where the driver has it, OpenGL takes Xlib. `xcb`: the connection of
@@ -58,6 +61,21 @@ pub const Native = union(enum) {
     xlib: struct { display: *anyopaque, window: u64, xcb: ?*anyopaque = null },
     wayland: struct { display: *anyopaque, surface: *anyopaque },
     win32: struct { hinstance: ?*anyopaque, hwnd: *anyopaque },
+    /// Tests: a surface with no window that counts its gets and presents.
+    fake: *FakeSurface,
+};
+
+/// Tests: the results of the gets of a `Native.fake`, in order, then `ok`. Read the counts after a
+/// `Service.sync`.
+pub const FakeSurface = struct {
+    pub const Get = enum { ok, timeout, outdated, lost };
+    script: []const Get = &.{},
+    /// How long each get waits.
+    get_ms: u64 = 0,
+    gets: u32 = 0,
+    presents: u32 = 0,
+    configures: u32 = 0,
+    size: [2]u32 = .{ 0, 0 },
 };
 
 /// The window system connection of the host. OpenGL presents only on an instance that has it, so a
@@ -88,10 +106,16 @@ pub const Options = struct {
     /// The DVUI GPU host: a `none` surface has no screen texture, kind 130 draws nothing (P draws the
     /// canvas) and `screen` answers an error.
     no_screen: bool = false,
-    /// Error scopes around each frame list (perf-010 P7). Off: a frame list pushes no scope and
-    /// its errors come from the uncaptured-error callback while G encodes and submits it, with
-    /// no spin on the events. Null: on in Debug builds only. Task lists always have scopes.
+    /// On: an error of the submission of a frame list is an uncaptured error, as for a task list. Off: it
+    /// is in the report of the list (perf-010 P7). Null: on in Debug builds only.
     frame_scopes: ?bool = null,
+    /// The threads that make render pipelines, at most `pipes.max_helpers`. 0: G makes them, one in
+    /// each round. Null: by the cores of the machine.
+    pipeline_threads: ?u32 = null,
+    /// The folder of the pipeline cache (pipe_file.zig); null: none is kept.
+    cache_folder: ?[]const u8 = null,
+    /// Another number for each version of the app: the cache of an old one is thrown away.
+    app_version: u64 = 0,
     /// Tests: the event log of G and P (frame-pipelining.md 12.1). Null: no log.
     log: ?*EventLog = null,
     /// Tests: no staging ring; every payload goes through the queue (the path of a full ring).
@@ -238,9 +262,9 @@ pub const ListStats = struct {
     ring_misses: u64 = 0,
 };
 
-/// A frame list that the service holds by reference, not by copy (`Service.frameListHeld`): G
+/// Bytes that the service holds by reference, not by copy (`frameListHeld`, `submitHeld`): G
 /// calls `release` once when it no longer reads the bytes (on G, or on the host thread in
-/// `stop`). The host frees the list then; it must not change the bytes before.
+/// `stop` or `cancel`). The host frees them then; it must not change the bytes before.
 pub const Held = struct {
     ctx: ?*anyopaque = null,
     release: *const fn (ctx: ?*anyopaque, token: u64) void,
@@ -309,6 +333,18 @@ const Job = struct {
     held: ?Held = null,
 };
 
+/// How long the GPU thread worked for the last frame list, without the wait for the window, and the thread (Linux
+/// and Android; 0 before the first list and elsewhere).
+pub const ListWork = struct {
+    ns: std.atomic.Value(u64) = .init(0),
+    thread: std.atomic.Value(i32) = .init(0),
+
+    fn done(w: *ListWork, ns: u64) void {
+        w.ns.store(ns, .monotonic);
+        if (builtin.os.tag == .linux) w.thread.store(@bitCast(std.os.linux.gettid()), .monotonic);
+    }
+};
+
 pub const Service = struct {
     gpa: std.mem.Allocator,
     opts: Options,
@@ -335,6 +371,7 @@ pub const Service = struct {
     /// `Frame.Raw`, the contract word first).
     arrivals: std.ArrayList(u8) = .empty,
     events: std.ArrayList(u8) = .empty,
+    list_work: ListWork = .{},
     /// The submissions of command lists so far (tests: the split of R13).
     submits: u64 = 0,
     /// The `screen` requests (read-backs of a surface for display); 0 in the DVUI GPU host.
@@ -349,8 +386,7 @@ pub const Service = struct {
     g_done: bool = false,
     /// Under the lock: G waits at a closed test latch.
     at_latch: bool = false,
-    /// Errors outside an error scope (P pushes none), less those of a frame list that G
-    /// encodes with no scope (they are its report).
+    /// Errors with no `Sink` open: P's calls and bugs.
     uncaptured: std.atomic.Value(u32) = .init(0),
     /// Under the lock.
     stats: ListStats = .{},
@@ -362,6 +398,8 @@ pub const Service = struct {
     canvas_tab: std.AutoHashMapUnmanaged(u64, c.WGPUTexture) = .empty,
     /// The canvas references that P holds now (`canvasTake` less `canvasGive`).
     canvas_refs: std.atomic.Value(i64) = .init(0),
+    /// Under the lock: a helper made a pipeline since the last round of G.
+    made: bool = false,
     /// GPU thread state.
     gpu: Gpu = undefined,
 
@@ -370,7 +408,7 @@ pub const Service = struct {
         const s = try gpa.create(Service);
         s.* = .{ .gpa = gpa, .opts = opts };
         s.gpu = Gpu.init(s);
-        s.thread = Thread.spawn(s) catch |e| {
+        s.thread = Thread.spawn(threadMain, s) catch |e| {
             gpa.destroy(s);
             return e;
         };
@@ -414,6 +452,20 @@ pub const Service = struct {
         s.next_ticket += 1;
         s.lock.unlock();
         try s.push(.{ .op = .kind, .ticket = ticket, .kind = kind, .num = num, .text = t, .body = b, .scope = scope });
+        return ticket;
+    }
+
+    /// `submit` with no copy of `body`: the service reads it until it calls `held.release` (once, on
+    /// any thread, also when the request is canceled or the service stops). On an error nothing is
+    /// queued and `release` is not called.
+    pub fn submitHeld(s: *Service, kind: u32, num: u64, text: []const u8, body: []const u8, scope: u64, held: Held) !u64 {
+        const t = try s.gpa.dupe(u8, text);
+        errdefer s.gpa.free(t);
+        s.lock.lock();
+        const ticket = s.next_ticket;
+        s.next_ticket += 1;
+        s.lock.unlock();
+        try s.push(.{ .op = .kind, .ticket = ticket, .kind = kind, .num = num, .text = t, .body = @constCast(body), .scope = scope, .held = held });
         return ticket;
     }
 
@@ -799,6 +851,14 @@ pub const Service = struct {
         s.lock.unlock();
         s.opts.wake(s.opts.ctx, ticket);
     }
+    /// A helper made a pipeline (`pipes.Pool.woken`).
+    fn onMade(ctx: *anyopaque) void {
+        const s: *Service = @ptrCast(@alignCast(ctx));
+        s.lock.lock();
+        s.made = true;
+        s.jobs_cv.broadcast();
+        s.lock.unlock();
+    }
 
     /// A frame list with a gate waits for P's count of records: up to the records that sample a
     /// surface that the list writes (G, under the lock, at the head of the queue).
@@ -815,7 +875,8 @@ pub const Service = struct {
         return done >= need;
     }
 
-    fn threadMain(s: *Service) void {
+    fn threadMain(ctx: *anyopaque) void {
+        const s: *Service = @ptrCast(@alignCast(ctx));
         // A round that could not run: the device lock was P's, or the first job waits for P. Then
         // G waits for a kick (`kicks` changes): P's count of records or the device lock changed.
         var deferred = false;
@@ -827,7 +888,7 @@ pub const Service = struct {
                 if (s.jobs.items.len > 0 and s.jobs.items[0].op == .stop) break;
                 if (deferred) {
                     if (s.kicks != seen_kicks) break;
-                } else if (s.jobs.items.len > 0) break;
+                } else if (s.jobs.items.len > 0 or s.made or !s.gpu.pool.idle()) break;
                 // While a map is pending the thread polls every millisecond; it never waits on one
                 // (wgpu-native gives no event to wait on).
                 if (s.gpu.inflight.items.len > 0 or s.parked.items.len > 0) {
@@ -865,7 +926,7 @@ pub const Service = struct {
                 continue;
             }
             // Each round (a job, a poll, the parked jobs) holds the device locks that it needs; G
-            // never waits for them. Only a frame list with no error scope needs no `scope`.
+            // never waits for them. Only a frame list with `frame_scopes` off needs no `scope`.
             seen_kicks = s.kicks;
             // (A round with no job only polls the maps: no scope either.)
             const scopeless = s.parked.items.len == 0 and (s.jobs.items.len == 0 or (s.jobs.items[0].op == .frame_list and !s.gpu.frameScopes()));
@@ -876,6 +937,7 @@ pub const Service = struct {
                 deferred = true;
                 continue;
             }
+            s.made = false;
             var job: ?Job = null;
             var gate_wait: ?u64 = null;
             if (s.jobs.items.len > 0) {
@@ -910,6 +972,7 @@ pub const Service = struct {
             }
             s.gpu.poll();
             s.gpu.unpark();
+            s.gpu.settle();
             s.dev.unlockG();
             // After the poll: the arrivals of the list are out before the waiters wake.
             const lost = s.gpu.isLost() and !lost_woken;
@@ -961,21 +1024,23 @@ const win = struct {
     extern "kernel32" fn QueryPerformanceFrequency(f: *i64) callconv(.winapi) i32;
 };
 
-const Thread = if (windows) struct {
+pub const Thread = if (windows) struct {
     t: std.Thread,
-    fn spawn(s: *Service) !@This() {
-        return .{ .t = try std.Thread.spawn(.{}, Service.threadMain, .{s}) };
+    pub fn spawn(comptime f: fn (*anyopaque) void, ctx: *anyopaque) !@This() {
+        return .{ .t = try std.Thread.spawn(.{}, f, .{ctx}) };
     }
-    fn join(t: @This()) void {
+    pub fn join(t: @This()) void {
         t.t.join();
     }
 } else struct {
     t: posix.pthread_t,
-    fn entry(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
-        Service.threadMain(@ptrCast(@alignCast(arg.?)));
-        return null;
-    }
-    fn spawn(s: *Service) !@This() {
+    pub fn spawn(comptime f: fn (*anyopaque) void, ctx: *anyopaque) !@This() {
+        const entry = struct {
+            fn entry(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
+                f(arg.?);
+                return null;
+            }
+        }.entry;
         var t: posix.pthread_t = undefined;
         // A secondary thread of Darwin has 512 KiB; the WGSL compiler of wgpu-native runs here.
         var attr: std.c.pthread_attr_t = undefined;
@@ -987,10 +1052,10 @@ const Thread = if (windows) struct {
         defer if (darwin) {
             _ = std.c.pthread_attr_destroy(&attr);
         };
-        if (posix.pthread_create(&t, if (darwin) &attr else null, entry, s) != 0) return error.ThreadSpawn;
+        if (posix.pthread_create(&t, if (darwin) &attr else null, entry, ctx) != 0) return error.ThreadSpawn;
         return .{ .t = t };
     }
-    fn join(t: @This()) void {
+    pub fn join(t: @This()) void {
         _ = posix.pthread_join(t.t, null);
     }
 };
@@ -1049,7 +1114,7 @@ pub const Cond = if (windows) struct {
 ///
 /// | Lock | Why | P holds it around | G holds it |
 /// | --- | --- | --- | --- |
-/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads (wgpu-native v29.0.1.1 and v30.0.0-rb.1, `ErrorSinkRaw.scopes`) | its create, write and encode calls and its submit | in a round that may push a scope: every round but a frame list with no scope (P7) |
+/// | `scope` (ScopeLock) | the error scopes of a device are one stack for all threads. G has none since `Sink`; the lock is left from then | its create, write and encode calls and its submit | in every round but a frame list with `frame_scopes` off (P7) |
 /// | `surface` (SurfaceLock) | `wgpuSurfaceConfigure` waits for the device to be idle, and wgpu-native aborts when another thread submits during that wait | configure (resize, Outdated, Lost), window add and remove, its teardown (with `scope`) | in every round |
 ///
 /// On wgpu-core 30 (the pin v30.0.0-rb.1) acquire and present hold no device lock of wgpu-core
@@ -1073,7 +1138,7 @@ pub const DeviceLock = struct {
     pub const Owner = enum { none, g, p };
     pub const Which = enum { scope, surface, both };
 
-    /// G: take `surface`, and `scope` when the round may push an error scope; false when P has one
+    /// G: take `surface`, and `scope` when the round needs it; false when P has one
     /// of them (G wants a round then).
     fn tryG(d: *DeviceLock, need_scope: bool) bool {
         d.m.lock();
@@ -1173,6 +1238,7 @@ const Surface = struct {
     name: []u8,
     native: Native,
     wsurf: c.WGPUSurface = null,
+    fake: ?*FakeSurface = null,
     format: c.WGPUTextureFormat = c.WGPUTextureFormat_BGRA8Unorm,
     configured: bool = false,
     /// The rgba8unorm texture that kernels write (6.6).
@@ -1185,8 +1251,16 @@ const Surface = struct {
     id_hint: u32 = 0,
     /// Kind 133: render passes draw into `storage`, and no kernel binds it.
     target: bool = false,
+    /// Of a `Target` surface: is the picture of `storage` on the screen? `listed`: the frame list
+    /// that runs now drew it, and `presentListed` shows it.
+    picture: enum { new, listed, shown } = .new,
     /// Changes each time `storage` is made again (the cache key, bindgroup-cache.md 4).
     gen: u32 = 0,
+
+    /// It has a window to present to.
+    fn windowed(sf: *const Surface) bool {
+        return sf.wsurf != null or sf.fake != null;
+    }
 };
 
 /// A render pipeline: its group layouts (explicit, for the dynamic offsets) and their slots.
@@ -1196,11 +1270,55 @@ const RenderPipeline = struct {
     groups: [][]table.Slot,
 };
 
-const BindGroup = struct { group: c.WGPUBindGroup, dynamic: u32 };
+/// `group` null: it named a texture of `follow!` that was made again, and one of its other
+/// resources is gone.
+const BindGroup = struct { group: c.WGPUBindGroup, dynamic: u32, recipe: ?*Recipe = null };
+
+/// What makes a bind group again after a texture of `follow!` in it got a new size.
+const Recipe = struct { layout: c.WGPUBindGroupLayout, slots: []table.Slot, bound: []table.Bound };
+
+/// `gen`: a new one each time that the texture of a `follow!` is made again (the cache keys).
+const Texture = struct {
+    t: c.WGPUTexture,
+    gen: u32 = 0,
+    w: u32,
+    h: u32,
+    format: usize,
+    usage: u64,
+    mips: u32 = 1,
+    layers: u32 = 1,
+    samples: u32 = 1,
+    dim: table.Dimension = .D2,
+    follow: ?table.Follow = null,
+
+    fn info(t: Texture) table.FormatInfo {
+        return table.formats[t.format];
+    }
+
+    fn isDepth(t: Texture) bool {
+        return t.info().px == 0;
+    }
+
+    /// The view that a kernel binds, with the declared dimension. The default dimension of
+    /// wgpu-native depends on the count of layers: it is 2D for an array of one layer. WGSL has no
+    /// storage cube, so a cube that a kernel writes is an array of its faces.
+    fn kernelView(t: Texture) c.WGPUTextureViewDescriptor {
+        var d = std.mem.zeroes(c.WGPUTextureViewDescriptor);
+        d.mipLevelCount = c.WGPU_MIP_LEVEL_COUNT_UNDEFINED;
+        d.arrayLayerCount = c.WGPU_ARRAY_LAYER_COUNT_UNDEFINED;
+        d.dimension = switch (t.dim) {
+            .D2 => c.WGPUTextureViewDimension_2D,
+            .D2Array => c.WGPUTextureViewDimension_2DArray,
+            .D3 => c.WGPUTextureViewDimension_3D,
+            .Cube => if (t.usage & 2 != 0) c.WGPUTextureViewDimension_2DArray else if (t.layers > 1) c.WGPUTextureViewDimension_CubeArray else c.WGPUTextureViewDimension_Cube,
+        };
+        return d;
+    }
+};
 
 const Obj = union(enum) {
     buffer: struct { b: c.WGPUBuffer, len: u64, indirect: bool },
-    texture: c.WGPUTexture,
+    texture: Texture,
     surface: *Surface,
     pipeline: Pipeline,
     sampler: c.WGPUSampler,
@@ -1212,7 +1330,7 @@ const Obj = union(enum) {
 /// `away`: the system took its window, and the element stays.
 const Known = struct { native: Native, w: u32, h: u32, id: ?u32 = null, away: bool = false };
 
-/// A wait for a host event: 128 for a name, 129 for another size of a surface, 130 for a window.
+/// A wait for a host event: 128 and 133 for a name (`id` the reserved number), 129 for another size of a surface, 130 for a window.
 const Waiter = struct { ticket: u64, kind: u32, name: []u8 = &.{}, id: u32 = 0, w: u32 = 0, h: u32 = 0 };
 
 /// A staging buffer that holds the `ReadBuffer` bytes of one submission.
@@ -1223,14 +1341,19 @@ const Slab = struct { buf: c.WGPUBuffer = null, cap: u64 = 0, used: bool = false
 const max_slabs = 8;
 
 /// One `ReadBuffer`: `at` its place in the slab; a `status` other than 200 has no bytes.
-const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: u64 = 0 };
+/// `times`: a `TimeSections`, whose bytes come from the timestamps of the batch (`Spans`).
+const Pending = struct { tag: u32, stamp: u64, len: u32, status: u16 = 200, at: u64 = 0, times: bool = false };
+
+/// The timestamps of the passes of a timed list: a start and an end each, at `at` of its slab.
+/// `sections`: the section of each pass (owned).
+const Spans = struct { at: u64 = 0, sections: []u32 = &.{} };
 
 /// The reads of one command list, in the order of the lists. `ticket` 0: a frame list, else the
 /// ticket of a kind 136 or 125 (no reads). No slab: nothing to wait for. `sent`: a list of
 /// `Gpu.send!`, whose answer goes to its `Sent`. `submit_ns`: the clock at its submit.
 /// `timed`: the last `time_bytes` of the slab are the list's timestamps.
 /// `raw`: a kind 126, whose answer is the first `raw` bytes of the slab.
-const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{}, raw: ?u64 = null };
+const Batch = struct { slab: ?u8 = null, ticket: u64 = 0, frame: u64 = 0, dropped: bool = false, lost: bool = false, sent: bool = false, timed: bool = false, used: u64 = 0, submit_ns: u64 = 0, reads: []Pending = &.{}, spans: Spans = .{}, raw: ?u64 = null };
 
 /// A slab bigger than this goes after a kind 126 that needed it (a big read does not stay).
 const max_kept_slab = 16 * 1024 * 1024;
@@ -1260,7 +1383,7 @@ const max_kept_chunk = 16 * 1024 * 1024;
 /// list, just before its submission (`flushQueued`).
 const Queued = union(enum) {
     buffer: struct { to: c.WGPUBuffer, at: u64, data: []const u8 },
-    texture: struct { to: c.WGPUTexture, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
+    texture: struct { to: c.WGPUTexelCopyTextureInfo, size: c.WGPUExtent3D, bytes_per_row: u32, rows: u32, data: []const u8 },
 };
 
 /// The bytes of the two timestamps of a sent list.
@@ -1269,7 +1392,11 @@ const time_bytes = 16;
 /// The queries of the GPU time of a sent list: a timestamp at its start and one at its end,
 /// resolved and copied into the slab behind its reads. One set serves every list: the lists run in
 /// the order of the queue.
-const Times = struct { set: c.WGPUQuerySet, resolved: c.WGPUBuffer };
+const Times = struct { set: c.WGPUQuerySet, resolved: c.WGPUBuffer, passes: u32 = 1 };
+
+/// The passes of one list that `TimeSections` can time (a query set has 4096 queries at most). The
+/// time of a later pass is left out.
+const max_timed = 2048;
 
 /// The time of a list, and whether the GPU's timestamps gave it.
 const Busy = struct { ns: u64, exact: bool };
@@ -1312,12 +1439,389 @@ fn failed(status: u16, index: u32, comptime fmt: []const u8, args: anytype) Fail
     return f;
 }
 
-/// A frame list with no error scope (P7): the uncaptured-error callback writes here when it runs
-/// on G while G encodes or submits the list (wgpu-native calls it in the call that failed).
-const FrameSink = struct { hit: bool = false, oom: bool = false, buf: [256]u8 = undefined, len: usize = 0 };
+/// The errors of the calls between `open` and `close` on one thread: wgpu-native calls the
+/// uncaptured-error callback in the call that failed. An error scope would not do: a device has one stack
+/// of them for all threads, so a scope of G would take the error of a helper (pipes.zig). Sinks nest.
+pub const Sink = struct {
+    hit: bool = false,
+    oom: bool = false,
+    buf: [1024]u8 = undefined,
+    len: usize = 0,
+    up: ?*Sink = null,
 
-/// Set on G while it encodes and submits a frame list with no error scope.
-threadlocal var frame_sink: ?*FrameSink = null;
+    pub fn open(k: *Sink) void {
+        k.* = .{ .up = sink_now };
+        sink_now = k;
+    }
+
+    pub fn close(k: *Sink) void {
+        sink_now = k.up;
+    }
+
+    /// 8 (out of memory) or 9 with the first message; null: no error.
+    pub fn answer(k: *const Sink, gpa: std.mem.Allocator) ?Answer {
+        if (!k.hit) return null;
+        return textAnswerOf(gpa, if (k.oom) 8 else 9, "{s}", .{k.buf[0..k.len]});
+    }
+};
+
+threadlocal var sink_now: ?*Sink = null;
+
+fn textAnswerOf(gpa: std.mem.Allocator, status: u16, comptime fmt: []const u8, args: anytype) Answer {
+    const t = std.fmt.allocPrint(gpa, fmt, args) catch return .{ .status = status };
+    return .{ .status = status, .text = t };
+}
+
+fn dropRender(gpa: std.mem.Allocator, x: RenderPipeline) void {
+    if (x.p != null) lib.wgpuRenderPipelineRelease(x.p);
+    for (x.layouts) |l| if (l != null) lib.wgpuBindGroupLayoutRelease(l);
+    for (x.groups) |slots| gpa.free(slots);
+    gpa.free(x.layouts);
+    gpa.free(x.groups);
+}
+
+fn dropCompute(gpa: std.mem.Allocator, x: Pipeline) void {
+    lib.wgpuComputePipelineRelease(x.p);
+    gpa.free(x.bindings);
+}
+
+/// On any thread. Its errors are in its answer.
+fn makeCompute(gpa: std.mem.Allocator, device: c.WGPUDevice, saved: ?*Saved, layout: table.Layout, source: []const u8) !union(enum) { ok: Pipeline, err: Answer } {
+    var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
+    wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
+    wgsl.code = view(source);
+    var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
+    md.nextInChain = @ptrCast(&wgsl);
+    const bindings = try gpa.dupe(table.Binding, layout.bindings);
+    var sink: Sink = undefined;
+    sink.open();
+    defer sink.close();
+    const module = lib.wgpuDeviceCreateShaderModule(device, &md);
+    var pd = std.mem.zeroes(c.WGPUComputePipelineDescriptor);
+    pd.compute.module = module;
+    pd.compute.entryPoint = view(layout.entry);
+    var extras = std.mem.zeroes(c.WGPUComputePipelineDescriptorExtras);
+    extras.chain.sType = c.WGPUSType_ComputePipelineDescriptorExtras;
+    // wgpu-native leaves workgroup memory as it is without this. WGSL and browsers start it at zero.
+    extras.zeroInitializeWorkgroupMemory = 1;
+    pd.nextInChain = @ptrCast(&extras);
+    if (saved) |v| {
+        extras.cache = v.cache;
+        v.share.enter();
+    }
+    const p = lib.wgpuDeviceCreateComputePipeline(device, &pd);
+    if (saved) |v| {
+        v.share.leave();
+        v.note();
+    }
+    if (module != null) lib.wgpuShaderModuleRelease(module);
+    const wrong = sink.answer(gpa) orelse if (p == null) textAnswerOf(gpa, 9, "no pipeline for entry {s}", .{layout.entry}) else null;
+    if (wrong) |err| {
+        gpa.free(bindings);
+        if (p != null) lib.wgpuComputePipelineRelease(p);
+        return .{ .err = err };
+    }
+    return .{ .ok = .{ .p = p, .workgroup = layout.workgroup, .bindings = bindings } };
+}
+
+/// On any thread. Its errors are in its answer.
+fn makeRender(gpa: std.mem.Allocator, device: c.WGPUDevice, saved: ?*Saved, arena: std.mem.Allocator, shape: table.Shape, source: []const u8) !union(enum) { ok: RenderPipeline, err: Answer } {
+    var x: RenderPipeline = .{ .p = null, .layouts = &.{}, .groups = &.{} };
+    errdefer dropRender(gpa, x);
+    x.layouts = try gpa.alloc(c.WGPUBindGroupLayout, shape.groups.len);
+    @memset(x.layouts, null);
+    x.groups = try gpa.alloc([]table.Slot, shape.groups.len);
+    for (x.groups) |*slots| slots.* = &.{};
+    for (x.groups, shape.groups) |*to, from| to.* = try gpa.dupe(table.Slot, from);
+
+    const buffers = try arena.alloc(c.WGPUVertexBufferLayout, shape.buffers.len);
+    for (buffers, shape.buffers) |*to, from| {
+        const attributes = try arena.alloc(c.WGPUVertexAttribute, from.attributes.len);
+        for (attributes, from.attributes) |*a, b| {
+            a.* = std.mem.zeroes(c.WGPUVertexAttribute);
+            a.shaderLocation = b.location;
+            a.offset = b.offset;
+            a.format = switch (b.format) {
+                .F32 => c.WGPUVertexFormat_Float32,
+                .F32x2 => c.WGPUVertexFormat_Float32x2,
+                .F32x3 => c.WGPUVertexFormat_Float32x3,
+                .F32x4 => c.WGPUVertexFormat_Float32x4,
+                .U32 => c.WGPUVertexFormat_Uint32,
+                .U8x4 => c.WGPUVertexFormat_Uint8x4,
+                .U8x4Norm => c.WGPUVertexFormat_Unorm8x4,
+                .U16x2 => c.WGPUVertexFormat_Uint16x2,
+                .U16x2Norm => c.WGPUVertexFormat_Unorm16x2,
+                .I16x2Norm => c.WGPUVertexFormat_Snorm16x2,
+                .I16x4Norm => c.WGPUVertexFormat_Snorm16x4,
+            };
+        }
+        to.* = std.mem.zeroes(c.WGPUVertexBufferLayout);
+        to.arrayStride = from.stride;
+        to.stepMode = if (from.instanced) c.WGPUVertexStepMode_Instance else c.WGPUVertexStepMode_Vertex;
+        to.attributeCount = attributes.len;
+        to.attributes = attributes.ptr;
+    }
+    const targets = try arena.alloc(c.WGPUColorTargetState, shape.targets.len);
+    const blends = try arena.alloc(c.WGPUBlendState, shape.targets.len);
+    for (targets, blends, shape.targets) |*to, *blend, from| {
+        to.* = std.mem.zeroes(c.WGPUColorTargetState);
+        to.format = switch (from.format) {
+            .Screen, .Rgba8 => c.WGPUTextureFormat_RGBA8Unorm,
+            .Rgba8Srgb => c.WGPUTextureFormat_RGBA8UnormSrgb,
+            .Rgba16Float => c.WGPUTextureFormat_RGBA16Float,
+            .Rg11b10Float => c.WGPUTextureFormat_RG11B10Ufloat,
+        };
+        to.writeMask = c.WGPUColorWriteMask_All;
+        if (from.blend != .Replace) {
+            blend.* = Gpu.blendOf(from.blend);
+            to.blend = blend;
+        }
+    }
+
+    var sink: Sink = undefined;
+    sink.open();
+    defer sink.close();
+    var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
+    wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
+    wgsl.code = view(source);
+    var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
+    md.nextInChain = @ptrCast(&wgsl);
+    const module = lib.wgpuDeviceCreateShaderModule(device, &md);
+    for (x.layouts, x.groups) |*layout, slots| {
+        const entries = arena.alloc(c.WGPUBindGroupLayoutEntry, slots.len) catch {
+            if (module != null) lib.wgpuShaderModuleRelease(module);
+            return error.OutOfMemory;
+        };
+        for (entries, slots) |*e, slot| e.* = Gpu.layoutEntry(slot);
+        var bd = std.mem.zeroes(c.WGPUBindGroupLayoutDescriptor);
+        bd.entryCount = entries.len;
+        bd.entries = entries.ptr;
+        layout.* = lib.wgpuDeviceCreateBindGroupLayout(device, &bd);
+    }
+    var ld = std.mem.zeroes(c.WGPUPipelineLayoutDescriptor);
+    ld.bindGroupLayoutCount = x.layouts.len;
+    ld.bindGroupLayouts = x.layouts.ptr;
+    const layout = lib.wgpuDeviceCreatePipelineLayout(device, &ld);
+
+    var frag = std.mem.zeroes(c.WGPUFragmentState);
+    frag.module = module;
+    frag.entryPoint = view(shape.fragment);
+    frag.targetCount = targets.len;
+    frag.targets = targets.ptr;
+    var depth = std.mem.zeroes(c.WGPUDepthStencilState);
+    var d = std.mem.zeroes(c.WGPURenderPipelineDescriptor);
+    d.layout = layout;
+    d.vertex.module = module;
+    d.vertex.entryPoint = view(shape.vertex);
+    d.vertex.bufferCount = buffers.len;
+    d.vertex.buffers = buffers.ptr;
+    d.primitive.topology = switch (shape.topology) {
+        .Triangles => c.WGPUPrimitiveTopology_TriangleList,
+        .TriangleStrip => c.WGPUPrimitiveTopology_TriangleStrip,
+        .Lines => c.WGPUPrimitiveTopology_LineList,
+        .Points => c.WGPUPrimitiveTopology_PointList,
+    };
+    d.primitive.cullMode = switch (shape.cull) {
+        .None => c.WGPUCullMode_None,
+        .Back => c.WGPUCullMode_Back,
+        .Front => c.WGPUCullMode_Front,
+    };
+    if (shape.depth) |z| {
+        depth.format = c.WGPUTextureFormat_Depth32Float;
+        depth.depthWriteEnabled = if (z.write) c.WGPUOptionalBool_True else c.WGPUOptionalBool_False;
+        depth.depthCompare = Gpu.compareOf(z.compare);
+        depth.depthBias = shape.bias.constant;
+        depth.depthBiasSlopeScale = shape.bias.slope;
+        d.depthStencil = &depth;
+    }
+    d.multisample.count = shape.samples;
+    d.multisample.mask = 0xFFFFFFFF;
+    if (shape.fragment.len > 0) d.fragment = &frag;
+    var extras = std.mem.zeroes(c.WGPURenderPipelineDescriptorExtras);
+    if (saved) |v| {
+        extras.chain.sType = c.WGPUSType_RenderPipelineDescriptorExtras;
+        extras.cache = v.cache;
+        d.nextInChain = @ptrCast(&extras);
+        v.share.enter();
+    }
+    x.p = lib.wgpuDeviceCreateRenderPipeline(device, &d);
+    if (saved) |v| {
+        v.share.leave();
+        v.note();
+    }
+    if (layout != null) lib.wgpuPipelineLayoutRelease(layout);
+    if (module != null) lib.wgpuShaderModuleRelease(module);
+    if (sink.answer(gpa)) |err| {
+        dropRender(gpa, x);
+        return .{ .err = err };
+    }
+    if (x.p == null) {
+        dropRender(gpa, x);
+        return .{ .err = textAnswerOf(gpa, 9, "no render pipeline", .{}) };
+    }
+    return .{ .ok = x };
+}
+
+/// The pipeline cache of the driver, and its saver thread, which writes the file 1 s after the last new
+/// pipeline (pipe_file.zig).
+const Saved = struct {
+    cache: c.WGPUPipelineCache,
+    file: pipe_file.File,
+    share: pipe_file.Share = .{},
+    m: Lock = .{},
+    cv: Cond = .{},
+    /// Pipelines that were made.
+    made: u64 = 0,
+    stopping: bool = false,
+    saver: ?Thread = null,
+
+    fn open(gpa: std.mem.Allocator, device: c.WGPUDevice, folder: []const u8, key: u64) ?*Saved {
+        const v = gpa.create(Saved) catch return null;
+        v.* = .{ .cache = null, .file = .{ .gpa = gpa, .folder = gpa.dupe(u8, folder) catch {
+            gpa.destroy(v);
+            return null;
+        }, .key = key } };
+        const data = v.file.read();
+        defer if (data) |x| gpa.free(x);
+        var d = std.mem.zeroes(c.WGPUPipelineCacheDescriptor);
+        if (data) |x| {
+            d.data = x.ptr;
+            d.dataSize = x.len;
+        }
+        // Data that the driver refuses gives an empty cache.
+        d.fallback = 1;
+        var sink: Sink = undefined;
+        sink.open();
+        defer sink.close();
+        v.cache = lib.wgpuDeviceCreatePipelineCache(device, &d);
+        if (sink.hit or v.cache == null) {
+            v.close();
+            return null;
+        }
+        return v;
+    }
+
+    /// Any thread that made a pipeline.
+    fn note(v: *Saved) void {
+        v.m.lock();
+        defer v.m.unlock();
+        v.made += 1;
+        v.cv.broadcast();
+        if (v.saver == null) v.saver = Thread.spawn(run, v) catch null;
+    }
+
+    fn run(ctx: *anyopaque) void {
+        const v: *Saved = @ptrCast(@alignCast(ctx));
+        var kept: u64 = 0;
+        v.m.lock();
+        defer v.m.unlock();
+        while (true) {
+            while (v.made == kept and !v.stopping) v.cv.wait(&v.m);
+            if (v.made == kept) return;
+            while (!v.stopping) {
+                const before = v.made;
+                v.cv.timedWait(&v.m, 1000);
+                if (v.made == before) break;
+            }
+            kept = v.made;
+            v.m.unlock();
+            defer v.m.lock();
+            const data = v.take() orelse continue;
+            defer v.file.gpa.free(data);
+            v.file.write(data);
+        }
+    }
+
+    fn take(v: *Saved) ?[]u8 {
+        v.share.enterAlone();
+        defer v.share.leaveAlone();
+        const n = lib.wgpuPipelineCacheGetData(v.cache, null);
+        if (n > pipe_file.most) return v.file.gpa.alloc(u8, 0) catch null;
+        const data = v.file.gpa.alloc(u8, n) catch return null;
+        _ = lib.wgpuPipelineCacheGetData(v.cache, data.ptr);
+        return data;
+    }
+
+    /// With no helper at work.
+    fn close(v: *Saved) void {
+        v.m.lock();
+        v.stopping = true;
+        v.cv.broadcast();
+        v.m.unlock();
+        if (v.saver) |t| t.join() else v.file.giveBack();
+        if (v.cache != null) lib.wgpuPipelineCacheRelease(v.cache);
+        v.file.gpa.free(v.file.folder);
+        v.file.gpa.destroy(v);
+    }
+};
+
+/// One pipeline to make. Its strings are parts of `key`.
+const Make = struct {
+    gpa: std.mem.Allocator,
+    device: c.WGPUDevice,
+    saved: ?*Saved,
+    arena: std.heap.ArenaAllocator,
+    key: []u8,
+    source: []const u8,
+    what: union(enum) { render: table.Shape, compute: table.Layout },
+    /// The reserved number of the handle.
+    id: u32,
+    /// The requests that wait for it (G only).
+    users: u32 = 0,
+    /// The helper wrote `result`.
+    done: std.atomic.Value(bool) = .init(false),
+    /// `id`: it is in the handle table, which has the key.
+    result: union(enum) { none, render: RenderPipeline, compute: Pipeline, id: u32, err: Answer } = .none,
+
+    fn work(m: *Make) void {
+        m.result = switch (m.what) {
+            .render => |shape| if (makeRender(m.gpa, m.device, m.saved, m.arena.allocator(), shape, m.source)) |r| switch (r) {
+                .ok => |x| .{ .render = x },
+                .err => |a| .{ .err = a },
+            } else |_| .{ .err = .{ .status = 8 } },
+            .compute => |layout| if (makeCompute(m.gpa, m.device, m.saved, layout, m.source)) |r| switch (r) {
+                .ok => |x| .{ .compute = x },
+                .err => |a| .{ .err = a },
+            } else |_| .{ .err = .{ .status = 8 } },
+        };
+        m.done.store(true, .release);
+    }
+
+    fn deinit(m: *Make) void {
+        switch (m.result) {
+            .render => |x| dropRender(m.gpa, x),
+            .compute => |x| dropCompute(m.gpa, x),
+            .err => |*a| a.deinit(m.gpa),
+            .none, .id => {},
+        }
+        if (m.result != .id) m.gpa.free(m.key);
+        m.arena.deinit();
+        m.gpa.destroy(m);
+    }
+};
+
+/// A request of kind 134, or 121 (`one`), that waits: what it has for each shape, in order. The first error is the
+/// last part, and it is the answer when everything before it was made.
+const Ask = struct {
+    ticket: u64,
+    /// The answer has the handle in `num`, not in `body`.
+    one: bool = false,
+    parts: std.ArrayList(Part) = .empty,
+
+    const Part = union(enum) { id: u32, make: *Make, err: Answer };
+
+    fn ready(a: Ask) bool {
+        for (a.parts.items) |x| switch (x) {
+            .make => |m| {
+                if (!m.done.load(.acquire)) return false;
+                // Nothing after an error counts.
+                if (m.result == .err) return true;
+            },
+            else => {},
+        };
+        return true;
+    }
+};
 
 /// What `check` finds for `encode`, so `encode` walks the list once (perf-010 P11).
 const Plan = struct {
@@ -1328,6 +1832,11 @@ const Plan = struct {
     /// The first record that may use a resource on the GPU (not a write, `Nothing` or `Post`):
     /// a write before it may go straight to its destination through the queue.
     first_use: u32 = std.math.maxInt(u32),
+    /// The list has a `TimeSections`.
+    timed: bool = false,
+    /// The sections of the list, and the most passes that `encode` can open for it.
+    sections: u32 = 0,
+    passes: u32 = 0,
 };
 
 const Gpu = struct {
@@ -1338,6 +1847,9 @@ const Gpu = struct {
     sent: std.ArrayList(Sent) = .empty,
     /// Null on a device with no timestamps.
     times: ?Times = null,
+    /// The queries of `TimeSections`, made for the first list that has one.
+    section_times: ?Times = null,
+    features: table.Features = .{},
     /// The clock when the last batch with a slab was found finished (`busy_ns`, design 6).
     last_end_ns: u64 = 0,
     /// The payloads of a list that found no free chunk, for its copy commands (written through
@@ -1383,9 +1895,16 @@ const Gpu = struct {
     cache: bindcache.Cache(c.WGPUBindGroup, c.WGPUTextureView) = undefined,
     /// The generation counter of the cache keys.
     gen: u32 = 0,
-    /// A frame list with no error scope: what the uncaptured-error callback said while G encoded
-    /// and submitted it.
-    sink: FrameSink = .{},
+    /// A frame list with `frame_scopes` off: the errors while G encoded and submitted it.
+    sink: Sink = .{},
+    /// The sinks of `push` and `pop`.
+    sinks: [4]Sink = undefined,
+    depth: usize = 0,
+    pool: pipes.Pool(Make, Make.work) = undefined,
+    saved: ?*Saved = null,
+    /// The pipelines that a helper has or that wait for one, and the requests that wait for them.
+    makes: std.ArrayList(*Make) = .empty,
+    asks: std.ArrayList(Ask) = .empty,
     /// The counts of the list that runs now.
     made_now: u32 = 0,
     dispatched_now: u32 = 0,
@@ -1393,6 +1912,10 @@ const Gpu = struct {
     payload_now: u64 = 0,
     chunks_made_now: u32 = 0,
     ring_miss_now: bool = false,
+    /// The wait for the window in the frame list that runs.
+    acquire_ns: u64 = 0,
+    /// The last list went to the GPU, and the submission found no error.
+    submitted_now: bool = false,
     known: std.StringHashMapUnmanaged(Known) = .empty,
     waiters: std.ArrayList(Waiter) = .empty,
     blit: ?struct { module: c.WGPUShaderModule, pipes: [4]?struct { format: c.WGPUTextureFormat, p: c.WGPURenderPipeline } } = null,
@@ -1401,6 +1924,7 @@ const Gpu = struct {
         var g: Gpu = .{ .s = s };
         g.handles = table.Table(Obj).init(s.gpa, releaseObj, null);
         g.cache = .init(s.gpa, releaseGroup, releaseView);
+        g.pool = .{ .gpa = s.gpa, .woken = Service.onMade, .ctx = s };
         return g;
     }
 
@@ -1413,7 +1937,8 @@ const Gpu = struct {
     }
 
     fn nextGen(g: *Gpu) u32 {
-        g.gen +%= 1;
+        // The high bit is for `attachmentView`.
+        g.gen = (g.gen + 1) & std.math.maxInt(u31);
         if (g.gen == 0) g.gen = 1;
         return g.gen;
     }
@@ -1428,15 +1953,36 @@ const Gpu = struct {
     /// The default view of a texture or a surface's storage, kept in the cache. Null when it
     /// cannot be made. `owned`: the caller releases it (the cache did not keep it).
     fn viewOf(g: *Gpu, id: u32, gen: u32, tex: c.WGPUTexture, owned: *bool) c.WGPUTextureView {
+        return g.viewWith(id, gen, tex, null, owned);
+    }
+
+    /// The view that a pass draws into: level 0 of layer 0.
+    fn attachmentView(g: *Gpu, a: Attached, owned: *bool) c.WGPUTextureView {
+        if (!a.part) return g.viewOf(a.id, a.gen, a.tex, owned);
+        var d = std.mem.zeroes(c.WGPUTextureViewDescriptor);
+        d.dimension = c.WGPUTextureViewDimension_2D;
+        d.mipLevelCount = 1;
+        d.arrayLayerCount = 1;
+        // Its own key: the default view has all levels and layers.
+        return g.viewWith(a.id, a.gen | 1 << 31, a.tex, &d, owned);
+    }
+
+    fn viewWith(g: *Gpu, id: u32, gen: u32, tex: c.WGPUTexture, d: ?*const c.WGPUTextureViewDescriptor, owned: *bool) c.WGPUTextureView {
         owned.* = false;
         if (g.cache.view(id, gen)) |v| return v;
-        const v = lib.wgpuTextureCreateView(tex, null);
+        const v = lib.wgpuTextureCreateView(tex, d);
         if (v == null) return null;
         owned.* = !g.cache.putView(id, gen, v);
         return v;
     }
 
     fn deinit(g: *Gpu) void {
+        g.pool.stop();
+        if (g.saved) |v| v.close();
+        for (g.asks.items) |a| g.dropAsk(a);
+        g.asks.deinit(g.s.gpa);
+        for (g.makes.items) |m| m.deinit();
+        g.makes.deinit(g.s.gpa);
         // A map that is pending calls back into `slabs`: wait for it.
         for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
             _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
@@ -1445,15 +1991,13 @@ const Gpu = struct {
         g.dropSlabs();
         g.dropChunks(true);
         g.queued.deinit(g.s.gpa);
-        for (g.inflight.items) |b| g.s.gpa.free(b.reads);
+        for (g.inflight.items) |b| g.freeBatch(b);
         g.inflight.deinit(g.s.gpa);
         for (g.sent.items) |*x| x.answer.deinit(g.s.gpa);
         g.sent.deinit(g.s.gpa);
         if (g.upload != null) lib.wgpuBufferRelease(g.upload);
-        if (g.times) |t| {
-            lib.wgpuQuerySetRelease(t.set);
-            lib.wgpuBufferRelease(t.resolved);
-        }
+        if (g.times) |t| dropTimes(t);
+        if (g.section_times) |t| dropTimes(t);
         g.handles.ctx = g;
         g.handles.deinit();
         // The table's references (the surfaces went with the handles).
@@ -1489,16 +2033,18 @@ const Gpu = struct {
                 lib.wgpuBufferRelease(b.b);
             },
             .texture => |t| {
-                lib.wgpuTextureDestroy(t);
-                lib.wgpuTextureRelease(t);
+                lib.wgpuTextureDestroy(t.t);
+                lib.wgpuTextureRelease(t.t);
             },
             .pipeline => |p| {
-                lib.wgpuComputePipelineRelease(p.p);
-                g.s.gpa.free(p.bindings);
+                dropCompute(g.s.gpa, p);
             },
             .sampler => |x| lib.wgpuSamplerRelease(x),
-            .render => |x| g.dropRender(x),
-            .group => |x| lib.wgpuBindGroupRelease(x.group),
+            .render => |x| dropRender(g.s.gpa, x),
+            .group => |x| {
+                if (x.group != null) lib.wgpuBindGroupRelease(x.group);
+                if (x.recipe) |r| g.dropRecipe(r);
+            },
             .surface => |sf| {
                 if (g.known.getPtr(sf.name)) |k| k.id = null;
                 g.dropSurfaceTextures(sf);
@@ -1544,6 +2090,11 @@ const Gpu = struct {
                     g.s.answer(j.ticket, .{ .status = 2 });
                 };
                 // A canceled wait (138): the list stays for another wait.
+                for (g.asks.items, 0..) |a, i| if (a.ticket == j.ticket) {
+                    g.dropAsk(g.asks.orderedRemove(i));
+                    g.s.answer(j.ticket, .{ .status = 2 });
+                    break;
+                };
                 for (g.sent.items) |*x| if (x.waiter == j.ticket) {
                     x.waiter = 0;
                     g.s.answer(j.ticket, .{ .status = 2 });
@@ -1552,7 +2103,11 @@ const Gpu = struct {
             .frame_list => {
                 g.framed = true;
                 // A list that the service copied (`frameListGated`) counts that copy.
+                const start_ns = monoNs();
+                g.acquire_ns = 0;
                 _ = g.runList(j.body, j.num, 0, j.arrival, null, if (j.held == null) j.body.len else 0);
+                g.presentListed();
+                g.s.list_work.done(monoNs() - start_ns -| g.acquire_ns);
             },
             .hold => g.hold = j.w != 0,
             .sleep, .latch => {},
@@ -1587,7 +2142,7 @@ const Gpu = struct {
 
     /// One GPU kind; null when the answer comes later (a wait for a host event).
     fn kind(g: *Gpu, j: *Job) ?Answer {
-        if (j.kind < 120 or j.kind > 138) return g.textAnswer(3, "not in this stage of the GPU kinds on {s}: kind {d}", .{ g.s.opts.host, j.kind });
+        if ((j.kind < 120 or j.kind > 138) and j.kind != 145) return g.textAnswer(3, "not in this stage of the GPU kinds on {s}: kind {d}", .{ g.s.opts.host, j.kind });
         if (j.kind == 127) {
             _ = g.handles.free(j.num);
             return .{ .status = 200 };
@@ -1610,11 +2165,12 @@ const Gpu = struct {
             131 => g.texture(j),
             132 => g.sampler(j.text),
             133 => g.surface(j),
-            134 => g.renderPipeline(j),
+            134 => g.renderPipelines(j),
             135 => g.bindGroup(j),
             136 => g.runList(j.body, 0, j.ticket, false, if (j.num > 0) j.scope else null, j.body.len),
             137 => g.limitsAnswer(),
             138 => g.waitSent(j),
+            145 => g.uploadInto(j.text, j.body),
             else => unreachable,
         };
     }
@@ -1690,9 +2246,9 @@ const Gpu = struct {
         return g.lost.load(.acquire);
     }
 
-    /// Errors outside an error scope: P's calls (P pushes no scope) and bugs. Any thread.
+    /// An error of the library, on the thread of the call that made it: for its `Sink`, else it is counted.
     fn onUncaptured(_: [*c]const c.WGPUDevice, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        if (frame_sink) |fs| {
+        if (sink_now) |fs| {
             if (!fs.hit) fs.len = copyView(&fs.buf, message);
             fs.hit = true;
             if (kind_ == c.WGPUErrorType_OutOfMemory) fs.oom = true;
@@ -1701,7 +2257,7 @@ const Gpu = struct {
         if (ud1) |p| _ = @as(*std.atomic.Value(u32), @ptrCast(@alignCast(p))).fetchAdd(1, .monotonic);
         var buf: [512]u8 = undefined;
         const n = copyView(&buf, message);
-        std.debug.print("[gpu] uncaptured error: {s}\n", .{buf[0..n]});
+        printLine("[gpu] uncaptured error: {s}\n", .{buf[0..n]});
     }
 
     fn open(g: *Gpu) void {
@@ -1730,6 +2286,7 @@ const Gpu = struct {
             return g.setFail(6, "no GPU adapter (backends: {s}){s}{s}. Install a GPU driver; on Linux without a GPU, Mesa's software Vulkan (lavapipe, package mesa-vulkan-drivers)", .{ backendNames(bits), if (why.len > 0) ": " else "", why });
         }
 
+        var cache_key: u64 = 0;
         var info = std.mem.zeroes(c.WGPUAdapterInfo);
         if (lib.wgpuAdapterGetInfo(g.adapter, &info) == c.WGPUStatus_Success) {
             const be: []const u8 = switch (info.backendType) {
@@ -1742,6 +2299,12 @@ const Gpu = struct {
             };
             var dev: [160]u8 = undefined;
             const dn = copyView(&dev, info.device);
+            const app = [_]u64{ g.s.opts.app_version, lib.wgpuGetVersion(), @as(u64, info.vendorID) << 32 | info.deviceID };
+            var hash: std.hash.Wyhash = .init(0);
+            hash.update(std.mem.sliceAsBytes(&app));
+            var text: [256]u8 = undefined;
+            for ([_]c.WGPUStringView{ info.device, info.description, info.vendor, info.architecture }) |x| hash.update(text[0..copyView(&text, x)]);
+            cache_key = hash.final();
             const t = std.fmt.bufPrint(&g.adapter_text, "{s} ({s})", .{ dev[0..dn], be }) catch g.adapter_text[0..0];
             g.adapter_len = t.len;
             lib.wgpuAdapterInfoFreeMembers(info);
@@ -1754,18 +2317,34 @@ const Gpu = struct {
         ddesc.deviceLostCallbackInfo.userdata1 = g;
         ddesc.uncapturedErrorCallbackInfo.callback = onUncaptured;
         ddesc.uncapturedErrorCallbackInfo.userdata1 = &g.s.uncaptured;
+        // By default wgpu takes the memory of a Vulkan device in blocks of 128 MiB and more, and a block stays
+        // while one resource is in it. The system of a phone ends the app with the most memory first. A
+        // resource over the size of a block has its own memory, which goes back with the resource.
+        var small = std.mem.zeroes(c.WGPUDeviceExtras);
+        small.chain.sType = c.WGPUSType_DeviceExtras;
+        small.memoryHints = c.WGPUMemoryHints_Manual;
+        small.suballocatedDeviceMemoryBlockSizeStart = 4 << 20;
+        small.suballocatedDeviceMemoryBlockSizeEnd = 8 << 20;
+        if (builtin.abi.isAndroid()) ddesc.nextInChain = &small.chain;
         // The adapter's limits: the defaults are 128 MiB a binding, under the states of a 4K kernel.
         var most = std.mem.zeroes(c.WGPULimits);
         if (lib.wgpuAdapterGetLimits(g.adapter, &most) == c.WGPUStatus_Success) ddesc.requiredLimits = &most;
         // A test: more than any adapter has (maxInt is WGPU_LIMIT_U32_UNDEFINED).
         if (g.s.opts.fail_device) most.maxTextureDimension2D = std.math.maxInt(u32) - 1;
         // Timestamps, where the adapter has them, give `wait!` the GPU time of a list.
-        const feature: c.WGPUFeatureName = c.WGPUFeatureName_TimestampQuery;
-        const timestamps = !g.s.opts.no_timestamps and lib.wgpuAdapterHasFeature(g.adapter, feature) != 0;
-        if (timestamps) {
-            ddesc.requiredFeatureCount = 1;
-            ddesc.requiredFeatures = &feature;
-        }
+        const timestamps = !g.s.opts.no_timestamps and g.adapterHas(c.WGPUFeatureName_TimestampQuery);
+        g.features = .{
+            .bc = g.adapterHas(c.WGPUFeatureName_TextureCompressionBC),
+            .astc = g.adapterHas(c.WGPUFeatureName_TextureCompressionASTC) and g.adapterHas(c.WGPUFeatureName_TextureCompressionETC2),
+            .rg11b10 = g.adapterHas(c.WGPUFeatureName_RG11B10UfloatRenderable),
+        };
+        const caches = pipe_file.on and g.s.opts.cache_folder != null and g.adapterHas(c.WGPUNativeFeature_PipelineCache);
+        var wanted: [6]c.WGPUFeatureName = undefined;
+        for ([_]bool{ timestamps, g.features.bc, g.features.astc, g.features.astc, g.features.rg11b10, caches }, [_]c.WGPUFeatureName{ c.WGPUFeatureName_TimestampQuery, c.WGPUFeatureName_TextureCompressionBC, c.WGPUFeatureName_TextureCompressionASTC, c.WGPUFeatureName_TextureCompressionETC2, c.WGPUFeatureName_RG11B10UfloatRenderable, c.WGPUNativeFeature_PipelineCache }) |has, feature| if (has) {
+            wanted[ddesc.requiredFeatureCount] = feature;
+            ddesc.requiredFeatureCount += 1;
+        };
+        ddesc.requiredFeatures = &wanted;
         var info2 = std.mem.zeroes(c.WGPURequestDeviceCallbackInfo);
         info2.mode = c.WGPUCallbackMode_AllowProcessEvents;
         info2.callback = onDevice;
@@ -1783,19 +2362,46 @@ const Gpu = struct {
         g.device = dreq.device;
         g.queue = lib.wgpuDeviceGetQueue(g.device);
         _ = lib.wgpuDeviceGetLimits(g.device, &g.limits);
-        if (timestamps) g.times = g.newTimes();
+        if (timestamps) g.times = g.newTimes(1);
+        if (caches) g.saved = Saved.open(g.s.gpa, g.device, g.s.opts.cache_folder.?, cache_key);
+        // OpenGL has one context for all threads: a helper would only make G wait.
+        const gl = g.backend == c.WGPUBackendType_OpenGL or g.backend == c.WGPUBackendType_OpenGLES;
+        const cores = std.Thread.getCpuCount() catch 1;
+        g.pool.helpers = @min(pipes.max_helpers, g.s.opts.pipeline_threads orelse if (gl) 0 else @as(u32, @intCast(cores - 1)));
     }
 
-    fn newTimes(g: *Gpu) ?Times {
+    fn adapterHas(g: *Gpu, feature: c.WGPUFeatureName) bool {
+        return lib.wgpuAdapterHasFeature(g.adapter, feature) != 0;
+    }
+
+    fn dropTimes(t: Times) void {
+        lib.wgpuQuerySetRelease(t.set);
+        lib.wgpuBufferRelease(t.resolved);
+    }
+
+    /// The queries for the passes of a list with `TimeSections`; null on a device without them.
+    fn sectionTimes(g: *Gpu, passes: u32) ?Times {
+        if (g.times == null) return null;
+        const n = @min(@max(passes, 1), max_timed);
+        if (g.section_times) |t| {
+            if (t.passes >= n) return t;
+            dropTimes(t);
+        }
+        g.section_times = g.newTimes(std.math.ceilPowerOfTwoAssert(u32, n));
+        return g.section_times;
+    }
+
+    /// Two queries for each of `passes`.
+    fn newTimes(g: *Gpu, passes: u32) ?Times {
         var q = std.mem.zeroes(c.WGPUQuerySetDescriptor);
         q.type = c.WGPUQueryType_Timestamp;
-        q.count = 2;
+        q.count = 2 * passes;
         const set = lib.wgpuDeviceCreateQuerySet(g.device, &q) orelse return null;
-        const resolved = g.newBuf(time_bytes, c.WGPUBufferUsage_QueryResolve | c.WGPUBufferUsage_CopySrc) orelse {
+        const resolved = g.newBuf(time_bytes * passes, c.WGPUBufferUsage_QueryResolve | c.WGPUBufferUsage_CopySrc) orelse {
             lib.wgpuQuerySetRelease(set);
             return null;
         };
-        return .{ .set = set, .resolved = resolved };
+        return .{ .set = set, .resolved = resolved, .passes = passes };
     }
 
     /// An empty compute pass that writes timestamp `end` (0 the start, 1 the end).
@@ -1812,9 +2418,17 @@ const Gpu = struct {
 
     /// The GPU time between the two timestamps of `bytes`; null when the device wrote none.
     fn gpuNs(g: *Gpu, bytes: []const u8) ?u64 {
-        const ticks = std.math.sub(u64, std.mem.readInt(u64, bytes[8..16], .little), std.mem.readInt(u64, bytes[0..8], .little)) catch return null;
-        const ns: u64 = @intFromFloat(@as(f64, @floatFromInt(ticks)) * lib.wgpuQueueGetTimestampPeriod(g.queue));
+        const ns = g.nsOf(ticksOf(bytes));
         return if (ns > 0) ns else null;
+    }
+
+    /// From the first to the second timestamp of `bytes`; 0 when they are out of order.
+    fn ticksOf(bytes: []const u8) u64 {
+        return std.mem.readInt(u64, bytes[8..16], .little) -| std.mem.readInt(u64, bytes[0..8], .little);
+    }
+
+    fn nsOf(g: *Gpu, ticks: u64) u64 {
+        return @intFromFloat(@as(f64, @floatFromInt(ticks)) * lib.wgpuQueueGetTimestampPeriod(g.queue));
     }
 
     /// A native surface that the host gave before the device is made.
@@ -1932,59 +2546,24 @@ const Gpu = struct {
         while (!req.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
-    // ---------------------------------------------------------------- error scopes
+    // ---------------------------------------------------------------- errors
 
-    const ScopeResult = struct { done: std.atomic.Value(bool) = .init(false), kind: c.WGPUErrorType = c.WGPUErrorType_NoError, msg: [1024]u8 = undefined, len: usize = 0 };
-
-    fn onPop(status: c.WGPUPopErrorScopeStatus, kind_: c.WGPUErrorType, message: c.WGPUStringView, ud1: ?*anyopaque, _: ?*anyopaque) callconv(.c) void {
-        const r: *ScopeResult = @ptrCast(@alignCast(ud1.?));
-        if (status == c.WGPUPopErrorScopeStatus_Success) {
-            r.kind = kind_;
-            r.len = copyView(&r.msg, message);
-        }
-        r.done.store(true, .release);
-    }
-
+    /// Take the errors of G's calls until `pop`.
     fn push(g: *Gpu) void {
-        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_OutOfMemory);
-        lib.wgpuDevicePushErrorScope(g.device, c.WGPUErrorFilter_Validation);
+        g.sinks[g.depth].open();
+        g.depth += 1;
     }
 
-    /// Pop both scopes: null, or the answer 9 (validation) or 8 (out of memory).
+    /// Null, or the answer 9 (validation) or 8 (out of memory).
     fn pop(g: *Gpu) ?Answer {
-        var v: ScopeResult = .{};
-        var m: ScopeResult = .{};
-        g.popOne(&v);
-        g.popOne(&m);
-        if (m.kind == c.WGPUErrorType_OutOfMemory) return g.textAnswer(8, "{s}", .{m.msg[0..m.len]});
-        if (v.kind == c.WGPUErrorType_Validation or v.kind == c.WGPUErrorType_Internal) return g.textAnswer(9, "{s}", .{v.msg[0..v.len]});
-        return null;
+        g.depth -= 1;
+        g.sinks[g.depth].close();
+        return g.sinks[g.depth].answer(g.s.gpa);
     }
 
-    fn popOne(g: *Gpu, r: *ScopeResult) void {
-        var info = std.mem.zeroes(c.WGPUPopErrorScopeCallbackInfo);
-        info.mode = c.WGPUCallbackMode_AllowProcessEvents;
-        info.callback = onPop;
-        info.userdata1 = r;
-        _ = lib.wgpuDevicePopErrorScope(g.device, info);
-        var n: usize = 0;
-        while (!r.done.load(.acquire) and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
-    }
-
-    /// Frame lists push error scopes (P7): in Debug builds, or when the options say so.
+    /// `Options.frame_scopes`.
     fn frameScopes(g: *const Gpu) bool {
         return g.s.opts.frame_scopes orelse (builtin.mode == .debug);
-    }
-
-    fn openSink(g: *Gpu) void {
-        g.sink = .{};
-        frame_sink = &g.sink;
-    }
-
-    /// The error that the callback gave since `openSink`, as `pop` gives it.
-    fn sinkError(g: *Gpu) ?Answer {
-        if (!g.sink.hit) return null;
-        return g.textAnswer(if (g.sink.oom) 8 else 9, "{s}", .{g.sink.buf[0..g.sink.len]});
     }
 
     // ---------------------------------------------------------------- kinds
@@ -2012,6 +2591,7 @@ const Gpu = struct {
         if (bits & 4 != 0) u |= c.WGPUTextureUsage_RenderAttachment;
         if (bits & 8 != 0) u |= c.WGPUTextureUsage_CopySrc;
         if (bits & 16 != 0) u |= c.WGPUTextureUsage_CopyDst;
+        if (bits & 32 != 0) u |= c.WGPUTextureUsage_TransientAttachment;
         return u;
     }
 
@@ -2063,49 +2643,32 @@ const Gpu = struct {
         return .{ .status = 200 };
     }
 
-    // Kind 121: `num` the contract, `text` WGSL, `body` the layout.
-    fn pipeline(g: *Gpu, j: *Job) Answer {
+    // Kind 121: `num` the contract, `text` WGSL, `body` the layout. Null: `settle` answers.
+    fn pipeline(g: *Gpu, j: *Job) ?Answer {
         if (j.num != 1) return g.textAnswer(9, "kernel contract {d}: this host knows contract 1", .{j.num});
         if (g.limits.maxComputeInvocationsPerWorkgroup == 0) return g.textAnswer(3, "no compute shaders on this adapter: {s}", .{g.adapter_text[0..g.adapter_len]});
-        var layout = table.parseLayout(g.s.gpa, j.body) catch return g.textAnswer(9, "kernel layout: {s}", .{j.body});
-        defer layout.deinit(g.s.gpa);
-        const key = table.pipelineKey(g.s.gpa, j.text, j.body) catch return .{ .status = 8 };
-        if (g.handles.cached(key)) |id| {
-            g.s.gpa.free(key);
-            return .{ .status = 200, .num = id };
-        }
-        var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
-        wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
-        wgsl.code = view(j.text);
-        var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
-        md.nextInChain = @ptrCast(&wgsl);
-        g.push();
-        const module = lib.wgpuDeviceCreateShaderModule(g.device, &md);
-        var pd = std.mem.zeroes(c.WGPUComputePipelineDescriptor);
-        pd.compute.module = module;
-        pd.compute.entryPoint = view(layout.entry);
-        const p = lib.wgpuDeviceCreateComputePipeline(g.device, &pd);
-        if (module != null) lib.wgpuShaderModuleRelease(module);
-        if (g.pop()) |err| {
-            g.s.gpa.free(key);
-            if (p != null) lib.wgpuComputePipelineRelease(p);
-            return err;
-        }
-        if (p == null) {
-            g.s.gpa.free(key);
-            return g.textAnswer(9, "no pipeline for entry {s}", .{layout.entry});
-        }
-        const binds = g.s.gpa.dupe(table.Binding, layout.bindings) catch {
-            g.s.gpa.free(key);
-            lib.wgpuComputePipelineRelease(p);
+        var arena: std.heap.ArenaAllocator = .init(g.s.gpa);
+        const body = arena.allocator().dupe(u8, j.body) catch return .{ .status = 8 };
+        const layout = table.parseLayout(arena.allocator(), body) catch {
+            arena.deinit();
+            return g.textAnswer(9, "kernel layout: {s}", .{j.body});
+        };
+        const key = table.pipelineKey(g.s.gpa, j.text, j.body) catch {
+            arena.deinit();
             return .{ .status = 8 };
         };
-        const id = g.handles.addPipeline(.pipeline, key, .{ .pipeline = .{ .p = p, .workgroup = layout.workgroup, .bindings = binds } }) catch {
-            g.s.gpa.free(binds);
-            lib.wgpuComputePipelineRelease(p);
+        var ask: Ask = .{ .ticket = j.ticket, .one = true };
+        ask.parts.ensureUnusedCapacity(g.s.gpa, 1) catch {
+            g.s.gpa.free(key);
+            arena.deinit();
             return .{ .status = 8 };
         };
-        return .{ .status = 200, .num = id };
+        const part = g.partOf(key, arena, .{ .compute = layout }, j.text) catch {
+            g.dropAsk(ask);
+            return .{ .status = 8 };
+        };
+        ask.parts.appendAssumeCapacity(part);
+        return g.start(ask);
     }
 
     // Kind 125: `num` the pipeline, `text` "ID,ID,...\tITEMS". The answer comes when the GPU is
@@ -2137,7 +2700,7 @@ const Gpu = struct {
                     entries[i].size = table.pad4(x.len);
                 },
                 .texture => |t| {
-                    views[i] = lib.wgpuTextureCreateView(t, null);
+                    views[i] = lib.wgpuTextureCreateView(t.t, &t.kernelView());
                     entries[i].textureView = views[i];
                 },
                 .surface => |sf| {
@@ -2209,7 +2772,7 @@ const Gpu = struct {
         return need;
     }
 
-    /// The surfaces that a frame list writes: the target of a render pass and the surfaces bound
+    /// The surfaces that a frame list writes: the targets of a render pass and the surfaces bound
     /// to a dispatch. Each record kind is classified here (no `else`), so a new kind does not
     /// compile until it is. A list that does not decode writes `all` (it fails its check anyway).
     fn writeSet(g: *Gpu, list: []const u8) WriteSet {
@@ -2218,13 +2781,15 @@ const Gpu = struct {
         while (it.next() catch return .{ .all = true }) |r| {
             const cmd = commands.decode(r) catch return .{ .all = true };
             switch (cmd) {
-                .begin_pass => |b| if (g.isSurface(b.target)) ws.add(b.target),
+                .begin_pass => |b| for ([_]u32{ b.color, b.resolve }) |id| {
+                    if (g.isSurface(id)) ws.add(id);
+                },
                 .dispatch => |d| for (0..d.n) |k| {
                     const id = d.entry(k).id;
                     if (g.isSurface(id)) ws.add(id);
                 },
                 // Buffers, textures (WriteTexture takes no surface), and the state of a pass.
-                .write, .copy, .clear, .read, .nothing, .post, .end_pass, .pipeline, .group, .vertex, .index, .draw, .draw_indexed, .viewport, .scissor, .draw_indirect, .draw_indexed_indirect, .write_texture, .later => {},
+                .write, .copy, .clear, .read, .nothing, .post, .time_sections, .end_pass, .pipeline, .group, .vertex, .index, .draw, .draw_indexed, .viewport, .scissor, .draw_indirect, .draw_indexed_indirect, .write_texture, .later => {},
             }
             if (ws.all) return ws;
         }
@@ -2301,7 +2866,7 @@ const Gpu = struct {
     // Kind 137: a line "NAME VALUE" per limit (CMDS 6.2).
     fn limitsAnswer(g: *Gpu) Answer {
         const l = g.limits;
-        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect {d}\ntimestamps {d}\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads, @intFromBool(l.maxComputeInvocationsPerWorkgroup > 0), @intFromBool(g.times != null) });
+        return g.text200("storage_buffers {d}\nstorage_binding {d}\nbuffer {d}\nstorage_offset {d}\nworkgroups {d}\ninvocations {d}\nworkgroup_bytes {d}\nreadback_bytes {d}\nreadback_records {d}\nindirect {d}\ntimestamps {d}\nbc {d}\nastc {d}\nrg11b10 {d}\ntexture_2d {d}\nlayers {d}\n", .{ l.maxStorageBuffersPerShaderStage, l.maxStorageBufferBindingSize, l.maxBufferSize, commands.window_align, l.maxComputeWorkgroupsPerDimension, l.maxComputeInvocationsPerWorkgroup, l.maxComputeWorkgroupStorageSize, commands.max_read_bytes, commands.max_reads, @intFromBool(l.maxComputeInvocationsPerWorkgroup > 0), @intFromBool(g.times != null), @intFromBool(g.features.bc), @intFromBool(g.features.astc), @intFromBool(g.features.rg11b10), l.maxTextureDimension2D, l.maxTextureArrayLayers });
     }
 
     fn text200(g: *Gpu, comptime fmt: []const u8, args: anytype) Answer {
@@ -2321,6 +2886,7 @@ const Gpu = struct {
         g.payload_now = 0;
         g.chunks_made_now = 0;
         g.ring_miss_now = false;
+        g.submitted_now = false;
         defer g.noteList(ticket == 0);
         // `check` takes the reads and the plan of `encode` in its walk (P11).
         var plan: Plan = .{};
@@ -2331,13 +2897,21 @@ const Gpu = struct {
                 var it = commands.Iterator.init(list) catch break :scan;
                 while (it.next() catch break :scan) |r| {
                     const cmd = commands.decode(r) catch continue;
-                    if (cmd == .read) reads.append(g.s.gpa, .{ .tag = cmd.read.tag, .stamp = cmd.read.stamp, .len = cmd.read.len }) catch
+                    const p: Pending = switch (cmd) {
+                        .read => |x| .{ .tag = x.tag, .stamp = x.stamp, .len = x.len },
+                        .time_sections => |x| .{ .tag = x.tag, .stamp = x.stamp, .len = 0, .times = true },
+                        else => continue,
+                    };
+                    reads.append(g.s.gpa, p) catch
                         return g.reject(failed(8, commands.no_index, "out of memory", .{}), frame_no, ticket, &reads);
                 }
             }
             return g.reject(f, frame_no, ticket, &reads);
         }
-        return g.encode(list, frame_no, ticket, &reads, send, plan);
+        const times = if (ticket == 0) times_api.api() else null;
+        const start_ns = times_api.start(times);
+        defer times_api.end(times, .encode, start_ns);
+        return g.encode(list, frame_no, ticket, &reads, send, plan, times);
     }
 
     /// The counts of the list that ran (`ListStats`).
@@ -2397,7 +2971,7 @@ const Gpu = struct {
     }
 
     /// The first record that cannot run, else null (R3 to R11; nothing is encoded before). A pass
-    /// with a depth texture of another size is skipped: a task's list (`task`) fails for it.
+    /// whose textures have more than one size is skipped: a task's list (`task`) fails for it.
     /// Its walk also gives the reads of the list (`reads`) and what `encode` needs (`plan`).
     fn check(g: *Gpu, list: []const u8, arrival: bool, task: bool, reads: *std.ArrayList(Pending), plan: *Plan) ?Fail {
         var it = commands.Iterator.init(list) catch return failed(9, 0, "the command list has no contract word 1", .{});
@@ -2409,6 +2983,11 @@ const Gpu = struct {
         var pass = false;
         var skipped: ?Fail = null;
         var count: u32 = 0;
+        // An open run of dispatches, and the compute pass that `encode` has open for it.
+        var run_open = false;
+        var pass_open = false;
+        var timers: std.ArrayList(Pending) = .empty;
+        defer timers.deinit(g.s.gpa);
         while (true) {
             const r = (it.next() catch return failed(9, it.index, "a record length that does not fit the list", .{})) orelse break;
             const i = r.index;
@@ -2424,19 +3003,47 @@ const Gpu = struct {
                 if (r.op != 0x0101 and !pass) return failed(9, i, "a render record outside a pass", .{});
             }
             switch (cmd) {
-                .nothing, .post, .write, .write_texture => {},
+                .nothing, .post, .time_sections, .write, .write_texture => {},
                 else => if (plan.first_use == std.math.maxInt(u32)) {
                     plan.first_use = i;
                 },
             }
             switch (cmd) {
+                .dispatch => {
+                    if (!run_open) plan.sections += 1;
+                    if (!pass_open) plan.passes += 1;
+                    run_open = true;
+                    pass_open = true;
+                },
+                .begin_pass => {
+                    plan.sections += 1;
+                    plan.passes += 1;
+                    run_open = false;
+                    pass_open = false;
+                },
+                .nothing => {
+                    run_open = false;
+                    pass_open = false;
+                },
+                .post, .time_sections => {},
+                else => pass_open = false,
+            }
+            switch (cmd) {
                 .nothing, .post => {},
+                .time_sections => |x| {
+                    n_reads += 1;
+                    if (n_reads > commands.max_reads) return failed(9, i, "over {d} reads in one list", .{commands.max_reads});
+                    timers.append(g.s.gpa, .{ .tag = x.tag, .stamp = x.stamp, .len = 0, .times = true }) catch return failed(8, commands.no_index, "out of memory", .{});
+                    plan.timed = true;
+                },
                 .begin_pass => |b| {
-                    const to = g.passTarget(b.target) orelse return failed(9, i, "target {d}: not a Target surface or texture", .{b.target});
-                    if (b.depth != 0) {
-                        const d = g.passDepth(b.depth) orelse return failed(9, i, "depth texture {d}: not a live depth texture", .{b.depth});
-                        if (skipped == null and (d.w != to.w or d.h != to.h)) skipped = failed(9, i, "a {d}x{d} depth texture for a {d}x{d} target", .{ d.w, d.h, to.w, to.h });
-                    }
+                    const targets = switch (g.passTargets(b, i)) {
+                        .ok => |x| x,
+                        .bad => |f| return f,
+                    };
+                    if (skipped == null) if (targets.mismatch()) |m| {
+                        skipped = failed(9, i, Mismatch.fmt, m.args());
+                    };
                     pass = true;
                     plan.last_work = i;
                 },
@@ -2444,6 +3051,7 @@ const Gpu = struct {
                 .pipeline => |id| if (g.handles.get(id, .render_pipeline) == null) return failed(9, i, "stale or wrong pipeline {d}", .{id}),
                 .group => |x| {
                     const e = g.handles.get(x.group, .bind_group) orelse return failed(9, i, "stale or wrong bind group {d}", .{x.group});
+                    if (e.obj.group.group == null) return failed(9, i, "bind group {d} names a resource that is freed", .{x.group});
                     if (x.offsets.len / 4 != e.obj.group.dynamic) return failed(9, i, "{d} dynamic offsets for {d}", .{ x.offsets.len / 4, e.obj.group.dynamic });
                 },
                 .vertex => |x| if (g.checkSlice(x.buffer, x.offset, i)) |f| return f,
@@ -2456,7 +3064,7 @@ const Gpu = struct {
                 .draw_indexed_indirect => |x| if (g.checkIndirect(x, 20, i)) |f| return f,
                 .write_texture => |x| {
                     if (g.checkWriteTexture(x, i)) |f| return f;
-                    plan.upload = std.mem.alignForward(u64, plan.upload, 256) + @as(u64, g.pitchOf(x)) * x.h;
+                    plan.upload = std.mem.alignForward(u64, plan.upload, 256) + @as(u64, g.rowsOf(x).pitch()) * g.rowsOf(x).n;
                     plan.last_work = i;
                 },
                 .later => return failed(3, i, "op 0x{x} is not on {s} yet", .{ r.op, g.s.opts.host }),
@@ -2496,6 +3104,8 @@ const Gpu = struct {
             }
         }
         if (pass) return failed(9, count, "the list ends inside a render pass", .{});
+        // As on the web, the times come after the reads.
+        reads.appendSlice(g.s.gpa, timers.items) catch return failed(8, commands.no_index, "out of memory", .{});
         return if (task) skipped else null;
     }
 
@@ -2585,7 +3195,7 @@ const Gpu = struct {
                 const en = d.entry(k);
                 switch (g.handles.getAny(en.id).?.obj) {
                     .buffer => |x| try g.cache.add(en.id, 0, en.offset, g.entrySize(d, x.len, en, b)),
-                    .texture => try g.cache.add(en.id, 0, 0, 0),
+                    .texture => |t| try g.cache.add(en.id, t.gen, 0, 0),
                     .surface => |sf| try g.cache.add(en.id, sf.gen, 0, 0),
                     else => unreachable,
                 }
@@ -2629,7 +3239,7 @@ const Gpu = struct {
                     entries[k].offset = en.offset;
                     entries[k].size = g.entrySize(d, x.len, en, b);
                 },
-                .texture => |t| entries[k].textureView = g.viewOf(en.id, 0, t, &own),
+                .texture => |t| entries[k].textureView = g.viewWith(en.id, t.gen, t.t, &t.kernelView(), &own),
                 .surface => |sf| entries[k].textureView = g.viewOf(en.id, sf.gen, sf.storage, &own),
                 else => unreachable,
             }
@@ -2822,15 +3432,10 @@ const Gpu = struct {
         for (g.queued.items) |q| switch (q) {
             .buffer => |x| g.queueBytes(x.to, x.at, x.data),
             .texture => |x| {
-                var to = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
-                to.texture = x.to;
-                to.origin = .{ .x = x.x, .y = x.y, .z = 0 };
-                to.aspect = c.WGPUTextureAspect_All;
                 var layout = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
                 layout.bytesPerRow = x.bytes_per_row;
-                layout.rowsPerImage = x.h;
-                const size: c.WGPUExtent3D = .{ .width = x.w, .height = x.h, .depthOrArrayLayers = 1 };
-                lib.wgpuQueueWriteTexture(g.queue, &to, x.data.ptr, x.data.len, &layout, &size);
+                layout.rowsPerImage = x.rows;
+                lib.wgpuQueueWriteTexture(g.queue, &x.to, x.data.ptr, x.data.len, &layout, &x.size);
             },
         };
         g.queued.clearRetainingCapacity();
@@ -2864,7 +3469,7 @@ const Gpu = struct {
     /// Encode and submit a checked list. A frame list ends its first submission after its last
     /// `ReadBuffer` (R13), so the map does not wait for the work that follows.
     /// One walk of the list: `plan` (from `check`) gives the split, the reads and the upload size.
-    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan) ?Answer {
+    fn encode(g: *Gpu, list: []const u8, frame_no: u64, ticket: u64, reads: *std.ArrayList(Pending), send: ?u64, plan: Plan, clock: ?*const times_api.Api) ?Answer {
         const oom = "out of memory";
         var bytes: u64 = 0;
         for (reads.items) |*x| {
@@ -2872,7 +3477,20 @@ const Gpu = struct {
             // Map offsets are multiples of 8.
             bytes += (commands.pad4(x.len) + 7) & ~@as(u64, 7);
         }
-        const split: ?u32 = if (ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
+        // `TimeSections`: the timestamps go into the slab behind the reads, each pass a pair.
+        const timed = plan.timed or (clock != null and plan.passes > 0);
+        const sections: ?Times = if (timed) g.sectionTimes(plan.passes) else null;
+        const n_timed: u32 = if (sections) |t| @min(plan.passes, t.passes) else 0;
+        var spans: std.ArrayList(u32) = .empty;
+        defer spans.deinit(g.s.gpa);
+        const spans_at = bytes;
+        bytes += @as(u64, n_timed) * time_bytes;
+        spans.ensureTotalCapacity(g.s.gpa, n_timed) catch return g.reject(failed(8, commands.no_index, oom, .{}), frame_no, ticket, reads);
+        if (n_timed > 0) for (reads.items) |*x| if (x.times) {
+            x.len = plan.sections * 8;
+        };
+        // The timestamps of a timed list come at its end, so it has no split.
+        const split: ?u32 = if (!timed and ticket == 0 and plan.last_read != null and plan.last_read.? < plan.last_work) plan.last_read else null;
 
         const times: ?Times = if (send != null) g.times else null;
         const timing: u64 = if (times != null) time_bytes else 0;
@@ -2888,16 +3506,14 @@ const Gpu = struct {
             };
         }
         // The payloads: once into a free chunk of the staging ring; with none, through the queue
-        // (P5). Before the error scope: the ring may poll the device.
+        // (P5). Before the sink: the ring may poll the device.
         const chunk: ?*Chunk = if (plan.upload > 0) g.takeChunk(plan.upload) else null;
         g.ring_miss_now = plan.upload > 0 and chunk == null;
         g.queued.clearRetainingCapacity();
         const serial = g.cache.nextList();
-        // P7: a frame list pushes no error scope (but in Debug builds); its errors come through
-        // the sink, with no spin on the events.
         const scoped = ticket != 0 or g.frameScopes();
-        if (scoped) g.push() else g.openSink();
-        defer frame_sink = null;
+        if (scoped) g.push() else g.sink.open();
+        defer sink_now = null;
         var ok = plan.upload == 0 or chunk != null or g.sizeUpload(plan.upload);
         // The staging buffer of the copy commands: the chunk, else the upload buffer.
         const up_buf = if (chunk) |ch| ch.buf else g.upload;
@@ -2912,6 +3528,9 @@ const Gpu = struct {
         var pass: c.WGPUComputePassEncoder = null;
         var draw: c.WGPURenderPassEncoder = null;
         defer endDraw(&draw);
+        // The sections so far, and whether the last one is an open run of dispatches.
+        var section: u32 = 0;
+        var run_open = false;
         if (times) |t| mark(t, enc, 0);
         var up_at: u64 = 0;
         var n_read: usize = 0;
@@ -2920,7 +3539,14 @@ const Gpu = struct {
             const r = (it.next() catch unreachable) orelse break;
             switch (commands.decode(r) catch unreachable) {
                 .dispatch => |d| {
-                    if (pass == null) pass = lib.wgpuCommandEncoderBeginComputePass(enc, null);
+                    if (!run_open) section += 1;
+                    run_open = true;
+                    if (pass == null) {
+                        var stamps: c.WGPUPassTimestampWrites = undefined;
+                        var cd = std.mem.zeroes(c.WGPUComputePassDescriptor);
+                        cd.timestampWrites = nextSpan(sections, &spans, n_timed, section - 1, &stamps);
+                        pass = lib.wgpuCommandEncoderBeginComputePass(enc, &cd);
+                    }
                     g.encodeDispatch(pass, d) catch {
                         ok = false;
                     };
@@ -2931,6 +3557,8 @@ const Gpu = struct {
                     const to = g.bufferOf(w.buffer).?.b;
                     g.payload_now += w.data.len;
                     g.copied_now += w.data.len;
+                    const write_ns = times_api.start(clock);
+                    defer times_api.end(clock, .write, write_ns);
                     if (chunk) |ch| {
                         @memcpy(ch.ptr.?[@intCast(up_at)..][0..w.data.len], w.data);
                         @memset(ch.ptr.?[@intCast(up_at + w.data.len)..@intCast(up_at + n)], 0);
@@ -2978,15 +3606,26 @@ const Gpu = struct {
                 },
                 .begin_pass => |b| {
                     endPass(&pass);
-                    const to = g.passTarget(b.target).?;
-                    var depth: ?Attached = null;
-                    if (b.depth != 0) depth = g.passDepth(b.depth).?;
+                    run_open = false;
+                    section += 1;
+                    const to = g.passTargets(b, r.index).ok;
                     // The records of a skipped pass find no render pass.
-                    if (depth != null and (depth.?.w != to.w or depth.?.h != to.h)) {
+                    if (to.mismatch()) |m| {
                         var text: [128]u8 = undefined;
-                        const why = std.fmt.bufPrint(&text, "command {d}: a {d}x{d} depth texture for a {d}x{d} target", .{ r.index, depth.?.w, depth.?.h, to.w, to.h }) catch &text;
+                        const why = std.fmt.bufPrint(&text, "command {d}: " ++ Mismatch.fmt, .{r.index} ++ m.args()) catch &text;
                         g.report(commands.pass_invalid, 0, why);
-                    } else draw = g.beginDraw(enc, b.keep, b.clear, b.depth_clear, to, depth);
+                    } else {
+                        if (clock) |t| {
+                            const size = to.color orelse to.depth.?;
+                            t.pass(@intCast(spans.items.len), .{ .width = size.w, .height = size.h, .has_color = to.color != null, .has_depth = to.depth != null });
+                        }
+                        var stamps: c.WGPUPassTimestampWrites = undefined;
+                        draw = g.beginDraw(enc, b, to, nextSpan(sections, &spans, n_timed, section - 1, &stamps));
+                        for ([_]?Attached{ to.color, to.resolve }) |a| switch (g.handles.getAny((a orelse continue).id).?.obj) {
+                            .surface => |sf| sf.picture = if (ticket == 0) .listed else .new,
+                            else => {},
+                        };
+                    }
                 },
                 .end_pass => endDraw(&draw),
                 .pipeline => |id| if (draw != null) lib.wgpuRenderPassEncoderSetPipeline(draw, g.handles.get(id, .render_pipeline).?.obj.render.p),
@@ -3007,20 +3646,22 @@ const Gpu = struct {
                 .scissor => |x| if (draw != null) lib.wgpuRenderPassEncoderSetScissorRect(draw, x[0], x[1], x[2], x[3]),
                 .write_texture => |w| {
                     endPass(&pass);
-                    const tex = g.handles.get(w.texture, .texture).?.obj.texture;
-                    const row = w.w * texelSize(tex);
-                    g.payload_now += @as(u64, row) * w.h;
-                    g.copied_now += @as(u64, row) * w.h;
+                    const rows = g.rowsOf(w);
+                    const row = rows.bytes;
+                    const to = textureAt(g.handles.get(w.texture, .texture).?.obj.texture.t, w.level, w.layer, w.x, w.y);
+                    const size: c.WGPUExtent3D = .{ .width = w.w, .height = w.h, .depthOrArrayLayers = 1 };
+                    g.payload_now += @as(u64, row) * rows.n;
+                    g.copied_now += @as(u64, row) * rows.n;
                     if (chunk == null and r.index < plan.first_use) {
                         // Straight to the texture, in the rows of the list.
-                        g.queued.append(g.s.gpa, .{ .texture = .{ .to = tex, .x = w.x, .y = w.y, .w = w.w, .h = w.h, .bytes_per_row = w.bytes_per_row, .data = w.data } }) catch {
+                        g.queued.append(g.s.gpa, .{ .texture = .{ .to = to, .size = size, .bytes_per_row = w.bytes_per_row, .rows = rows.n, .data = w.data } }) catch {
                             ok = false;
                         };
                         continue;
                     }
-                    const pitch = g.pitchOf(w);
+                    const pitch = rows.pitch();
                     up_at = std.mem.alignForward(u64, up_at, 256);
-                    for (0..w.h) |y| {
+                    for (0..rows.n) |y| {
                         const from_row = w.data[y * w.bytes_per_row ..][0..row];
                         const at = up_at + y * pitch;
                         if (chunk) |ch| {
@@ -3033,16 +3674,16 @@ const Gpu = struct {
                     from.buffer = up_buf;
                     from.layout.offset = up_at;
                     from.layout.bytesPerRow = pitch;
-                    from.layout.rowsPerImage = w.h;
-                    var to = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
-                    to.texture = tex;
-                    to.origin = .{ .x = w.x, .y = w.y, .z = 0 };
-                    to.aspect = c.WGPUTextureAspect_All;
-                    const size: c.WGPUExtent3D = .{ .width = w.w, .height = w.h, .depthOrArrayLayers = 1 };
+                    from.layout.rowsPerImage = rows.n;
                     lib.wgpuCommandEncoderCopyBufferToTexture(enc, &from, &to, &size);
-                    up_at += @as(u64, pitch) * w.h;
+                    up_at += @as(u64, pitch) * rows.n;
                 },
-                .nothing, .post, .later => {},
+                // A mark starts a new section.
+                .nothing => if (sections != null) {
+                    endPass(&pass);
+                    run_open = false;
+                },
+                .post, .time_sections, .later => {},
             }
             if (split == r.index) {
                 endPass(&pass);
@@ -3051,6 +3692,11 @@ const Gpu = struct {
             }
         }
         endPass(&pass);
+        if (sections) |t| if (slab) |s| if (spans.items.len > 0) {
+            const n: u32 = @intCast(spans.items.len);
+            lib.wgpuCommandEncoderResolveQuerySet(enc, t.set, 0, 2 * n, t.resolved, 0);
+            lib.wgpuCommandEncoderCopyBufferToBuffer(enc, t.resolved, 0, g.slabs[s].buf, spans_at, @as(u64, n) * time_bytes);
+        };
         if (ticket != 0 and bytes == 0) if (slab) |s| lib.wgpuCommandEncoderClearBuffer(enc, g.slabs[s].buf, 0, 4);
         if (times) |t| if (slab) |s| {
             mark(t, enc, 1);
@@ -3060,7 +3706,7 @@ const Gpu = struct {
         const last = finish(enc);
         defer lib.wgpuCommandBufferRelease(last);
         defer if (first != null) lib.wgpuCommandBufferRelease(first);
-        const err = if (scoped) g.pop() else g.sinkError();
+        const err = if (scoped) g.pop() else g.sink.answer(g.s.gpa);
         if (err != null or !ok) {
             // Its new bind groups may be error objects.
             g.cache.evictBorn(serial);
@@ -3082,21 +3728,26 @@ const Gpu = struct {
             return g.reject(f, frame_no, ticket, reads);
         }
         // The payloads through the queue, and the chunk unmapped: before the submission that reads them.
+        const flush_ns = times_api.start(clock);
         g.flushQueued();
         if (chunk) |ch| {
             lib.wgpuBufferUnmap(ch.buf);
             ch.ptr = null;
         }
+        times_api.end(clock, .write, flush_ns);
+        const submit_ns = times_api.start(clock);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &first) else lib.wgpuQueueSubmit(g.queue, 1, &last);
         const at = monoNs();
         const used = @max(bytes + timing, 4);
         if (slab) |s| g.mapSlab(s, used);
         if (first != null) lib.wgpuQueueSubmit(g.queue, 1, &last);
+        times_api.end(clock, .submit, submit_ns);
         // The chunk is free again when its map after this submission comes back.
         if (chunk) |ch| recycleChunk(ch);
+        g.submitted_now = scoped or !g.sink.hit;
         if (!scoped and g.sink.hit) {
             // An error that only the submission found: the report, and the reads answer 9.
-            frame_sink = null;
+            sink_now = null;
             g.cache.evictBorn(serial);
             g.report(commands.command_invalid, commands.no_index, g.sink.buf[0..g.sink.len]);
             for (reads.items) |*x| if (x.status == 200) {
@@ -3107,13 +3758,30 @@ const Gpu = struct {
         g.s.submits += if (first != null) 2 else 1;
         g.s.lock.unlock();
         const has_reads = reads.items.len > 0;
-        g.queueBatch(.{ .slab = slab, .ticket = ticket, .frame = frame_no, .used = used, .sent = send != null, .timed = times != null, .submit_ns = at }, reads) catch {
+        // Out of memory: the times of the list are 0.
+        const of_passes: Spans = .{ .at = spans_at, .sections = spans.toOwnedSlice(g.s.gpa) catch &.{} };
+        g.queueBatch(.{ .spans = of_passes, .slab = slab, .ticket = ticket, .frame = frame_no, .used = used, .sent = send != null, .timed = times != null, .submit_ns = at }, reads) catch {
+            g.s.gpa.free(of_passes.sections);
             // The slab stays used until the end: its map is pending.
             if (send) |scope| return g.addSent(ticket, scope, has_reads, .{ .status = 8 });
             if (ticket != 0) return .{ .status = 8 };
         };
         if (send) |scope| return g.addSent(ticket, scope, has_reads, null);
         return null;
+    }
+
+    /// The timestamps of the next pass of a timed list, which is in section `section`; null when
+    /// the list is not timed or all `max` pairs are used.
+    fn nextSpan(times: ?Times, spans: *std.ArrayList(u32), max: u32, section: u32, out: *c.WGPUPassTimestampWrites) ?*const c.WGPUPassTimestampWrites {
+        const t = times orelse return null;
+        if (spans.items.len >= max) return null;
+        const i: u32 = @intCast(spans.items.len);
+        spans.appendAssumeCapacity(section);
+        out.* = std.mem.zeroes(c.WGPUPassTimestampWrites);
+        out.querySet = t.set;
+        out.beginningOfPassWriteIndex = 2 * i;
+        out.endOfPassWriteIndex = 2 * i + 1;
+        return out;
     }
 
     fn mapSlab(g: *Gpu, s: u8, used: u64) void {
@@ -3162,8 +3830,42 @@ const Gpu = struct {
         g.dropChunks(false);
     }
 
+    fn freeBatch(g: *Gpu, b: Batch) void {
+        g.s.gpa.free(b.reads);
+        g.s.gpa.free(b.spans.sections);
+    }
+
+    /// Append the answer of the read `r` of a batch whose slab is `mapped`.
+    fn putRead(g: *Gpu, out: *std.ArrayList(u8), b: Batch, r: Pending, mapped: []const u8) !void {
+        if (r.status != 200 or r.len == 0) return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame, r.status, "");
+        if (mapped.len == 0) return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame, 11, "");
+        if (!r.times) return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame, 200, mapped[@intCast(r.at)..][0..r.len]);
+        const ns = try g.s.gpa.alloc(u64, r.len / 8);
+        defer g.s.gpa.free(ns);
+        @memset(ns, 0);
+        const pairs = mapped[@intCast(b.spans.at)..];
+        for (b.spans.sections, 0..) |section, i| ns[section] += g.nsOf(ticksOf(pairs[i * time_bytes ..][0..time_bytes]));
+        // Every host of this file is little endian, as the wire.
+        return commands.putReadback(out, g.s.gpa, r.tag, r.stamp, b.frame, 200, std.mem.sliceAsBytes(ns));
+    }
+
+    /// The times of the passes of a frame list.
+    fn reportPasses(g: *Gpu, t: *const times_api.Api, b: Batch, mapped: []const u8) void {
+        if (mapped.len == 0 or b.spans.sections.len == 0) return;
+        const pairs = mapped[@intCast(b.spans.at)..];
+        var first: u64 = std.math.maxInt(u64);
+        var last: u64 = 0;
+        for (0..b.spans.sections.len) |i| {
+            const pair = pairs[i * time_bytes ..][0..time_bytes];
+            first = @min(first, std.mem.readInt(u64, pair[0..8], .little));
+            last = @max(last, std.mem.readInt(u64, pair[8..16], .little));
+            t.add(.pass, @intCast(i), g.nsOf(ticksOf(pair)));
+        }
+        t.add(.gpu, 0, g.nsOf(last -| first));
+    }
+
     fn deliver(g: *Gpu, b: Batch) void {
-        defer g.s.gpa.free(b.reads);
+        defer g.freeBatch(b);
         var mapped: []const u8 = "";
         if (b.slab) |s| {
             if (g.slabs[s].ok.load(.acquire)) {
@@ -3195,14 +3897,8 @@ const Gpu = struct {
         if (b.ticket != 0) return g.s.answer(b.ticket, g.taskAnswer(b, mapped, null));
         g.s.lock.lock();
         defer g.s.lock.unlock();
-        for (b.reads) |r| {
-            var status = r.status;
-            var data: []const u8 = "";
-            if (status == 200 and r.len > 0) {
-                if (mapped.len == 0) status = 11 else data = mapped[@intCast(r.at)..][0..r.len];
-            }
-            commands.putReadback(&g.s.arrivals, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch break;
-        }
+        if (times_api.api()) |t| g.reportPasses(t, b, mapped);
+        for (b.reads) |r| g.putRead(&g.s.arrivals, b, r, mapped) catch break;
         g.news = g.news or b.reads.len > 0;
         g.s.answers_cv.broadcast();
     }
@@ -3214,14 +3910,7 @@ const Gpu = struct {
         if (b.slab != null and mapped.len == 0) return g.textAnswer(11, "the reads of the list did not map", .{});
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(g.s.gpa);
-        for (b.reads) |r| {
-            var status = r.status;
-            var data: []const u8 = "";
-            if (status == 200 and r.len > 0) {
-                if (mapped.len == 0) status = 11 else data = mapped[@intCast(r.at)..][0..r.len];
-            }
-            commands.putReadback(&out, g.s.gpa, r.tag, r.stamp, b.frame, status, data) catch return .{ .status = 8 };
-        }
+        for (b.reads) |r| g.putRead(&out, b, r, mapped) catch return .{ .status = 8 };
         const body = out.toOwnedSlice(g.s.gpa) catch return .{ .status = 8 };
         if (busy) |x| {
             const text = std.fmt.allocPrint(g.s.gpa, "{d}\t{d}", .{ x.ns, @intFromBool(x.exact) }) catch {
@@ -3250,6 +3939,7 @@ const Gpu = struct {
         g.s.parked.append(g.s.gpa, j.*) catch return false;
         j.text = &.{};
         j.body = &.{};
+        j.held = null;
         return true;
     }
 
@@ -3398,24 +4088,30 @@ const Gpu = struct {
         c.WGPUTextureFormat_RGBA32Float,
         c.WGPUTextureFormat_Depth32Float,
         c.WGPUTextureFormat_Depth24PlusStencil8,
+        c.WGPUTextureFormat_RG11B10Ufloat,
+        c.WGPUTextureFormat_BC5RGUnorm,
+        c.WGPUTextureFormat_BC7RGBAUnorm,
+        c.WGPUTextureFormat_BC7RGBAUnormSrgb,
+        c.WGPUTextureFormat_ASTC4x4Unorm,
+        c.WGPUTextureFormat_ASTC4x4UnormSrgb,
+        c.WGPUTextureFormat_EACRG11Unorm,
     };
 
     // Kind 131: `num` WIDTH * 2^32 + HEIGHT, `text` "FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\t
-    // DEPTH\tSAMPLES\tGENERATE", `body` the bytes of 6.4 (levels, slices, tight rows).
+    // DEPTH\tSAMPLES\tGENERATE", `body` the bytes of 6.4 (levels, slices, tight rows). With a tenth
+    // field (table.zig `Follow`) the size is that of a surface, and the answer has `text` "W\tH".
     fn texture(g: *Gpu, j: *Job) Answer {
-        const t = table.parseTexture(j.num, j.text) catch return g.textAnswer(9, "texture {s}", .{j.text});
+        var t = table.parseTexture(j.num, j.text) catch return g.textAnswer(9, "texture {s}", .{j.text});
         const owner = g.ownerOf(t.owner, j.scope) orelse return g.textAnswer(9, "owner {s}", .{t.owner});
-        if (table.textureUnsupported(t, j.body.len)) |why| return g.textAnswer(3, "{s}: {s} on {s}", .{ t.info().name, why, g.s.opts.host });
+        if (t.follow) |f| {
+            const sf = (g.handles.get(f.surface, .surface) orelse return g.stale(f.surface)).obj.surface;
+            t.w = f.size(sf.w);
+            t.h = f.size(sf.h);
+        }
+        if (table.textureUnsupported(t, j.body.len, g.features)) |why| return g.textAnswer(3, "{s}: {s} on {s}", .{ t.info().name, why, g.s.opts.host });
         if (j.body.len > 0 and j.body.len != t.uploadLen()) return g.textAnswer(9, "{d} bytes for a {s} texture of {d} bytes", .{ j.body.len, t.info().name, t.uploadLen() });
-        var d = std.mem.zeroes(c.WGPUTextureDescriptor);
-        d.usage = textureUsage(t.usage) | (if (j.body.len > 0) c.WGPUTextureUsage_CopyDst else 0);
-        d.dimension = if (t.dim == .D3) c.WGPUTextureDimension_3D else c.WGPUTextureDimension_2D;
-        d.size = .{ .width = t.w, .height = t.h, .depthOrArrayLayers = t.slices(0) };
-        d.format = wgpu_formats[t.format];
-        d.mipLevelCount = t.mips;
-        d.sampleCount = t.samples;
         g.push();
-        const tex = lib.wgpuDeviceCreateTexture(g.device, &d);
+        const tex = g.newTextureOf(t, if (j.body.len > 0) c.WGPUTextureUsage_CopyDst else 0);
         if (tex != null and j.body.len > 0) g.writeLevels(tex, t, j.body) catch {
             _ = g.pop();
             lib.wgpuTextureRelease(tex);
@@ -3426,17 +4122,97 @@ const Gpu = struct {
             return err;
         }
         if (tex == null) return .{ .status = 8 };
-        const id = g.handles.add(.texture, owner, .{ .texture = tex }) catch {
+        const id = g.handles.add(.texture, owner, .{ .texture = .{ .t = tex, .w = t.w, .h = t.h, .format = t.format, .usage = t.usage, .mips = t.mips, .layers = t.layers, .samples = t.samples, .dim = t.dim, .follow = t.follow } }) catch {
             lib.wgpuTextureRelease(tex);
             return .{ .status = 8 };
         };
-        return .{ .status = 200, .num = id };
+        if (t.follow == null) return .{ .status = 200, .num = id };
+        const size = std.fmt.allocPrint(g.s.gpa, "{d}\t{d}", .{ t.w, t.h }) catch {
+            _ = g.handles.free(id);
+            return .{ .status = 8 };
+        };
+        return .{ .status = 200, .num = id, .text = size };
+    }
+
+    fn newTextureOf(g: *Gpu, t: table.TextureSpec, extra: c.WGPUTextureUsage) c.WGPUTexture {
+        var d = std.mem.zeroes(c.WGPUTextureDescriptor);
+        d.usage = textureUsage(t.usage) | extra;
+        d.dimension = if (t.dim == .D3) c.WGPUTextureDimension_3D else c.WGPUTextureDimension_2D;
+        d.size = .{ .width = t.w, .height = t.h, .depthOrArrayLayers = t.slices(0) };
+        d.format = wgpu_formats[t.format];
+        d.mipLevelCount = t.mips;
+        d.sampleCount = t.samples;
+        return lib.wgpuDeviceCreateTexture(g.device, &d);
+    }
+
+    fn textureAt(t: c.WGPUTexture, level: u32, layer: u32, x: u32, y: u32) c.WGPUTexelCopyTextureInfo {
+        var to = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
+        to.texture = t;
+        to.mipLevel = level;
+        to.origin = .{ .x = x, .y = y, .z = layer };
+        to.aspect = c.WGPUTextureAspect_All;
+        return to;
+    }
+
+    /// The surface `id` has a new size: its textures of `follow!` are made again under their
+    /// handles, with no contents, and then the bind groups that name one. A texture that cannot be
+    /// made keeps its old size, so its passes are skipped with a report.
+    fn followSurface(g: *Gpu, id: u32, sf: *const Surface) void {
+        var changed = false;
+        var textures = g.handles.map.iterator();
+        while (textures.next()) |e| if (e.value_ptr.kind == .texture) {
+            const t = &e.value_ptr.obj.texture;
+            const f = t.follow orelse continue;
+            const w = f.size(sf.w);
+            const h = f.size(sf.h);
+            if (f.surface != id or (w == t.w and h == t.h)) continue;
+            g.push();
+            const made = g.newTextureOf(.{ .w = w, .h = h, .format = t.format, .usage = t.usage, .mips = t.mips, .owner = "", .dim = t.dim, .layers = t.layers, .depth = 1, .samples = t.samples, .generate = false }, 0);
+            if (g.pop()) |err| {
+                g.report(commands.command_invalid, commands.no_index, err.text);
+                var x = err;
+                x.deinit(g.s.gpa);
+                if (made != null) lib.wgpuTextureRelease(made);
+                continue;
+            }
+            if (made == null) continue;
+            g.cache.evictId(@intCast(e.key_ptr.*));
+            lib.wgpuTextureDestroy(t.t);
+            lib.wgpuTextureRelease(t.t);
+            t.t = made;
+            t.w = w;
+            t.h = h;
+            t.gen = g.nextGen();
+            changed = true;
+        };
+        if (!changed) return;
+        var groups = g.handles.map.iterator();
+        while (groups.next()) |e| if (e.value_ptr.kind == .bind_group) {
+            const x = &e.value_ptr.obj.group;
+            const r = x.recipe orelse continue;
+            if (x.group != null) lib.wgpuBindGroupRelease(x.group);
+            x.group = null;
+            switch (g.makeBindGroup(r.layout, r.slots, r.bound)) {
+                .ok => |made| x.group = made,
+                .err => |err| {
+                    var a = err;
+                    a.deinit(g.s.gpa);
+                },
+            }
+        };
+    }
+
+    fn dropRecipe(g: *Gpu, r: *Recipe) void {
+        lib.wgpuBindGroupLayoutRelease(r.layout);
+        g.s.gpa.free(r.slots);
+        g.s.gpa.free(r.bound);
+        g.s.gpa.destroy(r);
     }
 
     /// Write the levels of `body` (6.4); with GENERATE, make the others on the CPU from level 0.
     /// wgpuQueueWriteTexture takes tight rows: the 256-byte row alignment is for buffer copies only.
     fn writeLevels(g: *Gpu, tex: c.WGPUTexture, t: table.TextureSpec, body: []const u8) !void {
-        const px = t.info().px;
+        const f = t.info();
         var made: ?[]u8 = null;
         defer if (made) |m| g.s.gpa.free(m);
         var off: usize = 0;
@@ -3446,33 +4222,121 @@ const Gpu = struct {
             const lh = table.TextureSpec.level(t.h, i);
             const bytes: []const u8 = if (i < t.sent()) body[off..][0..@intCast(t.levelLen(i))] else blk: {
                 const prev = if (made) |m| m else body[0..@intCast(t.levelLen(0))];
-                const next = try table.halve(g.s.gpa, prev, table.TextureSpec.level(t.w, i - 1), table.TextureSpec.level(t.h, i - 1), t.slices(i - 1), t.dim == .D3, px, t.info().srgb);
+                const next = try table.halve(g.s.gpa, prev, table.TextureSpec.level(t.w, i - 1), table.TextureSpec.level(t.h, i - 1), t.slices(i - 1), t.dim == .D3, f.px, f.srgb);
                 if (made) |m| g.s.gpa.free(m);
                 made = next;
                 break :blk next;
             };
             off += bytes.len;
-            var dst = std.mem.zeroes(c.WGPUTexelCopyTextureInfo);
-            dst.texture = tex;
-            dst.mipLevel = i;
-            dst.aspect = c.WGPUTextureAspect_All;
-            var lay = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
-            lay.bytesPerRow = lw * px;
-            lay.rowsPerImage = lh;
-            const size: c.WGPUExtent3D = .{ .width = lw, .height = lh, .depthOrArrayLayers = t.slices(i) };
-            lib.wgpuQueueWriteTexture(g.queue, &dst, bytes.ptr, bytes.len, &lay, &size);
+            g.writeTight(textureAt(tex, i, 0, 0, 0), f, lw, lh, t.slices(i), bytes);
         }
     }
 
-    // ---------------------------------------------------------------- render (kinds 132, 134, 135)
-
-    fn dropRender(g: *Gpu, x: RenderPipeline) void {
-        if (x.p != null) lib.wgpuRenderPipelineRelease(x.p);
-        for (x.layouts) |l| if (l != null) lib.wgpuBindGroupLayoutRelease(l);
-        for (x.groups) |slots| g.s.gpa.free(slots);
-        g.s.gpa.free(x.layouts);
-        g.s.gpa.free(x.groups);
+    /// Write texels in tight rows through the queue. `w` and `h` round up to whole blocks.
+    fn writeTight(g: *Gpu, to: c.WGPUTexelCopyTextureInfo, f: table.FormatInfo, w: u32, h: u32, slices: u32, bytes: []const u8) void {
+        var lay = std.mem.zeroes(c.WGPUTexelCopyBufferLayout);
+        lay.bytesPerRow = f.blocks(w) * f.px;
+        lay.rowsPerImage = f.blocks(h);
+        const size: c.WGPUExtent3D = .{ .width = f.blocks(w) * f.block, .height = f.blocks(h) * f.block, .depthOrArrayLayers = slices };
+        lib.wgpuQueueWriteTexture(g.queue, &to, bytes.ptr, bytes.len, &lay, &size);
     }
+
+    // Kind 145 on the GPU thread: `text` is INTO of packages/core/Asset.roc, `body` the bytes of the
+    // slice after its codec: those of a buffer, or tight rows of texels, one level after the other.
+    // The host reads the file, decodes, and sends the bytes with `submitHeld`.
+    fn uploadInto(g: *Gpu, text: []const u8, body: []const u8) Answer {
+        const into = table.parseInto(text) catch return g.textAnswer(9, "upload into {s}", .{text});
+        switch (into) {
+            .about => |id| return g.aboutInto(id),
+            .range => |x| return g.write(x.buffer, x.at, body),
+            .levels => |x| {
+                const t = switch (g.uploadTarget(x.texture, x.layer)) {
+                    .ok => |t| t,
+                    .err => |a| return a,
+                };
+                const f = t.info();
+                if (x.count == 0 or @as(u64, x.first) + x.count > t.mips) return g.textAnswer(9, "levels {d}+{d} of a texture with {d}", .{ x.first, x.count, t.mips });
+                var want: u64 = 0;
+                for (x.first..x.first + x.count) |i| want += levelBytes(t, @intCast(i));
+                if (body.len != want) return g.textAnswer(9, "{d} bytes for {d} levels of {d} bytes", .{ body.len, x.count, want });
+                g.push();
+                var at: usize = 0;
+                for (x.first..x.first + x.count) |i| {
+                    const level: u32 = @intCast(i);
+                    const n: usize = @intCast(levelBytes(t, level));
+                    g.writeTight(textureAt(t.t, level, x.layer, 0, 0), f, table.TextureSpec.level(t.w, level), table.TextureSpec.level(t.h, level), 1, body[at..][0..n]);
+                    at += n;
+                }
+            },
+            .rect => |x| {
+                const t = switch (g.uploadTarget(x.texture, x.layer)) {
+                    .ok => |t| t,
+                    .err => |a| return a,
+                };
+                const f = t.info();
+                if (x.level >= t.mips or (x.mips and x.level > 0)) return g.textAnswer(9, "level {d} of a texture with {d}", .{ x.level, t.mips });
+                const w = table.TextureSpec.level(t.w, x.level);
+                const h = table.TextureSpec.level(t.h, x.level);
+                if (x.x % f.block != 0 or x.y % f.block != 0 or x.w % f.block != 0 or x.h % f.block != 0) return g.textAnswer(9, "a part that is not in blocks of {d} texels", .{f.block});
+                if (x.w == 0 or x.h == 0 or @as(u64, x.x) + x.w > f.blocks(w) * f.block or @as(u64, x.y) + x.h > f.blocks(h) * f.block) return g.textAnswer(9, "a part {d},{d} {d}x{d} of a {d}x{d} texture", .{ x.x, x.y, x.w, x.h, w, h });
+                const want = @as(u64, f.blocks(x.w)) * f.blocks(x.h) * f.px;
+                if (body.len != want) return g.textAnswer(9, "{d} bytes for a part of {d} bytes", .{ body.len, want });
+                const whole = x.w == t.w and x.h == t.h;
+                if (x.mips and t.mips > 1 and !(whole and f.cpu_mips)) return g.textAnswer(3, "{s}: smaller levels only from a whole 8-bit picture on {s}", .{ f.name, g.s.opts.host });
+                g.push();
+                g.writeTight(textureAt(t.t, x.level, x.layer, x.x, x.y), f, x.w, x.h, 1, body);
+                if (x.mips) g.writeSmaller(t, x.layer, body) catch {
+                    if (g.pop()) |err| {
+                        var a = err;
+                        a.deinit(g.s.gpa);
+                    }
+                    return .{ .status = 8 };
+                };
+            },
+        }
+        return g.pop() orelse .{ .status = 200 };
+    }
+
+    /// What an upload in parts must know before its first part: "buffer LEN", or
+    /// "texture W H LEVELS LAYERS PX BLOCK USAGE FORMAT", with the numbers of `table.FormatInfo` and
+    /// the usage of kind 131.
+    fn aboutInto(g: *Gpu, id: u32) Answer {
+        if (g.handles.get(id, .buffer)) |e| return g.textAnswer(200, "buffer {d}", .{e.obj.buffer.len});
+        const t = switch (g.uploadTarget(id, 0)) {
+            .ok => |t| t,
+            .err => |a| return a,
+        };
+        const f = t.info();
+        return g.textAnswer(200, "texture {d} {d} {d} {d} {d} {d} {d} {s}", .{ t.w, t.h, t.mips, t.layers, f.px, f.block, t.usage, f.name });
+    }
+
+    /// Levels 1 and up of one layer, from the texels of level 0.
+    fn writeSmaller(g: *Gpu, t: Texture, layer: u32, level0: []const u8) !void {
+        const f = t.info();
+        var prev: ?[]u8 = null;
+        defer if (prev) |p| g.s.gpa.free(p);
+        for (1..t.mips) |i| {
+            const level: u32 = @intCast(i);
+            const next = try table.halve(g.s.gpa, prev orelse level0, table.TextureSpec.level(t.w, level - 1), table.TextureSpec.level(t.h, level - 1), 1, false, f.px, f.srgb);
+            if (prev) |p| g.s.gpa.free(p);
+            prev = next;
+            g.writeTight(textureAt(t.t, level, layer, 0, 0), f, table.TextureSpec.level(t.w, level), table.TextureSpec.level(t.h, level), 1, next);
+        }
+    }
+
+    fn uploadTarget(g: *Gpu, id: u32, layer: u32) union(enum) { ok: Texture, err: Answer } {
+        const t = (g.handles.get(id, .texture) orelse return .{ .err = g.stale(id) }).obj.texture;
+        if (!canWrite(t)) return .{ .err = g.textAnswer(9, "texture {d}: " ++ write_needs, .{id}) };
+        if (layer >= t.layers) return .{ .err = g.textAnswer(9, "layer {d} of {d}", .{ layer, t.layers }) };
+        return .{ .ok = t };
+    }
+
+    fn levelBytes(t: Texture, i: u32) u64 {
+        const f = t.info();
+        return @as(u64, f.blocks(table.TextureSpec.level(t.w, i))) * f.blocks(table.TextureSpec.level(t.h, i)) * f.px;
+    }
+
+    // ---------------------------------------------------------------- render (kinds 132, 134, 135)
 
     fn compareOf(x: ?table.Compare) c.WGPUCompareFunction {
         return switch (x orelse return c.WGPUCompareFunction_Undefined) {
@@ -3537,11 +4401,12 @@ const Gpu = struct {
                 e.buffer.hasDynamicOffset = @intFromBool(s.dynamic);
                 e.buffer.minBindingSize = s.min_size;
             },
-            .Texture2d => {
-                e.texture.sampleType = c.WGPUTextureSampleType_Float;
-                e.texture.viewDimension = c.WGPUTextureViewDimension_2D;
+            .Texture2d, .Texture2dArray, .TextureDepth => {
+                e.texture.sampleType = if (s.kind == .TextureDepth) c.WGPUTextureSampleType_Depth else c.WGPUTextureSampleType_Float;
+                e.texture.viewDimension = if (s.kind == .Texture2dArray) c.WGPUTextureViewDimension_2DArray else c.WGPUTextureViewDimension_2D;
             },
             .Sampler => e.sampler.type = c.WGPUSamplerBindingType_Filtering,
+            .CompareSampler => e.sampler.type = c.WGPUSamplerBindingType_Comparison,
         }
         return e;
     }
@@ -3549,166 +4414,165 @@ const Gpu = struct {
     fn blendOf(mode: table.Blend) c.WGPUBlendState {
         const one = c.WGPUBlendFactor_One;
         const src = if (mode == .Alpha) c.WGPUBlendFactor_SrcAlpha else one;
-        const dst = if (mode == .Alpha) c.WGPUBlendFactor_OneMinusSrcAlpha else one;
+        const dst = if (mode == .Alpha or mode == .Premultiplied) c.WGPUBlendFactor_OneMinusSrcAlpha else one;
         return .{
             .color = .{ .operation = c.WGPUBlendOperation_Add, .srcFactor = @intCast(src), .dstFactor = @intCast(dst) },
             .alpha = .{ .operation = c.WGPUBlendOperation_Add, .srcFactor = one, .dstFactor = @intCast(dst) },
         };
     }
 
-    // Kind 134: `num` the contract, `text` WGSL, `body` the mark line and the shape. Cached by its
-    // shape and source.
-    fn renderPipeline(g: *Gpu, j: *Job) Answer {
-        if (j.num != 1) return g.textAnswer(9, "shape contract {d}: not 1", .{j.num});
-        const key = std.mem.concat(g.s.gpa, u8, &.{ "render\x00", j.body, "\x00", j.text }) catch return .{ .status = 8 };
-        if (g.handles.cached(key)) |id| {
-            g.s.gpa.free(key);
-            return .{ .status = 200, .num = id };
-        }
-        var arena = std.heap.ArenaAllocator.init(g.s.gpa);
-        defer arena.deinit();
-        const lines = if (std.mem.indexOfScalar(u8, j.body, '\n')) |at| j.body[at + 1 ..] else "";
-        const shape = table.parseShape(arena.allocator(), lines) catch |e| {
-            g.s.gpa.free(key);
-            return if (e == error.OutOfMemory) .{ .status = 8 } else g.textAnswer(9, "a shape that is not of contract 1", .{});
-        };
-        const made = g.makeRender(arena.allocator(), shape, j.text) catch {
-            g.s.gpa.free(key);
+    // Kind 134: `num` the count, `body` the shapes (`table.Shapes`). The answer has a U32 handle for
+    // each, in `body`. Each is cached by its shape and source, so the shapes before a wrong one
+    // stay in the cache, but this call gives no handle. Null: `settle` answers.
+    fn renderPipelines(g: *Gpu, j: *Job) ?Answer {
+        var ask: Ask = .{ .ticket = j.ticket };
+        g.shapesOf(j, &ask.parts) catch {
+            g.dropAsk(ask);
             return .{ .status = 8 };
         };
-        switch (made) {
-            .err => |a| {
-                g.s.gpa.free(key);
-                return a;
-            },
-            .ok => |x| {
-                const id = g.handles.addPipeline(.render_pipeline, key, .{ .render = x }) catch {
-                    g.dropRender(x);
-                    return .{ .status = 8 };
-                };
-                return .{ .status = 200, .num = id };
-            },
+        return g.start(ask);
+    }
+
+    /// The answer, or null and `settle` answers.
+    fn start(g: *Gpu, ask: Ask) ?Answer {
+        if (ask.ready()) return g.answerAsk(ask);
+        g.asks.append(g.s.gpa, ask) catch {
+            g.dropAsk(ask);
+            return .{ .status = 8 };
+        };
+        return null;
+    }
+
+    fn shapesOf(g: *Gpu, j: *Job, parts: *std.ArrayList(Ask.Part)) error{OutOfMemory}!void {
+        const gpa = g.s.gpa;
+        var shapes: table.Shapes = .{ .body = j.body };
+        var n: u64 = 0;
+        while (shapes.next() catch {
+            return parts.append(gpa, .{ .err = g.textAnswer(9, "the shapes do not fit their body", .{}) });
+        }) |x| : (n += 1) {
+            try parts.ensureUnusedCapacity(gpa, 1);
+            const part = try g.renderPipeline(x.source, x.text);
+            parts.appendAssumeCapacity(part);
+            if (part == .err) return;
+        }
+        if (n != j.num) return parts.append(gpa, .{ .err = g.textAnswer(9, "{d} shapes for a count of {d}", .{ n, j.num }) });
+    }
+
+    fn renderPipeline(g: *Gpu, source: []const u8, text: []const u8) error{OutOfMemory}!Ask.Part {
+        var arena: std.heap.ArenaAllocator = .init(g.s.gpa);
+        errdefer arena.deinit();
+        const shape = table.parseShape(arena.allocator(), try arena.allocator().dupe(u8, text)) catch |e| {
+            if (e == error.OutOfMemory) return error.OutOfMemory;
+            arena.deinit();
+            return .{ .err = g.textAnswer(9, "a shape that this host does not know", .{}) };
+        };
+        if (!g.features.rg11b10) for (shape.targets) |t| if (t.format == .Rg11b10Float) {
+            arena.deinit();
+            return .{ .err = g.textAnswer(3, "Rg11b10Float: this device cannot draw into this format on {s}", .{g.s.opts.host}) };
+        };
+        const key = try std.mem.concat(g.s.gpa, u8, &.{ "render\x00", text, "\x00", source });
+        return g.partOf(key, arena, .{ .render = shape }, source);
+    }
+
+    /// The pipeline of `key`: a handle that is there, or one that is made. Takes `key` and `arena`, also on
+    /// an error.
+    fn partOf(g: *Gpu, key: []u8, arena: std.heap.ArenaAllocator, what: @FieldType(Make, "what"), source: []const u8) error{OutOfMemory}!Ask.Part {
+        const gpa = g.s.gpa;
+        var kept = false;
+        var mine = arena;
+        defer if (!kept) {
+            gpa.free(key);
+            mine.deinit();
+        };
+        if (g.handles.cached(key)) |id| return .{ .id = id };
+        for (g.makes.items) |m| if ((!m.done.load(.acquire) or m.result != .id) and std.mem.eql(u8, m.key, key)) {
+            m.users += 1;
+            return .{ .make = m };
+        };
+        const m = try gpa.create(Make);
+        errdefer gpa.destroy(m);
+        try g.makes.ensureUnusedCapacity(gpa, 1);
+        const id = g.handles.reserve() catch return error.OutOfMemory;
+        // The job of `source` ends before the helper does.
+        m.* = .{ .gpa = gpa, .device = g.device, .saved = g.saved, .arena = mine, .key = key, .source = key[key.len - source.len ..], .what = what, .id = id, .users = 1 };
+        try g.pool.add(m);
+        g.makes.appendAssumeCapacity(m);
+        kept = true;
+        return .{ .make = m };
+    }
+
+    /// Answer the requests whose pipelines are made (each round).
+    fn settle(g: *Gpu) void {
+        g.pool.step();
+        var i: usize = 0;
+        while (i < g.asks.items.len) {
+            if (!g.asks.items[i].ready()) {
+                i += 1;
+                continue;
+            }
+            const ask = g.asks.orderedRemove(i);
+            g.s.answer(ask.ticket, g.answerAsk(ask));
+        }
+        i = 0;
+        while (i < g.makes.items.len) {
+            const m = g.makes.items[i];
+            if (m.users > 0 or !m.done.load(.acquire)) {
+                i += 1;
+                continue;
+            }
+            _ = g.makes.orderedRemove(i);
+            m.deinit();
         }
     }
 
-    fn makeRender(g: *Gpu, arena: std.mem.Allocator, shape: table.Shape, source: []const u8) !union(enum) { ok: RenderPipeline, err: Answer } {
-        const gpa = g.s.gpa;
-        var x: RenderPipeline = .{ .p = null, .layouts = &.{}, .groups = &.{} };
-        errdefer g.dropRender(x);
-        x.layouts = try gpa.alloc(c.WGPUBindGroupLayout, shape.groups.len);
-        @memset(x.layouts, null);
-        x.groups = try gpa.alloc([]table.Slot, shape.groups.len);
-        for (x.groups) |*slots| slots.* = &.{};
-        for (x.groups, shape.groups) |*to, from| to.* = try gpa.dupe(table.Slot, from);
-
-        const buffers = try arena.alloc(c.WGPUVertexBufferLayout, shape.buffers.len);
-        for (buffers, shape.buffers) |*to, from| {
-            const attributes = try arena.alloc(c.WGPUVertexAttribute, from.attributes.len);
-            for (attributes, from.attributes) |*a, b| {
-                a.* = std.mem.zeroes(c.WGPUVertexAttribute);
-                a.shaderLocation = b.location;
-                a.offset = b.offset;
-                a.format = switch (b.format) {
-                    .F32 => c.WGPUVertexFormat_Float32,
-                    .F32x2 => c.WGPUVertexFormat_Float32x2,
-                    .F32x3 => c.WGPUVertexFormat_Float32x3,
-                    .F32x4 => c.WGPUVertexFormat_Float32x4,
-                    .U32 => c.WGPUVertexFormat_Uint32,
-                    .U8x4Norm => c.WGPUVertexFormat_Unorm8x4,
-                };
-            }
-            to.* = std.mem.zeroes(c.WGPUVertexBufferLayout);
-            to.arrayStride = from.stride;
-            to.stepMode = if (from.instanced) c.WGPUVertexStepMode_Instance else c.WGPUVertexStepMode_Vertex;
-            to.attributeCount = attributes.len;
-            to.attributes = attributes.ptr;
-        }
-        const targets = try arena.alloc(c.WGPUColorTargetState, shape.targets.len);
-        const blends = try arena.alloc(c.WGPUBlendState, shape.targets.len);
-        for (targets, blends, shape.targets) |*to, *blend, from| {
-            to.* = std.mem.zeroes(c.WGPUColorTargetState);
-            to.format = switch (from.format) {
-                .Screen, .Rgba8 => c.WGPUTextureFormat_RGBA8Unorm,
-                .Rgba16Float => c.WGPUTextureFormat_RGBA16Float,
+    /// The answer of a request that is ready. Its pipelines go into the handle table here, so a
+    /// handle is never older than the answer that gives it.
+    fn answerAsk(g: *Gpu, ask: Ask) Answer {
+        defer g.dropAsk(ask);
+        if (g.isLost()) return g.textAnswer(11, "{s}", .{g.lost_buf[0..g.lost_len]});
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(g.s.gpa);
+        for (ask.parts.items) |x| {
+            const handle: u32 = switch (x) {
+                .id => |id| id,
+                .err => |a| return .{ .status = a.status, .text = g.s.gpa.dupe(u8, a.text) catch &.{} },
+                .make => |m| made: {
+                    switch (m.result) {
+                        inline .render, .compute => |p, tag| {
+                            const render = tag == .render;
+                            g.handles.addPipeline(m.id, if (render) .render_pipeline else .pipeline, m.key, if (render) .{ .render = p } else .{ .pipeline = p }) catch {
+                                if (render) dropRender(g.s.gpa, p) else dropCompute(g.s.gpa, p);
+                                // The table took the key, also here.
+                                m.key = &.{};
+                                m.result = .{ .err = .{ .status = 8 } };
+                                return .{ .status = 8 };
+                            };
+                            m.result = .{ .id = m.id };
+                        },
+                        .err => |a| return .{ .status = a.status, .text = g.s.gpa.dupe(u8, a.text) catch &.{} },
+                        .id => {},
+                        .none => unreachable,
+                    }
+                    break :made m.result.id;
+                },
             };
-            to.writeMask = c.WGPUColorWriteMask_All;
-            if (from.blend != .Replace) {
-                blend.* = blendOf(from.blend);
-                to.blend = blend;
-            }
+            if (ask.one) return .{ .status = 200, .num = handle };
+            var word: [4]u8 = undefined;
+            std.mem.writeInt(u32, &word, handle, .little);
+            out.appendSlice(g.s.gpa, &word) catch return .{ .status = 8 };
         }
+        return .{ .status = 200, .body = out.toOwnedSlice(g.s.gpa) catch return .{ .status = 8 } };
+    }
 
-        g.push();
-        var wgsl = std.mem.zeroes(c.WGPUShaderSourceWGSL);
-        wgsl.chain.sType = c.WGPUSType_ShaderSourceWGSL;
-        wgsl.code = view(source);
-        var md = std.mem.zeroes(c.WGPUShaderModuleDescriptor);
-        md.nextInChain = @ptrCast(&wgsl);
-        const module = lib.wgpuDeviceCreateShaderModule(g.device, &md);
-        for (x.layouts, x.groups) |*layout, slots| {
-            const entries = arena.alloc(c.WGPUBindGroupLayoutEntry, slots.len) catch {
-                if (g.pop()) |err| {
-                    var e = err;
-                    e.deinit(gpa);
-                }
-                if (module != null) lib.wgpuShaderModuleRelease(module);
-                return error.OutOfMemory;
-            };
-            for (entries, slots) |*e, slot| e.* = layoutEntry(slot);
-            var bd = std.mem.zeroes(c.WGPUBindGroupLayoutDescriptor);
-            bd.entryCount = entries.len;
-            bd.entries = entries.ptr;
-            layout.* = lib.wgpuDeviceCreateBindGroupLayout(g.device, &bd);
-        }
-        var ld = std.mem.zeroes(c.WGPUPipelineLayoutDescriptor);
-        ld.bindGroupLayoutCount = x.layouts.len;
-        ld.bindGroupLayouts = x.layouts.ptr;
-        const layout = lib.wgpuDeviceCreatePipelineLayout(g.device, &ld);
-
-        var frag = std.mem.zeroes(c.WGPUFragmentState);
-        frag.module = module;
-        frag.entryPoint = view(shape.fragment);
-        frag.targetCount = targets.len;
-        frag.targets = targets.ptr;
-        var depth = std.mem.zeroes(c.WGPUDepthStencilState);
-        var d = std.mem.zeroes(c.WGPURenderPipelineDescriptor);
-        d.layout = layout;
-        d.vertex.module = module;
-        d.vertex.entryPoint = view(shape.vertex);
-        d.vertex.bufferCount = buffers.len;
-        d.vertex.buffers = buffers.ptr;
-        d.primitive.topology = switch (shape.topology) {
-            .Triangles => c.WGPUPrimitiveTopology_TriangleList,
-            .TriangleStrip => c.WGPUPrimitiveTopology_TriangleStrip,
-            .Lines => c.WGPUPrimitiveTopology_LineList,
-            .Points => c.WGPUPrimitiveTopology_PointList,
+    /// `settle` frees a pipeline that no request waits for any more.
+    fn dropAsk(g: *Gpu, ask: Ask) void {
+        var parts = ask.parts;
+        for (parts.items) |*x| switch (x.*) {
+            .id => {},
+            .make => |m| m.users -= 1,
+            .err => |*a| a.deinit(g.s.gpa),
         };
-        d.primitive.cullMode = switch (shape.cull) {
-            .None => c.WGPUCullMode_None,
-            .Back => c.WGPUCullMode_Back,
-            .Front => c.WGPUCullMode_Front,
-        };
-        if (shape.depth) |z| {
-            depth.format = c.WGPUTextureFormat_Depth32Float;
-            depth.depthWriteEnabled = if (z.write) c.WGPUOptionalBool_True else c.WGPUOptionalBool_False;
-            depth.depthCompare = compareOf(z.compare);
-            d.depthStencil = &depth;
-        }
-        d.multisample.count = 1;
-        d.multisample.mask = 0xFFFFFFFF;
-        d.fragment = &frag;
-        x.p = lib.wgpuDeviceCreateRenderPipeline(g.device, &d);
-        if (layout != null) lib.wgpuPipelineLayoutRelease(layout);
-        if (module != null) lib.wgpuShaderModuleRelease(module);
-        if (g.pop()) |err| {
-            g.dropRender(x);
-            return .{ .err = err };
-        }
-        if (x.p == null) {
-            g.dropRender(x);
-            return .{ .err = g.textAnswer(9, "no render pipeline", .{}) };
-        }
-        return .{ .ok = x };
+        parts.deinit(g.s.gpa);
     }
 
     // Kind 135: `num` the pipeline, `text` the group index, `body` one line for each slot.
@@ -3718,126 +4582,205 @@ const Gpu = struct {
         const index = std.fmt.parseInt(usize, j.text, 10) catch std.math.maxInt(usize);
         if (index >= p.groups.len) return g.textAnswer(9, "the pipeline has no group {s}", .{j.text});
         const slots = p.groups[index];
-        var n: usize = 0;
-        var count = std.mem.splitScalar(u8, j.body, '\n');
-        while (count.next()) |l| n += @intFromBool(l.len > 0);
-        if (n != slots.len) return g.textAnswer(9, "{d} entries for {d} slots", .{ n, slots.len });
-        const entries = g.s.gpa.alloc(c.WGPUBindGroupEntry, n) catch return .{ .status = 8 };
+        var bound: std.ArrayList(table.Bound) = .empty;
+        defer bound.deinit(g.s.gpa);
+        var follows = false;
+        var lines = std.mem.splitScalar(u8, j.body, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0) continue;
+            const b = table.parseBound(line) orelse return g.textAnswer(9, "entry {d}: {s}", .{ bound.items.len, line });
+            if (g.handles.get(b.id, .texture)) |x| follows = follows or x.obj.texture.follow != null;
+            bound.append(g.s.gpa, b) catch return .{ .status = 8 };
+        }
+        const made = switch (g.makeBindGroup(p.layouts[index], slots, bound.items)) {
+            .ok => |x| x,
+            .err => |a| return a,
+        };
+        var x: BindGroup = .{ .group = made, .dynamic = 0 };
+        for (slots) |s| x.dynamic += @intFromBool(s.dynamic);
+        if (follows) x.recipe = g.newRecipe(p.layouts[index], slots, bound.items) catch {
+            lib.wgpuBindGroupRelease(made);
+            return .{ .status = 8 };
+        };
+        const id = g.handles.add(.bind_group, .app, .{ .group = x }) catch {
+            lib.wgpuBindGroupRelease(made);
+            if (x.recipe) |r| g.dropRecipe(r);
+            return .{ .status = 8 };
+        };
+        return .{ .status = 200, .num = id };
+    }
+
+    fn newRecipe(g: *Gpu, layout: c.WGPUBindGroupLayout, slots: []const table.Slot, bound: []const table.Bound) !*Recipe {
+        const r = try g.s.gpa.create(Recipe);
+        errdefer g.s.gpa.destroy(r);
+        r.slots = try g.s.gpa.dupe(table.Slot, slots);
+        errdefer g.s.gpa.free(r.slots);
+        r.bound = try g.s.gpa.dupe(table.Bound, bound);
+        r.layout = layout;
+        lib.wgpuBindGroupLayoutAddRef(layout);
+        return r;
+    }
+
+    /// The bind group of `bound` for `slots`, or why it cannot be made.
+    fn makeBindGroup(g: *Gpu, layout: c.WGPUBindGroupLayout, slots: []const table.Slot, bound: []const table.Bound) union(enum) { ok: c.WGPUBindGroup, err: Answer } {
+        if (bound.len != slots.len) return .{ .err = g.textAnswer(9, "{d} entries for {d} slots", .{ bound.len, slots.len }) };
+        const entries = g.s.gpa.alloc(c.WGPUBindGroupEntry, slots.len) catch return .{ .err = .{ .status = 8 } };
         defer g.s.gpa.free(entries);
-        const views = g.s.gpa.alloc(c.WGPUTextureView, n) catch return .{ .status = 8 };
+        const views = g.s.gpa.alloc(c.WGPUTextureView, slots.len) catch return .{ .err = .{ .status = 8 } };
         defer g.s.gpa.free(views);
         @memset(views, null);
         defer for (views) |v| if (v != null) lib.wgpuTextureViewRelease(v);
-        var lines = std.mem.splitScalar(u8, j.body, '\n');
-        var i: usize = 0;
-        var n_dynamic: u32 = 0;
-        while (lines.next()) |line| {
-            if (line.len == 0) continue;
-            const slot = slots[i];
-            const e = &entries[i];
+        for (slots, bound, entries, views, 0..) |slot, b, *e, *v, i| {
             e.* = std.mem.zeroes(c.WGPUBindGroupEntry);
             e.binding = slot.binding;
-            const want: struct { tag: @FieldType(table.Bound, "kind"), name: []const u8 } = switch (slot.kind) {
-                .Texture2d => .{ .tag = .Tex, .name = "texture" },
-                .Sampler => .{ .tag = .Samp, .name = "sampler" },
-                else => .{ .tag = .Buf, .name = "buffer" },
+            const want = slot.kind.bound();
+            const kind_: table.Kind = switch (want) {
+                .Tex => .texture,
+                .Samp => .sampler,
+                .Buf => .buffer,
             };
-            const wrong = "entry {d}: it needs a live {s}";
-            const b = table.parseBound(line) orelse return g.textAnswer(9, wrong, .{ i, want.name });
-            if (b.kind != want.tag) return g.textAnswer(9, wrong, .{ i, want.name });
-            const x = g.handles.getAny(b.id) orelse return g.textAnswer(9, wrong, .{ i, want.name });
+            const live = if (b.kind == want) g.handles.get(b.id, kind_) else null;
+            const x = live orelse return .{ .err = g.textAnswer(9, "entry {d}: it needs a live {s}", .{ i, @tagName(kind_) }) };
             switch (x.obj) {
                 .texture => |t| {
-                    if (slot.kind != .Texture2d) return g.textAnswer(9, wrong, .{ i, want.name });
-                    views[i] = lib.wgpuTextureCreateView(t, null);
-                    e.textureView = views[i];
+                    var d = std.mem.zeroes(c.WGPUTextureViewDescriptor);
+                    d.mipLevelCount = c.WGPU_MIP_LEVEL_COUNT_UNDEFINED;
+                    d.arrayLayerCount = c.WGPU_ARRAY_LAYER_COUNT_UNDEFINED;
+                    // An array of one layer has a 2D view by default.
+                    if (slot.kind == .Texture2dArray) d.dimension = c.WGPUTextureViewDimension_2DArray;
+                    if (slot.kind == .TextureDepth) d.aspect = c.WGPUTextureAspect_DepthOnly;
+                    if (slot.kind == .TextureDepth and !t.isDepth()) return .{ .err = g.textAnswer(9, "entry {d}: {s} is not a depth texture", .{ i, t.info().name }) };
+                    v.* = lib.wgpuTextureCreateView(t.t, &d);
+                    e.textureView = v.*;
                 },
-                .sampler => |s| {
-                    if (slot.kind != .Sampler) return g.textAnswer(9, wrong, .{ i, want.name });
-                    e.sampler = s;
-                },
+                .sampler => |s| e.sampler = s,
                 .buffer => |buf| {
-                    if (slot.kind != .Uniform and slot.kind != .Storage) return g.textAnswer(9, wrong, .{ i, want.name });
                     const size = if (b.size == 0) buf.len -| b.offset else b.size;
-                    if (size == 0 or b.offset +| size > buf.len) return g.textAnswer(9, "entry {d}: {d}+{d} of {d} bytes", .{ i, b.offset, b.size, buf.len });
+                    if (size == 0 or b.offset +| size > buf.len) return .{ .err = g.textAnswer(9, "entry {d}: {d}+{d} of {d} bytes", .{ i, b.offset, b.size, buf.len }) };
                     e.buffer = buf.b;
                     e.offset = b.offset;
                     e.size = size;
                 },
-                else => return g.textAnswer(9, wrong, .{ i, want.name }),
+                else => unreachable,
             }
-            n_dynamic += @intFromBool(slot.dynamic);
-            i += 1;
         }
         var d = std.mem.zeroes(c.WGPUBindGroupDescriptor);
-        d.layout = p.layouts[index];
+        d.layout = layout;
         d.entryCount = entries.len;
         d.entries = entries.ptr;
         g.push();
         const made = lib.wgpuDeviceCreateBindGroup(g.device, &d);
         if (g.pop()) |err| {
             if (made != null) lib.wgpuBindGroupRelease(made);
-            return err;
+            return .{ .err = err };
         }
-        if (made == null) return .{ .status = 8 };
-        const id = g.handles.add(.bind_group, .app, .{ .group = .{ .group = made, .dynamic = n_dynamic } }) catch {
-            lib.wgpuBindGroupRelease(made);
-            return .{ .status = 8 };
-        };
-        return .{ .status = 200, .num = id };
+        return if (made == null) .{ .err = .{ .status = 8 } } else .{ .ok = made };
     }
 
     // ---------------------------------------------------------------- render passes
 
-    /// `id` and `gen`: the key of its view in the cache (P14).
-    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, stencil: bool = false, id: u32 = 0, gen: u32 = 0 };
+    /// A texture of a pass. `id` and `gen`: the key of its view in the cache (P14). `part`: it has
+    /// more than one level or layer.
+    const Attached = struct { tex: c.WGPUTexture, w: u32, h: u32, format: usize = table.screen_format, samples: u32 = 1, id: u32 = 0, gen: u32 = 0, part: bool = false };
 
-    /// The color target of a pass: a `Target` surface, or a texture with `Target` usage.
-    fn passTarget(g: *Gpu, id: u64) ?Attached {
+    /// Two textures of a pass with another size: the pass is skipped.
+    const Mismatch = struct {
+        what: []const u8,
+        a: Attached,
+        color: Attached,
+
+        const fmt = "a {d}x{d} {s} for a {d}x{d} target";
+
+        fn args(m: Mismatch) struct { u32, u32, []const u8, u32, u32 } {
+            return .{ m.a.w, m.a.h, m.what, m.color.w, m.color.h };
+        }
+    };
+
+    const Targets = struct {
+        color: ?Attached = null,
+        resolve: ?Attached = null,
+        depth: ?Attached = null,
+
+        fn mismatch(t: Targets) ?Mismatch {
+            const color = t.color orelse return null;
+            if (t.depth) |d| if (d.w != color.w or d.h != color.h) return .{ .what = "depth texture", .a = d, .color = color };
+            if (t.resolve) |r| if (r.w != color.w or r.h != color.h) return .{ .what = "resolve target", .a = r, .color = color };
+            return null;
+        }
+    };
+
+    /// The textures of the pass of record `i`, or why no device can run it.
+    fn passTargets(g: *Gpu, b: commands.BeginPass, i: u32) union(enum) { ok: Targets, bad: Fail } {
+        if (b.rule()) |why| return .{ .bad = failed(9, i, "{s}", .{why}) };
+        var t: Targets = .{};
+        if (b.color != 0) t.color = g.passColor(b.color) orelse return .{ .bad = failed(9, i, "target {d}: not a Target surface or texture", .{b.color}) };
+        if (b.resolve != 0) {
+            const r = g.passColor(b.resolve) orelse return .{ .bad = failed(9, i, "resolve target {d}: not a Target surface or texture", .{b.resolve}) };
+            if (t.color.?.samples == 1) return .{ .bad = failed(9, i, "a resolve of a target with one sample", .{}) };
+            if (r.samples != 1) return .{ .bad = failed(9, i, "resolve target {d} has {d} samples", .{ b.resolve, r.samples }) };
+            if (r.format != t.color.?.format) return .{ .bad = failed(9, i, "a resolve of {s} into {s}", .{ table.formats[t.color.?.format].name, table.formats[r.format].name }) };
+            t.resolve = r;
+        }
+        if (b.depth != 0) {
+            const d = g.passDepth(b.depth) orelse return .{ .bad = failed(9, i, "depth texture {d}: not a live depth texture with Target usage", .{b.depth}) };
+            if (t.color) |to| if (d.samples != to.samples) return .{ .bad = failed(9, i, "a depth texture with {d} samples for a target with {d}", .{ d.samples, to.samples }) };
+            t.depth = d;
+        }
+        return .{ .ok = t };
+    }
+
+    /// The color target of a pass: a `Target` surface, or a color texture with `Target` usage.
+    fn passColor(g: *Gpu, id: u32) ?Attached {
         const e = g.handles.getAny(id) orelse return null;
         switch (e.obj) {
-            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h, .id = @intCast(id), .gen = sf.gen } else null,
-            .texture => |t| {
-                if (lib.wgpuTextureGetUsage(t) & c.WGPUTextureUsage_RenderAttachment == 0) return null;
-                return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .id = @intCast(id) };
-            },
+            .surface => |sf| return if (sf.target) .{ .tex = sf.storage, .w = sf.w, .h = sf.h, .id = id, .gen = sf.gen } else null,
+            .texture => |t| return if (t.isDepth()) null else attached(id, t),
             else => return null,
         }
     }
 
-    fn passDepth(g: *Gpu, id: u64) ?Attached {
+    fn passDepth(g: *Gpu, id: u32) ?Attached {
         const t = (g.handles.get(id, .texture) orelse return null).obj.texture;
-        const f = lib.wgpuTextureGetFormat(t);
-        const stencil = f == c.WGPUTextureFormat_Depth24PlusStencil8;
-        if (f != c.WGPUTextureFormat_Depth32Float and !stencil) return null;
-        return .{ .tex = t, .w = lib.wgpuTextureGetWidth(t), .h = lib.wgpuTextureGetHeight(t), .stencil = stencil, .id = @intCast(id) };
+        return if (t.isDepth()) attached(id, t) else null;
     }
 
-    /// The views of the target and of the depth texture come from the cache (P14).
-    fn beginDraw(g: *Gpu, enc: c.WGPUCommandEncoder, keep: bool, clear: [4]f32, depth_clear: f32, to: Attached, depth: ?Attached) c.WGPURenderPassEncoder {
-        const load: c.WGPULoadOp = if (keep) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
-        var own_color = false;
-        const color_view = g.viewOf(to.id, to.gen, to.tex, &own_color);
-        defer if (own_color) lib.wgpuTextureViewRelease(color_view);
-        var att = std.mem.zeroes(c.WGPURenderPassColorAttachment);
-        att.view = color_view;
-        att.depthSlice = std.math.maxInt(u32);
-        att.loadOp = load;
-        att.storeOp = c.WGPUStoreOp_Store;
-        att.clearValue = .{ .r = clear[0], .g = clear[1], .b = clear[2], .a = clear[3] };
-        var z = std.mem.zeroes(c.WGPURenderPassDepthStencilAttachment);
-        var own_depth = false;
-        const depth_view = if (depth) |d| g.viewOf(d.id, d.gen, d.tex, &own_depth) else null;
-        defer if (own_depth) lib.wgpuTextureViewRelease(depth_view);
+    fn attached(id: u32, t: Texture) ?Attached {
+        if (t.usage & 4 == 0 or t.dim == .D3) return null;
+        return .{ .tex = t.t, .w = t.w, .h = t.h, .format = t.format, .samples = t.samples, .id = id, .gen = t.gen, .part = t.mips > 1 or t.dim != .D2 };
+    }
+
+    /// The views of the textures come from the cache (P14).
+    fn beginDraw(g: *Gpu, enc: c.WGPUCommandEncoder, b: commands.BeginPass, to: Targets, stamps: ?*const c.WGPUPassTimestampWrites) c.WGPURenderPassEncoder {
+        const Begin = commands.BeginPass;
+        // The views that the cache did not keep: color, resolve, depth.
+        var own: [3]c.WGPUTextureView = @splat(null);
+        defer for (own) |v| if (v != null) lib.wgpuTextureViewRelease(v);
+        var views: [3]c.WGPUTextureView = @splat(null);
+        for ([_]?Attached{ to.color, to.resolve, to.depth }, &views, &own) |a, *v, *o| {
+            var mine = false;
+            v.* = g.attachmentView(a orelse continue, &mine);
+            if (mine) o.* = v.*;
+        }
         var rp = std.mem.zeroes(c.WGPURenderPassDescriptor);
-        rp.colorAttachmentCount = 1;
-        rp.colorAttachments = &att;
-        if (depth) |d| {
-            z.view = depth_view;
-            z.depthLoadOp = load;
-            z.depthStoreOp = c.WGPUStoreOp_Store;
-            z.depthClearValue = depth_clear;
-            if (d.stencil) {
+        rp.timestampWrites = stamps;
+        var att = std.mem.zeroes(c.WGPURenderPassColorAttachment);
+        if (to.color != null) {
+            att.view = views[0];
+            att.resolveTarget = views[1];
+            att.depthSlice = std.math.maxInt(u32);
+            att.loadOp = if (b.has(Begin.keep_color)) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
+            att.storeOp = if (b.has(Begin.drop_color)) c.WGPUStoreOp_Discard else c.WGPUStoreOp_Store;
+            att.clearValue = .{ .r = b.clear[0], .g = b.clear[1], .b = b.clear[2], .a = b.clear[3] };
+            rp.colorAttachmentCount = 1;
+            rp.colorAttachments = &att;
+        }
+        var z = std.mem.zeroes(c.WGPURenderPassDepthStencilAttachment);
+        if (to.depth) |d| {
+            z.view = views[2];
+            z.depthLoadOp = if (b.has(Begin.keep_depth)) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
+            z.depthStoreOp = if (b.has(Begin.drop_depth)) c.WGPUStoreOp_Discard else c.WGPUStoreOp_Store;
+            z.depthClearValue = b.depth_clear;
+            if (std.mem.eql(u8, table.formats[d.format].name, "Depth24Stencil8")) {
                 z.stencilLoadOp = c.WGPULoadOp_Clear;
                 z.stencilStoreOp = c.WGPUStoreOp_Discard;
             }
@@ -3853,32 +4796,44 @@ const Gpu = struct {
         draw.* = null;
     }
 
-    const Rows = @FieldType(commands.Cmd, "write_texture");
+    const WriteTexture = @FieldType(commands.Cmd, "write_texture");
 
-    /// The bytes of a texel of a 2D color texture that `WriteTexture` can write; 0 for any other.
-    fn texelSize(t: c.WGPUTexture) u32 {
-        if (lib.wgpuTextureGetUsage(t) & c.WGPUTextureUsage_CopyDst == 0) return 0;
-        if (lib.wgpuTextureGetDimension(t) != c.WGPUTextureDimension_2D or lib.wgpuTextureGetSampleCount(t) != 1) return 0;
-        const f = lib.wgpuTextureGetFormat(t);
-        for (wgpu_formats, table.formats) |w, info| if (w == f) return info.px;
-        return 0;
+    const write_needs = "a 2D color texture with CopyDst and one sample";
+
+    fn canWrite(t: Texture) bool {
+        return t.usage & 16 != 0 and !t.isDepth() and t.dim != .D3 and t.samples == 1;
     }
 
-    fn checkWriteTexture(g: *Gpu, x: Rows, i: u32) ?Fail {
+    fn checkWriteTexture(g: *Gpu, x: WriteTexture, i: u32) ?Fail {
         const t = (g.handles.get(x.texture, .texture) orelse return failed(9, i, "stale or wrong texture {d}", .{x.texture})).obj.texture;
-        const row = @as(u64, x.w) * texelSize(t);
-        if (row == 0) return failed(9, i, "texture {d}: a 2D color texture with CopyDst and one sample", .{x.texture});
-        const tw = lib.wgpuTextureGetWidth(t);
-        const th = lib.wgpuTextureGetHeight(t);
-        if (x.h == 0 or @as(u64, x.x) + x.w > tw or @as(u64, x.y) + x.h > th) return failed(9, i, "write {d},{d} {d}x{d} of a {d}x{d} texture", .{ x.x, x.y, x.w, x.h, tw, th });
-        if (x.bytes_per_row < row or x.data.len < @as(u64, x.bytes_per_row) * (x.h - 1) + row) return failed(9, i, "{d} bytes with {d} bytes a row for {d}x{d} texels", .{ x.data.len, x.bytes_per_row, x.w, x.h });
+        if (!canWrite(t)) return failed(9, i, "texture {d}: " ++ write_needs, .{x.texture});
+        if (x.level >= t.mips or x.layer >= t.layers) return failed(9, i, "level {d} and layer {d} of a texture with {d} levels and {d} layers", .{ x.level, x.layer, t.mips, t.layers });
+        const f = t.info();
+        for ([_]u32{ x.x, x.y, x.w, x.h }) |n| if (n % f.block != 0) return failed(9, i, "write {d},{d} {d}x{d}: not in blocks of {d}x{d} texels", .{ x.x, x.y, x.w, x.h, f.block, f.block });
+        // The last block of a level can go past its edge.
+        const tw = f.blocks(table.TextureSpec.level(t.w, x.level)) * f.block;
+        const th = f.blocks(table.TextureSpec.level(t.h, x.level)) * f.block;
+        if (x.w == 0 or x.h == 0 or @as(u64, x.x) + x.w > tw or @as(u64, x.y) + x.h > th) return failed(9, i, "write {d},{d} {d}x{d} of a {d}x{d} level", .{ x.x, x.y, x.w, x.h, tw, th });
+        const rows = g.rowsOf(x);
+        if (x.bytes_per_row < rows.bytes or x.data.len < @as(u64, x.bytes_per_row) * (rows.n - 1) + rows.bytes) return failed(9, i, "{d} bytes with {d} bytes a row for {d}x{d} texels", .{ x.data.len, x.bytes_per_row, x.w, x.h });
         return null;
     }
 
-    /// The row pitch of a checked `WriteTexture` in the upload buffer (buffer copies need 256).
-    fn pitchOf(g: *Gpu, x: Rows) u32 {
-        const t = g.handles.get(x.texture, .texture).?.obj.texture;
-        return std.mem.alignForward(u32, x.w * texelSize(t), 256);
+    /// The rows of a `WriteTexture`, of texels or of blocks, and the bytes of one.
+    const Rows = struct {
+        n: u32,
+        bytes: u32,
+
+        /// Its row pitch in the upload buffer (buffer copies need 256).
+        fn pitch(r: Rows) u32 {
+            return std.mem.alignForward(u32, r.bytes, 256);
+        }
+    };
+
+    /// Of a record whose size is checked.
+    fn rowsOf(g: *Gpu, x: WriteTexture) Rows {
+        const f = g.handles.get(x.texture, .texture).?.obj.texture.info();
+        return .{ .n = f.blocks(x.h), .bytes = f.blocks(x.w) * f.px };
     }
 
     // ---------------------------------------------------------------- surfaces (6.6)
@@ -3890,8 +4845,8 @@ const Gpu = struct {
     }
 
     /// The surface of a name opened before, or a new one: a name is Storage or Target, not both.
-    fn shown(g: *Gpu, name: []const u8, k: *Known, target: bool) Answer {
-        const id = k.id orelse return g.makeSurface(name, k, target);
+    fn shown(g: *Gpu, name: []const u8, k: *Known, target: bool, reserved: ?u32) Answer {
+        const id = k.id orelse return g.makeSurface(name, k, target, reserved orelse g.handles.reserve() catch return .{ .status = 8 });
         const sf = g.handles.get(id, .surface).?.obj.surface;
         if (sf.target != target) return g.textAnswer(9, "\"{s}\" is a {s} surface", .{ name, if (sf.target) "Target" else "Storage" });
         return g.sizeText(id, sf);
@@ -3902,9 +4857,10 @@ const Gpu = struct {
     fn surface(g: *Gpu, j: *Job) ?Answer {
         const target = j.kind == 133;
         const name = if (target) table.field(j.text, 0) else j.text;
-        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target);
+        if (g.known.getPtr(name)) |k| if (!k.away or k.id != null) return g.shown(name, k, target, null);
+        const id = g.handles.reserve() catch return .{ .status = 8 };
         const n = g.s.gpa.dupe(u8, name) catch return .{ .status = 8 };
-        g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n }) catch {
+        g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = j.kind, .name = n, .id = id }) catch {
             g.s.gpa.free(n);
             return .{ .status = 8 };
         };
@@ -3921,7 +4877,7 @@ const Gpu = struct {
         return null;
     }
 
-    fn makeSurface(g: *Gpu, name: []const u8, k: *Known, target: bool) Answer {
+    fn makeSurface(g: *Gpu, name: []const u8, k: *Known, target: bool, id: u32) Answer {
         const sf = g.s.gpa.create(Surface) catch return .{ .status = 8 };
         const n = g.s.gpa.dupe(u8, name) catch {
             g.s.gpa.destroy(sf);
@@ -3930,6 +4886,7 @@ const Gpu = struct {
         sf.* = .{ .name = n, .native = k.native, .w = @max(k.w, 1), .h = @max(k.h, 1), .target = target };
         if (g.nativeSurface(k.native)) |ws| {
             sf.wsurf = ws;
+            if (k.native == .fake) sf.fake = k.native.fake;
         } else |e| {
             g.s.gpa.free(n);
             g.s.gpa.destroy(sf);
@@ -3942,7 +4899,7 @@ const Gpu = struct {
             g.s.gpa.destroy(sf);
             return err;
         }
-        const id = g.handles.add(.surface, .app, .{ .surface = sf }) catch {
+        g.handles.map.put(g.s.gpa, id, .{ .kind = .surface, .owner = .app, .obj = .{ .surface = sf } }) catch {
             g.dropSurfaceTextures(sf);
             if (sf.wsurf != null) lib.wgpuSurfaceRelease(sf.wsurf);
             g.s.gpa.free(n);
@@ -3972,11 +4929,11 @@ const Gpu = struct {
     fn nativeSurface(g: *Gpu, native: Native) SurfaceError!c.WGPUSurface {
         const fits = switch (native) {
             .none => true,
-            .unseen => builtin.is_test,
             .metal_layer => builtin.os.tag.isDarwin(),
             .android_window => builtin.abi.isAndroid(),
             .xlib, .wayland => x11_os,
             .win32 => windows,
+            .fake => builtin.is_test,
         };
         if (!fits) return error.WrongSystem;
         // wgpu-native aborts on a surface whose display is not that of its instance.
@@ -3994,7 +4951,7 @@ const Gpu = struct {
         var wl = std.mem.zeroes(c.WGPUSurfaceSourceWaylandSurface);
         var hwnd = std.mem.zeroes(c.WGPUSurfaceSourceWindowsHWND);
         switch (native) {
-            .none, .unseen => return null,
+            .none, .fake => return null,
             .metal_layer => |l| {
                 metal.chain.sType = c.WGPUSType_SurfaceSourceMetalLayer;
                 metal.layer = l;
@@ -4112,15 +5069,16 @@ const Gpu = struct {
         sf.storage = t;
         g.publishCanvas(sf);
         g.renewed(sf);
+        sf.picture = .new;
         var presents = true;
-        if (sf.wsurf == null and !g.s.opts.no_screen) {
+        if (!sf.windowed() and !g.s.opts.no_screen) {
             if (sf.screen != null) {
                 lib.wgpuTextureDestroy(sf.screen);
                 lib.wgpuTextureRelease(sf.screen);
             }
             sf.format = c.WGPUTextureFormat_BGRA8Unorm;
             sf.screen = g.newTexture(w, h, sf.format, c.WGPUTextureUsage_RenderAttachment | c.WGPUTextureUsage_CopySrc);
-        } else if (sf.wsurf != null) {
+        } else if (sf.windowed()) {
             presents = g.configure(sf, w, h);
         }
         sf.w = w;
@@ -4145,6 +5103,12 @@ const Gpu = struct {
     /// False: the adapter cannot present to this surface, which stays unconfigured.
     fn configure(g: *Gpu, sf: *Surface, w: u32, h: u32) bool {
         sf.configured = false;
+        if (sf.fake) |f| {
+            f.configures += 1;
+            f.size = .{ w, h };
+            sf.configured = true;
+            return true;
+        }
         var caps = std.mem.zeroes(c.WGPUSurfaceCapabilities);
         if (lib.wgpuSurfaceGetCapabilities(sf.wsurf, g.adapter, &caps) != c.WGPUStatus_Success) return false;
         defer lib.wgpuSurfaceCapabilitiesFreeMembers(caps);
@@ -4201,7 +5165,7 @@ const Gpu = struct {
             if ((wt.kind != 128 and wt.kind != 133) or !std.mem.eql(u8, wt.name, name)) continue;
             _ = g.waiters.orderedRemove(i);
             g.s.gpa.free(wt.name);
-            const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133);
+            const a = if (!g.opened or g.fail != null) (if (g.fail) |f| g.textAnswer(f.status, "{s}", .{f.text}) else Answer{ .status = 11 }) else g.shown(name, gop.value_ptr, wt.kind == 133, wt.id);
             g.s.answer(wt.ticket, a);
         }
     }
@@ -4215,19 +5179,26 @@ const Gpu = struct {
             lib.wgpuSurfaceRelease(sf.wsurf);
         }
         sf.wsurf = null;
+        sf.fake = null;
         sf.configured = false;
         sf.native = k.native;
         if (k.away) return;
         defer g.answerFrames(id);
         if (g.isLost()) return;
-        // With no surface, `present` answers why.
-        sf.wsurf = g.nativeSurface(k.native) catch null;
+        sf.wsurf = g.nativeSurface(k.native) catch |e| return g.reportText("no GPU surface for the element {s}: {s}", .{ sf.name, surfaceWhy(e) });
+        if (k.native == .fake) sf.fake = k.native.fake;
         const w = @max(k.w, 1);
         const h = @max(k.h, 1);
-        if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else if (sf.wsurf != null) _ = g.configure(sf, w, h);
-        var a = g.present(sf);
-        defer a.deinit(g.s.gpa);
-        if (a.status != 200) g.report(commands.command_invalid, commands.no_index, a.text);
+        if (w != sf.w or h != sf.h) g.surfaceResized(sf.name, w, h) else _ = g.configure(sf, w, h);
+        if (!sf.configured) return g.reportText("the GPU adapter cannot present to the element {s}", .{sf.name});
+        switch (g.present1(sf)) {
+            .done, .again => {},
+            .failed => |a| {
+                var x = a;
+                defer x.deinit(g.s.gpa);
+                g.report(commands.command_invalid, commands.no_index, x.text);
+            },
+        }
     }
 
     /// The waits of kind 130 for a window end.
@@ -4242,6 +5213,12 @@ const Gpu = struct {
         }
     }
 
+    fn reportText(g: *Gpu, comptime fmt: []const u8, args: anytype) void {
+        const t = std.fmt.allocPrint(g.s.gpa, fmt, args) catch return;
+        defer g.s.gpa.free(t);
+        g.report(commands.command_invalid, commands.no_index, t);
+    }
+
     fn surfaceResized(g: *Gpu, name: []const u8, w: u32, h: u32) void {
         const k = g.known.getPtr(name) orelse return;
         k.w = w;
@@ -4253,6 +5230,7 @@ const Gpu = struct {
             var e = err;
             e.deinit(g.s.gpa);
         }
+        g.followSurface(id, sf);
         var i: usize = g.waiters.items.len;
         while (i > 0) {
             i -= 1;
@@ -4365,11 +5343,7 @@ const Gpu = struct {
             g.waiters.append(g.s.gpa, .{ .ticket = j.ticket, .kind = 130, .id = @intCast(j.num) }) catch return .{ .status = 8 };
             return null;
         };
-        return g.present(sf);
-    }
-
-    fn present(g: *Gpu, sf: *Surface) Answer {
-        if (sf.wsurf == null) {
+        if (!sf.windowed()) {
             if (g.s.opts.no_screen) return .{ .status = 200 };
             // A window of which wgpu-native made no surface.
             if (sf.screen == null) return g.cannotPresent(sf);
@@ -4377,31 +5351,82 @@ const Gpu = struct {
             waitPoll(g.device, null);
             return .{ .status = 200 };
         }
-        // GetCurrentTexture of an unconfigured surface aborts.
-        if (!sf.configured) return g.cannotPresent(sf);
-        var tries: u32 = 0;
-        while (tries < 2) : (tries += 1) {
-            var st = std.mem.zeroes(c.WGPUSurfaceTexture);
-            lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
-            switch (st.status) {
-                c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
-                    defer lib.wgpuTextureRelease(st.texture);
-                    if (g.blitTo(sf, st.texture)) |err| return err;
-                    _ = lib.wgpuSurfacePresent(sf.wsurf);
-                    return .{ .status = 200 };
-                },
-                c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
-                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
-                    if (!g.configure(sf, sf.w, sf.h)) return g.cannotPresent(sf);
-                },
-                else => {
-                    // Timeout or a hidden window: no picture this frame.
-                    if (st.texture != null) lib.wgpuTextureRelease(st.texture);
-                    return .{ .status = 200 };
+        // A frame list presented this picture.
+        if (sf.target and sf.picture == .shown) return .{ .status = 200 };
+        for (0..2) |_| switch (g.present1(sf)) {
+            .done => return .{ .status = 200 },
+            .again => {},
+            .failed => |a| return a,
+        };
+        return .{ .status = 200 };
+    }
+
+    /// After a frame list: shows each `Target` surface that a pass of it drew. A loop calls no `frame!`.
+    /// A surface that had to be configured again shows the next frame.
+    fn presentListed(g: *Gpu) void {
+        var it = g.known.valueIterator();
+        while (it.next()) |k| {
+            const sf = (g.handles.get(k.id orelse continue, .surface) orelse continue).obj.surface;
+            if (sf.picture != .listed) continue;
+            sf.picture = .new;
+            // `configure` told why a surface has no configuration.
+            if (!g.submitted_now or !sf.windowed() or !sf.configured) continue;
+            switch (g.present1(sf)) {
+                .done, .again => {},
+                .failed => |a| {
+                    var x = a;
+                    defer x.deinit(g.s.gpa);
+                    g.report(commands.command_invalid, commands.no_index, x.text);
                 },
             }
         }
-        return .{ .status = 200 };
+    }
+
+    /// One present of a surface with a window. `done`: also with no picture (a timeout, a hidden
+    /// window). `again`: the surface was configured again, and nothing shows yet.
+    fn present1(g: *Gpu, sf: *Surface) union(enum) { done, again, failed: Answer } {
+        // GetCurrentTexture of an unconfigured surface aborts.
+        if (!sf.configured) return .{ .failed = g.cannotPresent(sf) };
+        var st = std.mem.zeroes(c.WGPUSurfaceTexture);
+        const clock = times_api.api();
+        const acquire_ns = times_api.start(clock);
+        const wait_ns = monoNs();
+        if (sf.fake) |f| g.fakeGet(sf, f, &st) else lib.wgpuSurfaceGetCurrentTexture(sf.wsurf, &st);
+        g.acquire_ns += monoNs() - wait_ns;
+        times_api.end(clock, .acquire, acquire_ns);
+        // A release with no present gives the texture back to the surface.
+        defer if (st.texture != null) lib.wgpuTextureRelease(st.texture);
+        switch (st.status) {
+            c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal, c.WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal => {
+                const present_ns = times_api.start(clock);
+                if (g.blitTo(sf, st.texture)) |err| return .{ .failed = err };
+                if (sf.fake) |f| f.presents += 1 else _ = lib.wgpuSurfacePresent(sf.wsurf);
+                times_api.end(clock, .present, present_ns);
+                sf.picture = .shown;
+                return .done;
+            },
+            c.WGPUSurfaceGetCurrentTextureStatus_Outdated, c.WGPUSurfaceGetCurrentTextureStatus_Lost => {
+                // The surface takes a configuration only when its texture is back.
+                if (st.texture != null) lib.wgpuTextureRelease(st.texture);
+                st.texture = null;
+                return if (g.configure(sf, sf.w, sf.h)) .again else .{ .failed = g.cannotPresent(sf) };
+            },
+            else => return .done,
+        }
+    }
+
+    fn fakeGet(g: *Gpu, sf: *Surface, f: *FakeSurface, st: *c.WGPUSurfaceTexture) void {
+        const got: FakeSurface.Get = if (f.gets < f.script.len) f.script[f.gets] else .ok;
+        f.gets += 1;
+        const until_ns = monoNs() + f.get_ms * std.time.ns_per_ms;
+        while (monoNs() < until_ns) std.atomic.spinLoopHint();
+        st.status = switch (got) {
+            .ok => c.WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal,
+            .timeout => c.WGPUSurfaceGetCurrentTextureStatus_Timeout,
+            .outdated => c.WGPUSurfaceGetCurrentTextureStatus_Outdated,
+            .lost => c.WGPUSurfaceGetCurrentTextureStatus_Lost,
+        };
+        if (got == .ok) st.texture = g.newTexture(sf.w, sf.h, sf.format, c.WGPUTextureUsage_RenderAttachment);
     }
 
     /// Test hook: the screen of a `none` surface, BGRA rows.
@@ -4464,6 +5489,7 @@ const Dyn = struct {
     pub var wgpuAdapterInfoFreeMembers: *const @TypeOf(c.wgpuAdapterInfoFreeMembers) = undefined;
     pub var wgpuAdapterRelease: *const @TypeOf(c.wgpuAdapterRelease) = undefined;
     pub var wgpuAdapterRequestDevice: *const @TypeOf(c.wgpuAdapterRequestDevice) = undefined;
+    pub var wgpuBindGroupLayoutAddRef: *const @TypeOf(c.wgpuBindGroupLayoutAddRef) = undefined;
     pub var wgpuBindGroupLayoutRelease: *const @TypeOf(c.wgpuBindGroupLayoutRelease) = undefined;
     pub var wgpuBindGroupRelease: *const @TypeOf(c.wgpuBindGroupRelease) = undefined;
     pub var wgpuBufferDestroy: *const @TypeOf(c.wgpuBufferDestroy) = undefined;
@@ -4497,6 +5523,7 @@ const Dyn = struct {
     pub var wgpuDeviceCreateBuffer: *const @TypeOf(c.wgpuDeviceCreateBuffer) = undefined;
     pub var wgpuDeviceCreateCommandEncoder: *const @TypeOf(c.wgpuDeviceCreateCommandEncoder) = undefined;
     pub var wgpuDeviceCreateComputePipeline: *const @TypeOf(c.wgpuDeviceCreateComputePipeline) = undefined;
+    pub var wgpuDeviceCreatePipelineCache: *const @TypeOf(c.wgpuDeviceCreatePipelineCache) = undefined;
     pub var wgpuDeviceCreatePipelineLayout: *const @TypeOf(c.wgpuDeviceCreatePipelineLayout) = undefined;
     pub var wgpuDeviceCreateQuerySet: *const @TypeOf(c.wgpuDeviceCreateQuerySet) = undefined;
     pub var wgpuDeviceCreateRenderPipeline: *const @TypeOf(c.wgpuDeviceCreateRenderPipeline) = undefined;
@@ -4506,13 +5533,14 @@ const Dyn = struct {
     pub var wgpuDeviceGetLimits: *const @TypeOf(c.wgpuDeviceGetLimits) = undefined;
     pub var wgpuDeviceGetQueue: *const @TypeOf(c.wgpuDeviceGetQueue) = undefined;
     pub var wgpuDevicePoll: *const @TypeOf(c.wgpuDevicePoll) = undefined;
-    pub var wgpuDevicePopErrorScope: *const @TypeOf(c.wgpuDevicePopErrorScope) = undefined;
-    pub var wgpuDevicePushErrorScope: *const @TypeOf(c.wgpuDevicePushErrorScope) = undefined;
     pub var wgpuDeviceRelease: *const @TypeOf(c.wgpuDeviceRelease) = undefined;
+    pub var wgpuGetVersion: *const @TypeOf(c.wgpuGetVersion) = undefined;
     pub var wgpuInstanceCreateSurface: *const @TypeOf(c.wgpuInstanceCreateSurface) = undefined;
     pub var wgpuInstanceProcessEvents: *const @TypeOf(c.wgpuInstanceProcessEvents) = undefined;
     pub var wgpuInstanceRelease: *const @TypeOf(c.wgpuInstanceRelease) = undefined;
     pub var wgpuInstanceRequestAdapter: *const @TypeOf(c.wgpuInstanceRequestAdapter) = undefined;
+    pub var wgpuPipelineCacheGetData: *const @TypeOf(c.wgpuPipelineCacheGetData) = undefined;
+    pub var wgpuPipelineCacheRelease: *const @TypeOf(c.wgpuPipelineCacheRelease) = undefined;
     pub var wgpuPipelineLayoutRelease: *const @TypeOf(c.wgpuPipelineLayoutRelease) = undefined;
     pub var wgpuQueueGetTimestampPeriod: *const @TypeOf(c.wgpuQueueGetTimestampPeriod) = undefined;
     pub var wgpuQuerySetRelease: *const @TypeOf(c.wgpuQuerySetRelease) = undefined;
@@ -4564,6 +5592,7 @@ const Dyn = struct {
         "wgpuAdapterInfoFreeMembers",
         "wgpuAdapterRelease",
         "wgpuAdapterRequestDevice",
+        "wgpuBindGroupLayoutAddRef",
         "wgpuBindGroupLayoutRelease",
         "wgpuBindGroupRelease",
         "wgpuBufferDestroy",
@@ -4597,6 +5626,7 @@ const Dyn = struct {
         "wgpuDeviceCreateBuffer",
         "wgpuDeviceCreateCommandEncoder",
         "wgpuDeviceCreateComputePipeline",
+        "wgpuDeviceCreatePipelineCache",
         "wgpuDeviceCreatePipelineLayout",
         "wgpuDeviceCreateQuerySet",
         "wgpuDeviceCreateRenderPipeline",
@@ -4606,13 +5636,14 @@ const Dyn = struct {
         "wgpuDeviceGetLimits",
         "wgpuDeviceGetQueue",
         "wgpuDevicePoll",
-        "wgpuDevicePopErrorScope",
-        "wgpuDevicePushErrorScope",
         "wgpuDeviceRelease",
+        "wgpuGetVersion",
         "wgpuInstanceCreateSurface",
         "wgpuInstanceProcessEvents",
         "wgpuInstanceRelease",
         "wgpuInstanceRequestAdapter",
+        "wgpuPipelineCacheGetData",
+        "wgpuPipelineCacheRelease",
         "wgpuPipelineLayoutRelease",
         "wgpuQueueGetTimestampPeriod",
         "wgpuQuerySetRelease",
@@ -4694,11 +5725,21 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
 
 /// A failed sent list that no task waited for: one line on stderr (design 5.3 rule 5).
 fn unwaited(text: []const u8) void {
-    std.debug.print("[gpu] a sent list failed and no task waited for it: {s}\n", .{text});
+    printLine("[gpu] a sent list failed and no task waited for it: {s}\n", .{text});
+}
+
+/// One line on stderr. The debug output of Zig does not compile for iOS.
+fn printLine(comptime fmt: []const u8, args: anytype) void {
+    if (builtin.os.tag != .ios) return std.debug.print(fmt, args);
+    var buf: [1024]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    // A line that is too long is cut.
+    w.print(fmt, args) catch {};
+    _ = std.c.write(2, w.buffered().ptr, w.buffered().len);
 }
 
 /// A monotonic clock in nanoseconds (`busy_ns`).
-fn monoNs() u64 {
+pub fn monoNs() u64 {
     if (windows) {
         var n: i64 = 0;
         var f: i64 = 1;
@@ -4708,7 +5749,7 @@ fn monoNs() u64 {
         return @truncate(q);
     }
     var t: std.c.timespec = undefined;
-    _ = posix.clock_gettime(@intCast(@intFromEnum(std.c.CLOCK.MONOTONIC)), &t);
+    _ = posix.clock_gettime(@intCast(@backingInt(std.c.CLOCK.MONOTONIC)), &t);
     return @as(u64, @intCast(t.sec)) * std.time.ns_per_s + @as(u64, @intCast(t.nsec));
 }
 

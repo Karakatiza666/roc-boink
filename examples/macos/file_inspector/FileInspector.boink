@@ -6,17 +6,19 @@ import core.Io
 # template on the macOS platform (step M13). Files come from the file button (an open panel)
 # or a drop on the drop zone, as handles (`Ctx.picked`); the app never holds their bytes.
 # Inspect shows a file: an `{#await}` keyed on it reads its SHA-256 (`Io.digest_file!`), the
-# start of it (`Io.read_file_range!`) and its URL (`Io.file_url!`). Save Copy… saves a copy
-# where the user says (`Ctx.save_copy!`, a save panel). Clear drops every handle
+# start of it (`Io.read_file_range!`) and its URL (`Io.file_url!`). An image file also shows
+# as a picture, from that URL (`asset-image src`). Save Copy… saves a copy
+# where the user says (`Ctx.save_copy!`, a save panel). The title of the inspected file is a
+# `<drag-source>`: drag it to Finder or another app. Clear drops every handle
 # (`Ctx.release_file!`).
-Shown : { file : U32, name : Str }
+Shown : { file : U32, name : Str, picture : Bool }
 
 Info : { sha : Str, starts : Str, url : Str }
 
 Model : { files : List(Ctx.FileInfo), refused : U64, shown : Shown, inspected : Bool, saved : Str }
 
 nothing : Shown
-nothing = { file: 0, name: "" }
+nothing = { file: 0, name: "", picture: Bool.False }
 
 count : List(Ctx.FileInfo), U64 -> Str
 count = |files, refused| {
@@ -121,7 +123,7 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 				</vstack>
 				<spacer />
 				<button onclick={|_| {
-					shown = { file: f.id, name: f.name }
+					shown = { file: f.id, name: f.name, picture: f.mime.starts_with("image/") }
 					inspected = Bool.True
 					saved = ""
 				}}>Inspect</button>
@@ -133,7 +135,9 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 			<vstack spacing={8} align={Fill}>
 				<hstack spacing={8}>
 					<image symbol="doc.text.magnifyingglass" />
-					<text text-style={Headline}>{shown.name}</text>
+					<drag-source file={shown.file} ondragged={|_| saved = "Dragged ${shown.name}"}>
+						<text text-style={Headline}>{shown.name}</text>
+					</drag-source>
 					<spacer />
 					<button onclick={|_, ctx| ctx.save_copy!(shown.file, shown.name, |r| |st| { ..st, saved: saved_text(r) })}>Save Copy…</button>
 				</hstack>
@@ -142,6 +146,9 @@ init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.F
 					<text color={SecondaryLabel}>Reading {shown.name}</text>
 				{:then info}
 					<vstack spacing={8} align={Fill}>
+						{#if shown.picture}
+							<asset-image src={info.url} scaling={Fit} width={Fixed(240)} height={Fixed(160)} aria-label="Preview of {shown.name}" />
+						{/if}
 						<hstack spacing={8}>
 							<text color={SecondaryLabel} text-style={Caption1}>SHA-256</text>
 							<text design={Monospaced} text-style={Callout}>{info.sha}</text>

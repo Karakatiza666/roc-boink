@@ -931,6 +931,16 @@ fn pathBefore(a: Allocator, src: []const u8, start: usize, off: usize) Before {
     return .{ .path = segs.items, .partial_start = partial_start };
 }
 
+// ---- `<boink:listen>` ----
+
+const listen_attrs = [_][2][]const u8{
+    .{ "to", "to={events}: the `Js.Events` endpoint to listen to" },
+    .{ "args", "args={value}: its arguments; a change starts the stream again (default `{}`)" },
+    .{ "on", "on={|v| ...}: runs for each value of the stream" },
+    .{ "onfail", "onfail={|err| ...}: runs once when the stream fails (`Failed(e)` or `JsErr(problem)`); without it the console says why" },
+    .{ "onend", "onend={|_| ...}: runs once when the JavaScript ends the stream" },
+};
+
 // ---- `<boink:effect>` ----
 
 const effect_attrs = [_][2][]const u8{
@@ -1031,9 +1041,9 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
-            // DV9: the two events of `<boink:key>`.
-            if (x.key_names.len > 0 and std.mem.eql(u8, v.name, "event"))
-                for ([_][]const u8{ "keydown", "shortcut" }) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = x.doc });
+            // DV9: the events of `<boink:key>`.
+            if (std.mem.eql(u8, v.name, "event"))
+                for (x.key_events) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = x.doc });
             if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?))
                 for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         } else if (req.schema.typedOf(v.tag, passArg(req.schema, v.name))) |t| {
@@ -1354,8 +1364,12 @@ const ctx_detail = "the handler's Ctx (effects, tasks, replies); in an {#each} i
 /// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), a typed event's (`.event_values`,
 /// KE1: `Html.KeyEvent` of `onkeydown`), else the event data text.
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) ![]const u8 {
-    if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    // A path read first: `on|data.text` of `<boink:window>` is the type of its use (web-apis 3.7).
     if (gen.selectorIn(sc, tag, attr)) |v| return std.fmt.allocPrint(a, "`{s}` of <{s}>, with the type of its use", .{ v, tag });
+    if (subOf(sc, tag)) |x| if (x.stream) {
+        for (listen_attrs) |w| if (std.mem.eql(u8, w[0], attr)) return w[1];
+    };
+    if (subOf(sc, tag)) |x| if (x.value.len > 0 or x.persist) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
     if (typedEvent(sc, tag, ty, attr)) |t| return std.fmt.allocPrint(a, "{s}, {s}", .{ t.value_type, t.doc });
     return "Str, the event data";
 }
@@ -1363,8 +1377,8 @@ fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8, ty: []c
 /// The type of a handler's parameter on `tag`: a subscription's, a typed event's, `_` for a value
 /// of a custom element (Roc finds it), else `Str`.
 fn eventType(sc: *const schemam.Schema, tag: []const u8, ty: []const u8, attr: []const u8) []const u8 {
-    if (subOf(sc, tag)) |x| return x.value_type;
     if (gen.selectorIn(sc, tag, attr) != null) return "_";
+    if (subOf(sc, tag)) |x| return x.value_type;
     if (typedEvent(sc, tag, ty, attr)) |t| return t.value_type;
     return "Str";
 }
@@ -1438,13 +1452,19 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
                 try out.append(a, .{ .label = "onproblem", .kind = K.event, .detail = "handler: `|p|` (a `Stored.Problem`), then statements; `Stored.describe(p)` words it" });
                 return;
             }
+            // `<boink:listen>`: a JS stream.
+            if (x.stream) {
+                for (listen_attrs) |w| try out.append(a, .{ .label = w[0], .kind = if (std.mem.startsWith(u8, w[0], "on")) K.event else K.property, .detail = w[1] });
+                return;
+            }
             // `<boink:effect>` (docs/EFFECT_DESIGN.md 4): its attributes, and no `on`.
             if (x.task) {
                 for (effect_attrs) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
                 return;
             }
             if (x.arg) |n| try out.append(a, .{ .label = n, .kind = K.property });
-            if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = "a shortcut: ctrl+shift+s, escape" });
+            if (x.key_names.len > 0) try out.append(a, .{ .label = "keys", .kind = K.property, .detail = if (x.key_list) "shortcuts, split by commas: mod+k, mod+shift+p" else "a shortcut: ctrl+shift+s, escape" });
+            if (x.key_list) try out.append(a, .{ .label = "repeat", .kind = K.property, .detail = "a shortcut runs on a key repeat too" });
         }
         try out.append(a, .{ .label = "on", .kind = K.event });
         return;
@@ -1599,6 +1619,9 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
             .{ "initial", "initial: N, the rows mounted before the host knows the layout, and on a host with no layout (default 50)" },
             .{ "overscan", "overscan: N, the rows mounted past each edge of the view (default 4)" },
             .{ "stripe", "stripe: N, the host keeps :nth-child(An+B) true for each A that divides N (default 2)" },
+            .{ "count", "count: EXPR, a paged list: the number of places; the list holds one page" },
+            .{ "offset", "offset: EXPR, a paged list: the place of the first item of the page (default 0)" },
+            .{ "placeholder", "placeholder: NAME, a paged list: the constant item of a place outside the page" },
         }) |w| try out.append(a, .{ .label = w[0], .kind = K.property, .detail = w[1] });
         return;
     }
@@ -2781,6 +2804,22 @@ test "lsp_analyze: positions count UTF-16 units and round-trip" {
     try testing.expectEqual(@as(u32, 2), offsetOf(src, .{ .line = 0, .character = 9 }));
 }
 
+test "lsp_analyze: a broken nest rule of the platform's schema is the NESTING diagnostic at the tag" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const sc = comptime blk: {
+        var s = schemam.html;
+        s.nest = &.{.{ .tag = "menu-item", .parents = &.{"menu"}, .doc = "An item is in a menu." }};
+        break :blk s;
+    };
+    const src = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n<div><menu-item>{n.to_str()}</menu-item></div>\n";
+    const r = try diagnoseUses(arena.allocator(), testing.io, .{ .op = "diagnose", .path = "/x/Nest.boink", .text = src, .schema = &sc });
+    try testing.expectEqual(@as(usize, 1), r.diagnostics.len);
+    try testing.expectEqualStrings("NESTING", r.diagnostics[0].code);
+    try testing.expectEqual(Position{ .line = 3, .character = 6 }, r.diagnostics[0].range.start);
+    try testing.expectEqual(Position{ .line = 3, .character = 10 }, r.diagnostics[0].range.end);
+}
+
 test "lsp_analyze: diagnostics are boink's messages, with a range" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -2863,8 +2902,11 @@ test "lsp_analyze: completion of `<boink:media>`, its attributes and its feature
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "<boink:media ") });
     try testing.expect(hasLabel(attrs, "feature") and hasLabel(attrs, "on") and !hasLabel(attrs, "name"));
     const values = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = src, .position = pointAfter(src, "feature=\"prefers-") });
-    try testing.expectEqual(@as(usize, 2), values.len);
-    try testing.expect(hasLabel(values, "prefers-color-scheme") and hasLabel(values, "prefers-reduced-motion"));
+    // Every feature of the schema, in its order, whatever is typed: the client filters.
+    const features = schemam.html.sub("media").?.words;
+    try testing.expectEqual(features.len, values.len);
+    for (features, values) |f, it| try testing.expectEqualStrings(f.name, it.label);
+    try testing.expect(hasLabel(values, "prefers-color-scheme"));
     // Another attribute's value gets nothing.
     const other = try complete(a, testing.io, .{ .op = "complete", .path = "/x/M.boink", .text = "<boink:port name=\"p\" />", .position = pointAfter("<boink:port name=\"p\" />", "name=\"") });
     try testing.expectEqual(@as(usize, 0), other.len);
@@ -2919,6 +2961,37 @@ test "lsp_analyze: the parameter of a typed event of a custom element (CE2) has 
     try testing.expect(std.mem.indexOf(u8, text.contents.value, "w : Str") != null);
 }
 
+test "lsp_analyze: web-apis forms: a window path read has the type of its use; status and onsize are typed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { on : Bool, s : Str, w : F64 }\n</script>\n<main><boink:window event=\"message\" on|data.text={|t| s = t} /><boink:window event=\"keydown\" on={|k| s = k} /><boink:status of=\"online\" on={|o| on = o} /><div onsize={|z| w = z.width}></div></main>";
+    const path = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "s = t") })).?;
+    try testing.expect(std.mem.indexOf(u8, path.contents.value, "t : _\n```\n`data.text` of <boink:window>, with the type of its use") != null);
+    const key = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "s = k") })).?;
+    try testing.expect(std.mem.indexOf(u8, key.contents.value, "k : Str") != null);
+    const status = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "on = o") })).?;
+    try testing.expect(std.mem.indexOf(u8, status.contents.value, "o : Bool") != null);
+    const size = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "w = z") })).?;
+    try testing.expect(std.mem.indexOf(u8, size.contents.value, "z : Input.Size") != null);
+}
+
+test "lsp_analyze: `<boink:listen>`: the tag, its five attributes, what each handler gets" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport Maps\nModel : { zoom : F64, why : Str }\n</script>\n<main><boink:listen to={Maps.moves} on={|v| zoom = v} onfail={|err| why = Str.inspect(err)} /></main>";
+    const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "<boink:l") });
+    try testing.expect(hasLabel(tags, "boink:listen"));
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "<boink:listen ") });
+    try testing.expectEqual(@as(usize, 5), attrs.len);
+    for ([_][]const u8{ "to", "args", "on", "onfail", "onend" }) |w| try testing.expect(hasLabel(attrs, w));
+    const v = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "zoom = v") })).?;
+    try testing.expect(std.mem.indexOf(u8, v.contents.value, "v : _\n```\non={|v| ...}: runs for each value of the stream") != null);
+    const err = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/L.boink", .text = src, .position = pointAfter(src, "Str.inspect(e") })).?;
+    try testing.expect(std.mem.indexOf(u8, err.contents.value, "onfail={|err| ...}: runs once when the stream fails") != null);
+}
+
 test "lsp_analyze: a key handler's parameter is an Html.KeyEvent (KE1); its fields come from the schema" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -2959,9 +3032,21 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     // The html schema: its own directives, then the core ones (D3), then the events.
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
     const want = [_][]const u8{ "bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
-    // The events are the whole `events` list of the schema (XS1): its first nine above.
-    try testing.expectEqual(want.len - 9 + schemam.html.events.len, attrs.len);
-    for (want, attrs[0..want.len]) |w, it| try testing.expectEqualStrings(w, it.label);
+    // These, in this order; the schema can add binds, directives and events between them.
+    var found: usize = 0;
+    for (attrs) |it| if (found < want.len and std.mem.eql(u8, want[found], it.label)) {
+        found += 1;
+    };
+    try testing.expectEqual(want.len, found);
+    // All that the schema has, and nothing more: a bound name once, no `refuse` entry, and no
+    // directive of a keyed each's item root (`animate:`).
+    var offered: std.StringHashMapUnmanaged(void) = .empty;
+    for (schemam.html.bind) |b| if (b.refuse.len == 0) try offered.put(a, try std.fmt.allocPrint(a, "bind:{s}", .{b.name}), {});
+    for (schemam.html.directives) |d| if (d.form != .bind and d.place != .each_item_root) try offered.put(a, try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), {});
+    for (schemam.html.events) |e| try offered.put(a, try std.fmt.allocPrint(a, "on{s}", .{e}), {});
+    try testing.expectEqual(offered.count(), attrs.len);
+    var names = offered.keyIterator();
+    while (names.next()) |name| try testing.expect(hasLabel(attrs, name.*));
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
     // By label, in the schema's order; the list can grow (A9: `boink:frame`).
     const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame" };

@@ -1,6 +1,7 @@
 # Shapes adapted from packages/macos/Mac.roc (from roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0, see platforms/macos/LICENSE-UPL)
 import core.View
 import core.Ctx
+import core.Clipboard
 import core.Attr
 import core.Lift
 import core.Lens
@@ -14,21 +15,26 @@ Mobile :: [].{
 	# --- Typed props ---
 
 	## A prop of an element of kind `w`: zero or more core attributes. `w` is a phantom type.
-	Prop(s, w) := List(Attr(s)).{
+	Prop(s, w) := { items : List(Attr(s)), of : [Any, One(w)] }.{
+		# `of` holds no value. It is here because a type parameter that its type does not use can
+		# crash `--opt=speed` (roc-lang/roc#14731).
+
+		wrap : List(Attr(s)) -> Mobile.Prop(s, w)
+		wrap = |items| Mobile.Prop.({ items, of: Any })
 
 		## The core attributes (what the builder puts in its node).
 		attrs : Mobile.Prop(s, w) -> List(Attr(s))
-		attrs = |Mobile.Prop.(l)| l
+		attrs = |Mobile.Prop.(p)| p.items
 
 		one : Attr(s) -> Mobile.Prop(s, w)
-		one = |a| Mobile.Prop.([a])
+		one = |a| Mobile.Prop.wrap([a])
 
 		static : Str, Str -> Mobile.Prop(s, w)
-		static = |n, v| Mobile.Prop.([Static(n, v)])
+		static = |n, v| Mobile.Prop.wrap([Static(n, v)])
 
 		## Several props as one (a reusable group).
 		all : List(Mobile.Prop(s, w)) -> Mobile.Prop(s, w)
-		all = |ps| Mobile.Prop.(ps.join_map(|p| p.attrs()))
+		all = |ps| Mobile.Prop.wrap(ps.join_map(|p| p.attrs()))
 	}
 
 	# --- Element kinds (phantom markers; their methods are never called) ---
@@ -43,6 +49,8 @@ Mobile :: [].{
 		accepts_padding = |_| {}
 		accepts_align_x : Column -> {}
 		accepts_align_x = |_| {}
+		accepts_fill : Column -> {}
+		accepts_fill = |_| {}
 	}
 
 	## The marker of `row`.
@@ -55,6 +63,8 @@ Mobile :: [].{
 		accepts_padding = |_| {}
 		accepts_align_y : Row -> {}
 		accepts_align_y = |_| {}
+		accepts_fill : Row -> {}
+		accepts_fill = |_| {}
 	}
 
 	## The marker of `list`.
@@ -79,6 +89,8 @@ Mobile :: [].{
 		accepts_align_x = |_| {}
 		accepts_submit : Form -> {}
 		accepts_submit = |_| {}
+		accepts_fill : Form -> {}
+		accepts_fill = |_| {}
 	}
 
 	## The marker of `scroll`.
@@ -91,6 +103,16 @@ Mobile :: [].{
 		accepts_padding = |_| {}
 		accepts_align_x : Scroll -> {}
 		accepts_align_x = |_| {}
+		accepts_fill : Scroll -> {}
+		accepts_fill = |_| {}
+	}
+
+	## The marker of `overlay`.
+	Overlay := [].{
+		accepts_palette : Overlay -> {}
+		accepts_palette = |_| {}
+		accepts_padding : Overlay -> {}
+		accepts_padding = |_| {}
 	}
 
 	## The marker of `text`.
@@ -178,6 +200,13 @@ Mobile :: [].{
 	## `Hex` keeps the low 24 bits of its number.
 	Color : [Primary, OnPrimary, Surface, OnSurface, Secondary, Error, Outline, Transparent, Hex(U32)]
 
+	## The background of a container: a `Color`, or `Rgba(r, g, b, a)` with 0 to 255 for each. With an `a` under 255
+	## the picture under an `overlay` shows through.
+	Fill : [Primary, OnPrimary, Surface, OnSurface, Secondary, Error, Outline, Transparent, Hex(U32), Rgba(U8, U8, U8, U8)]
+
+	## Where a child of an `overlay` lies.
+	Anchor : [TopStart, Top, TopEnd, Start, Center, End, BottomStart, Bottom, BottomEnd]
+
 	## One custom color: the same in light and dark mode, or one for each.
 	Swatch : [Same(U32), LightDark({ light : U32, dark : U32 })]
 
@@ -226,9 +255,9 @@ Mobile :: [].{
 	share! : Ctx(s), Str => {}
 	share! = |ctx, str| Mobile.phone!(ctx, "share:${str}")
 
-	## Put `text` on the clipboard.
+	## Put `text` on the clipboard: core `Clipboard.copy!` (a failure goes to the log).
 	copy! : Ctx(s), Str => {}
-	copy! = |ctx, str| Mobile.phone!(ctx, "copy:${str}")
+	copy! = |ctx, str| Clipboard.copy!(ctx, str)
 
 	## Give a short haptic feedback.
 	haptic! : Ctx(s), Mobile.Haptic => {}
@@ -303,6 +332,35 @@ Mobile :: [].{
 			Outline => "outline"
 			Transparent => "transparent"
 			Hex(n) => "#${Mobile.hex6(n)}"
+		}
+
+	fill_word : Mobile.Fill -> Str
+	fill_word = |f|
+		match f {
+			Primary => Mobile.color_word(Primary)
+			OnPrimary => Mobile.color_word(OnPrimary)
+			Surface => Mobile.color_word(Surface)
+			OnSurface => Mobile.color_word(OnSurface)
+			Secondary => Mobile.color_word(Secondary)
+			Error => Mobile.color_word(Error)
+			Outline => Mobile.color_word(Outline)
+			Transparent => Mobile.color_word(Transparent)
+			Hex(n) => Mobile.color_word(Hex(n))
+			Rgba(r, g, b, a) => "#${Mobile.hex6(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())}${Mobile.hex6(a.to_u32()).drop_prefix("0000")}"
+		}
+
+	anchor_word : Mobile.Anchor -> Str
+	anchor_word = |a|
+		match a {
+			TopStart => "top-start"
+			Top => "top"
+			TopEnd => "top-end"
+			Start => "start"
+			Center => "center"
+			End => "end"
+			BottomStart => "bottom-start"
+			Bottom => "bottom"
+			BottomEnd => "bottom-end"
 		}
 
 	## Six lowercase hexadecimal digits; a value above 0xffffff keeps its low 24 bits.
@@ -437,6 +495,11 @@ Mobile :: [].{
 	scroll : List(Mobile.Prop(s, Mobile.Scroll)), List(View(s)) -> View(s)
 	scroll = |props, children| View.node("scroll", flat(props), children)
 
+	## The first child fills it, and the others lie on it, each at its `anchor` inside `padding`: the controls
+	## over the picture of a game. A finger beside them is on the first child.
+	overlay : List(Mobile.Prop(s, Mobile.Overlay)), List(View(s)) -> View(s)
+	overlay = |props, children| View.node("overlay", flat(props), children)
+
 	## A scrolling list; each child is one row.
 	list : List(Mobile.Prop(s, Mobile.ListBox)), List(View(s)) -> View(s)
 	list = |props, rows| View.node("list", flat(props), rows)
@@ -530,7 +593,19 @@ Mobile :: [].{
 	pose_of : (s -> MobileAnim.Pose) -> Mobile.Prop(s, w)
 	pose_of = |f| Mobile.Prop.one(Hole(11, "pose", View.str_fn(|s| MobileAnim.pose_word(f(s)))))
 
+	## The place of a child of an `overlay` (default `TopStart`).
+	anchor : Mobile.Anchor -> Mobile.Prop(s, w)
+	anchor = |a| Mobile.Prop.static("anchor", Mobile.anchor_word(a))
+
 	# --- Props: containers ---
+
+	## The background. A finger on it does not reach what is under the element in an `overlay`.
+	fill : Mobile.Fill -> Mobile.Prop(s, w) where [w.accepts_fill : w -> {}]
+	fill = |f| Mobile.Prop.static("fill", Mobile.fill_word(f))
+
+	## The round corners of `fill`, in dp or pt.
+	radius : U32 -> Mobile.Prop(s, w) where [w.accepts_fill : w -> {}]
+	radius = |n| Mobile.Prop.static("radius", n.to_str())
 
 	spacing : U32 -> Mobile.Prop(s, w) where [w.accepts_spacing : w -> {}]
 	spacing = |n| Mobile.Prop.static("spacing", n.to_str())
@@ -601,7 +676,7 @@ Mobile :: [].{
 
 	## With `Bool.True` the text is hidden (a password).
 	secure : Bool -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
-	secure = |on| if (on) Mobile.Prop.static("secure", "") else Mobile.Prop.([])
+	secure = |on| if (on) Mobile.Prop.static("secure", "") else Mobile.Prop.wrap([])
 
 	keyboard : Mobile.Keyboard -> Mobile.Prop(s, w) where [w.accepts_entry : w -> {}]
 	keyboard = |k| Mobile.Prop.static("keyboard", Mobile.keyboard_word(k))
@@ -764,6 +839,32 @@ expect {
 	cases : List(Mobile.Color)
 	cases = [Hex(0xff0000), Hex(0), Hex(0x0a0b0c), Hex(0xABCDEF), Hex(0x1abcdef)]
 	Str.join_with(cases.map(Mobile.color_word), " ") == "#ff0000 #000000 #0a0b0c #abcdef #abcdef"
+}
+
+## A fill has the words of a color, and `Rgba` is eight digits.
+expect {
+	cases : List(Mobile.Fill)
+	cases = [Primary, OnPrimary, Surface, OnSurface, Secondary, Error, Outline, Transparent, Hex(0x0a0b0c), Rgba(28, 26, 23, 184), Rgba(0, 0, 0, 5), Rgba(255, 255, 255, 255)]
+	Str.join_with(cases.map(Mobile.fill_word), " ") == "primary on-primary surface on-surface secondary error outline transparent #0a0b0c #1c1a17b8 #00000005 #ffffffff"
+}
+
+expect {
+	cases : List(Mobile.Anchor)
+	cases = [TopStart, Top, TopEnd, Start, Center, End, BottomStart, Bottom, BottomEnd]
+	Str.join_with(cases.map(Mobile.anchor_word), " ") == "top-start top top-end start center end bottom-start bottom bottom-end"
+}
+
+## A panel over a picture.
+expect {
+	view : View({})
+	view = Mobile.overlay(
+		[Mobile.padding(All(8))],
+		[
+			Mobile.column([], []),
+			Mobile.row([Mobile.anchor(BottomEnd), Mobile.fill(Rgba(0, 0, 0, 128)), Mobile.radius(12)], []),
+		],
+	)
+	View.render(view, {}) == "<overlay padding=\"8 8 8 8\"><column></column><row anchor=\"bottom-end\" fill=\"#00000080\" radius=\"12\"></row></overlay>"
 }
 
 ## Choices are one title a line; a line break inside a title is a space.

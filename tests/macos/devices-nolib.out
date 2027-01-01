@@ -1,0 +1,155 @@
+> start
+= TEMPLATE 1 PROTO 31 ATTRDEF 10 HANDLER 11 CLONE 1 TEXT 1 ATTR 6 | views 17 calls 7 blocks 1
+> click button "facts"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t1 start
+  @0 t1 write (calls 1)
+  @0 t1 write (calls 1)
+  @0 t1 end
+> await-work
+= | views 0 calls 0 blocks 1
+> click button "labels"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t2 start
+  @0 t2 write (calls 1)
+  @0 t2 write (calls 1)
+  @0 t2 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "")))
+> click button "files"
+= TEXT 1 | views 0 calls 2 blocks 1
+  @0 t3 start
+  @0 t3 write (calls 1)
+  @0 t3 write (calls 1)
+  @0 t3 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "unsupported: libboink_media is not in this app")))
+> click button "saves"
+= | views 0 calls 2 blocks 1
+  @0 t4 start
+  @0 t4 write (calls 1)
+  @0 t4 write (calls 1)
+  @0 t4 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "unsupported: libboink_media is not in this app")))
+> click button "sound"
+= | views 0 calls 2 blocks 1
+  @0 t5 start
+  @0 t5 write (calls 1)
+  @0 t5 write (calls 1)
+  @0 t5 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "unsupported: libboink_media is not in this app")))
+> click button "text"
+= | views 0 calls 2 blocks 1
+  @0 t6 start
+  @0 t6 write (calls 1)
+  @0 t6 write (calls 1)
+  @0 t6 end
+> await-work
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "4" :padding "8 8 8 8"
+    (hstack :spacing "4"
+      (button "facts")
+      (button "labels")
+      (button "files")
+      (button "none")
+      (button "saves")
+      (button "sound")
+      (button "text")
+      (button "font")
+      (button "no font")
+      (button "post")
+      (button "show"))
+    (hstack :id "stick" :spacing "4" :data-control "5"
+      (text :id "word" "stick")
+      (button :id "jump" :data-control "3" "jump"))
+    (text :id "shown" "unsupported: libboink_media is not in this app")))
+> click button "post"
+= | views 0 calls 0 blocks 1
+> frame 1000
+= | views 0 calls 0 blocks 1
+> app hidden
+app: 1
+= | views 0 calls 0 blocks 1
+> app flush 1
+app: 1
+= | views 0 calls 0 blocks 1

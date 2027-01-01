@@ -36,3 +36,11 @@ frame-state
 gpu-surface pic gone
 frame-state
 frame 1112
+gpu-surface pic 48 32
+frame-state
+frame 1128
+click button "show"
+dump
+gpu-surface pic gone
+frame-state
+frame 1144

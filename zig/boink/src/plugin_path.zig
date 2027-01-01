@@ -321,9 +321,11 @@ fn realOf(a: std.mem.Allocator, io: Io, path: []const u8) !?[]const u8 {
 
 /// Why `name` cannot be the name of a plugin; null when it can. boink makes a directory of
 /// its store with this name (`.boink/<app>/plugins/<name>/`), so it is one name of a path.
+/// `plugins/claims` is a file of boink (main.zig `writeClaims`), in any case of letters on some systems.
 pub fn nameProblem(name: []const u8) ?[]const u8 {
     if (name.len == 0) return "is empty";
     if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return "is a directory name of the system";
+    if (std.ascii.eqlIgnoreCase(name, "claims")) return "is the name of a file that boink writes there";
     for (name) |c| if (c < ' ' or c == 0x7f or c == '/' or c == '\\' or c == ':') return "has a `/`, a `\\`, a `:` or a control character";
     return null;
 }
@@ -464,8 +466,8 @@ test "the text of a path" {
         try std.testing.expect(textProblem(good) == null);
     for ([_][]const u8{ "", ".", "..", "../x", "sub/../../x", "sub/..", "/etc/passwd", "..\\x", "sub\\x", "\\\\host\\x", "C:/x", "c:x", "C:\\x", "a\nb", "a\x00b" }) |bad|
         try std.testing.expect(textProblem(bad) != null);
-    for ([_][]const u8{ "md", "a b", "a.b", "..." }) |good| try std.testing.expect(nameProblem(good) == null);
-    for ([_][]const u8{ "", ".", "..", "../x", "a/b", "a\\b", "c:", "a\nb" }) |bad| try std.testing.expect(nameProblem(bad) != null);
+    for ([_][]const u8{ "md", "a b", "a.b", "...", "assets" }) |good| try std.testing.expect(nameProblem(good) == null);
+    for ([_][]const u8{ "", ".", "..", "../x", "a/b", "a\\b", "c:", "a\nb", "claims", "Claims" }) |bad| try std.testing.expect(nameProblem(bad) != null);
 }
 
 test "allowed: below one of the roots" {

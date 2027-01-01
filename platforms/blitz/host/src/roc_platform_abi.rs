@@ -1539,63 +1539,63 @@ const _: () = assert!(core::mem::size_of::<WorkerJoin>() == 4, "WorkerJoin size 
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::align_of::<WorkerJoin>() == 4, "WorkerJoin alignment mismatch");
 
-/// Element type for __AnonStruct_6fe04a0a03434e97
+/// Element type for __AnonStruct_28434b44900fbc0
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStruct6fe04a0a03434e97 {
-    pub out: AnonStructF29cdf8870298174,
+pub struct AnonStruct28434b44900fbc0 {
+    pub out: AnonStruct6587a9d8352df833,
     pub model: RocBox,
 }
 
-/// Element type for __AnonStruct_6fe04a0a03434e97
+/// Element type for __AnonStruct_28434b44900fbc0
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStruct6fe04a0a03434e97 {
-    pub out: AnonStructF29cdf8870298174,
+pub struct AnonStruct28434b44900fbc0 {
+    pub out: AnonStruct6587a9d8352df833,
     pub model: RocBox,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<AnonStruct6fe04a0a03434e97>() == 48, "AnonStruct6fe04a0a03434e97 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct28434b44900fbc0>() == 48, "AnonStruct28434b44900fbc0 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<AnonStruct6fe04a0a03434e97>() == 8, "AnonStruct6fe04a0a03434e97 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct28434b44900fbc0>() == 8, "AnonStruct28434b44900fbc0 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<AnonStruct6fe04a0a03434e97>() == 32, "AnonStruct6fe04a0a03434e97 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct28434b44900fbc0>() == 32, "AnonStruct28434b44900fbc0 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<AnonStruct6fe04a0a03434e97>() == 8, "AnonStruct6fe04a0a03434e97 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct28434b44900fbc0>() == 8, "AnonStruct28434b44900fbc0 alignment mismatch");
 
-/// Element type for __AnonStruct_f29cdf8870298174
+/// Element type for __AnonStruct_6587a9d8352df833
 #[cfg(target_pointer_width = "32")]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStructF29cdf8870298174 {
+pub struct AnonStruct6587a9d8352df833 {
     pub changed: u64,
     pub commands: RocListWith<u8, false>,
     pub on_arrival: bool,
-    pub run: ContinueOrIdle,
+    pub run: ContinueOrIdleOrWake,
 }
 
-/// Element type for __AnonStruct_f29cdf8870298174
+/// Element type for __AnonStruct_6587a9d8352df833
 #[cfg(not(target_pointer_width = "32"))]
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct AnonStructF29cdf8870298174 {
+pub struct AnonStruct6587a9d8352df833 {
     pub changed: u64,
     pub commands: RocListWith<u8, false>,
     pub on_arrival: bool,
-    pub run: ContinueOrIdle,
+    pub run: ContinueOrIdleOrWake,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<AnonStructF29cdf8870298174>() == 40, "AnonStructF29cdf8870298174 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct6587a9d8352df833>() == 40, "AnonStruct6587a9d8352df833 size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<AnonStructF29cdf8870298174>() == 8, "AnonStructF29cdf8870298174 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct6587a9d8352df833>() == 8, "AnonStruct6587a9d8352df833 alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<AnonStructF29cdf8870298174>() == 24, "AnonStructF29cdf8870298174 size mismatch");
+const _: () = assert!(core::mem::size_of::<AnonStruct6587a9d8352df833>() == 24, "AnonStruct6587a9d8352df833 size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<AnonStructF29cdf8870298174>() == 8, "AnonStructF29cdf8870298174 alignment mismatch");
+const _: () = assert!(core::mem::align_of::<AnonStruct6587a9d8352df833>() == 8, "AnonStruct6587a9d8352df833 alignment mismatch");
 
 /// Element type for __AnonStruct_7b4b272252381730
 #[cfg(target_pointer_width = "32")]
@@ -2101,22 +2101,23 @@ const _: () = assert!(core::mem::align_of::<ServiceForHostArg0Result>() == 4, "S
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::offset_of!(ServiceForHostArg0Result, tag) == 4, "ServiceForHostArg0Result tag offset mismatch");
 
-/// Tag union: ContinueOrIdle
+/// Tag union: ContinueOrIdleOrWake
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ContinueOrIdle {
+pub enum ContinueOrIdleOrWake {
     Continue = 0,
     Idle = 1,
+    Wake = 2,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<ContinueOrIdle>() == 1, "ContinueOrIdle size mismatch");
+const _: () = assert!(core::mem::size_of::<ContinueOrIdleOrWake>() == 1, "ContinueOrIdleOrWake size mismatch");
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::align_of::<ContinueOrIdle>() == 1, "ContinueOrIdle alignment mismatch");
+const _: () = assert!(core::mem::align_of::<ContinueOrIdleOrWake>() == 1, "ContinueOrIdleOrWake alignment mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<ContinueOrIdle>() == 1, "ContinueOrIdle size mismatch");
+const _: () = assert!(core::mem::size_of::<ContinueOrIdleOrWake>() == 1, "ContinueOrIdleOrWake size mismatch");
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::align_of::<ContinueOrIdle>() == 1, "ContinueOrIdle alignment mismatch");
+const _: () = assert!(core::mem::align_of::<ContinueOrIdleOrWake>() == 1, "ContinueOrIdleOrWake alignment mismatch");
 
 /// Tag discriminant for Try.
 #[repr(u8)]
@@ -2798,8 +2799,8 @@ pub struct HostWsArgs {
 // Platform Type Aliases
 
 pub type HostCall = AnonStruct9106d6e78a7e5106;
-pub type HostSettleArg1 = Template;
-pub type TemplateOps = AnonStructAbc85d7b07eebe63;
+pub type HostSettleArg1 = *mut Template;
+pub type TemplateOps = RocList<AnonStructAbc85d7b07eebe63>;
 pub type HostWs = AnonStruct9106d6e78a7e5106;
 pub type ForkJoinForHost = AnonStruct22ff8545eaaefe89;
 pub type ForkJoinForHostJoinResult = TryType73;
@@ -2809,8 +2810,8 @@ pub type ForkJoinForHostRunResult = ServiceForHostArg0Result;
 pub type ForkJoinForHostRunResultPayload = ServiceForHostArg0ResultPayload;
 pub type ForkJoinForHostRunResultTag = ServiceForHostArg0ResultTag;
 pub type FrameForHostArg1 = AnonStruct7b4b272252381730;
-pub type FrameForHost = AnonStruct6fe04a0a03434e97;
-pub type FrameForHostOut = AnonStructF29cdf8870298174;
+pub type FrameForHost = AnonStruct28434b44900fbc0;
+pub type FrameForHostOut = AnonStruct6587a9d8352df833;
 pub type FrameSpecForHost = AnonStruct7671c1f55cb118a9;
 pub type FrameSpecForHostSpec = AnonStructEe22235666e4744d;
 pub type KernelForHost = AnonStruct4988f2abacb09b0d;
@@ -3251,7 +3252,7 @@ unsafe impl RocRelease<ServiceForHostArg0Result> for ServiceForHostArg0ResultRel
     }
 }
 
-impl AnonStruct6fe04a0a03434e97 {
+impl AnonStruct28434b44900fbc0 {
     // No `decref`: this value holds an opaque Roc value, which only Roc can
     // release. Release its other parts one at a time and pass the opaque value
     // to a Roc function that takes ownership of it.
@@ -3268,7 +3269,7 @@ impl AnonStruct6fe04a0a03434e97 {
     }
 }
 
-impl AnonStructF29cdf8870298174 {
+impl AnonStruct6587a9d8352df833 {
     /// Recursively decrement Roc-owned fields.
     ///
     /// # Safety
@@ -3291,15 +3292,15 @@ impl AnonStructF29cdf8870298174 {
     }
 }
 
-pub struct AnonStructF29cdf8870298174Release;
+pub struct AnonStruct6587a9d8352df833Release;
 
-unsafe impl RocRelease<AnonStructF29cdf8870298174> for AnonStructF29cdf8870298174Release {
-    unsafe fn release(value: AnonStructF29cdf8870298174, roc_host: &RocHost) {
+unsafe impl RocRelease<AnonStruct6587a9d8352df833> for AnonStruct6587a9d8352df833Release {
+    unsafe fn release(value: AnonStruct6587a9d8352df833, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
 
-impl ContinueOrIdle {
+impl ContinueOrIdleOrWake {
     /// Recursively decrement Roc-owned payloads.
     ///
     /// # Safety
@@ -3320,10 +3321,10 @@ impl ContinueOrIdle {
     }
 }
 
-pub struct ContinueOrIdleRelease;
+pub struct ContinueOrIdleOrWakeRelease;
 
-unsafe impl RocRelease<ContinueOrIdle> for ContinueOrIdleRelease {
-    unsafe fn release(value: ContinueOrIdle, roc_host: &RocHost) {
+unsafe impl RocRelease<ContinueOrIdleOrWake> for ContinueOrIdleOrWakeRelease {
+    unsafe fn release(value: ContinueOrIdleOrWake, roc_host: &RocHost) {
         unsafe { value.decref(roc_host); }
     }
 }
@@ -4122,7 +4123,7 @@ unsafe extern "C" {
     pub fn roc_fork_join(arg0: RocErasedCallable, arg1: RocList<RocListWith<u8, false>>, arg2: RocListWith<u8, false>) -> AnonStruct22ff8545eaaefe89;
 
     /// Entrypoint: frame_for_host
-    pub fn roc_frame(arg0: RocBox, arg1: AnonStruct7b4b272252381730) -> AnonStruct6fe04a0a03434e97;
+    pub fn roc_frame(arg0: RocBox, arg1: AnonStruct7b4b272252381730) -> AnonStruct28434b44900fbc0;
 
     /// Entrypoint: frame_spec_for_host
     pub fn roc_frame_spec() -> AnonStruct7671c1f55cb118a9;

@@ -1,0 +1,22 @@
+# tests/macos/present on a Mac: each turn of the frame loop that draws into its surface takes one
+# drawable of the real layer of the element, and a turn that draws nothing takes none (scripts/macos.sh gpu).
+start
+click button "setup"
+await-work
+dump
+drawables screen 0
+frame 1000
+drawables screen 1
+frame 1016
+drawables screen 2
+frame 1032
+drawables screen 3
+click button "draw or not"
+frame 1048
+drawables screen 3
+click button "draw or not"
+frame 1064
+drawables screen 4
+click button "show"
+dump
+capture screen

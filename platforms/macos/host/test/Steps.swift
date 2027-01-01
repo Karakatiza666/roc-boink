@@ -8,10 +8,8 @@
 // and links the test variant of the engine (`boink_engine_test.h`); the release host
 // has none of it.
 //
-// Step list, locators, transcript, limits and exit status: as linux_host.zig. `views`
-// counts the elements made in the step that have an AppKit view at its end, after one
-// display pass of the window; a list row has one once the table has shown it (`realize`,
-// Lists.swift).
+// Step list, locators, transcript, limits, exit status and the counts of the `=` line: as
+// linux_host.zig.
 
 import AppKit
 import BoinkEngine
@@ -145,7 +143,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "transitionFade", "transitionPush", "transitionMoveIn", "transitionReveal", "transitionFromLeft", "transitionFromRight", "transitionFromTop", "transitionFromBottom", "swapLayerFlipped", "swapViewFlipped", "discloseShow", "discloseHide", "discloseNeighbours", "springPlay", "playStart"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(toolbarVerbs).union(panesVerbs).union(statusVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -158,6 +156,17 @@ final class StepRun {
     /// the app's flags (for `reload`).
     var setupFiles: [(name: String, mime: String, text: String)] = []
     var specFlags = ""
+    /// Spec mode, the close guard and the quit (MS-L1): the outcome of the last `close-window`
+    /// (`expect-held`: true when the window stayed) and the quit's state (`expect-quit`).
+    var closeHeld = false
+    var quitState = "none"
+    /// Spec mode (MC-S19): the table of the list or outline, or the collection of the tiles
+    /// (MC-S22), of the last row click, `dblclick` or `select-rows`, which a Return (and in an
+    /// outline Right and Left, MC-S21) goes to while no text has the focus (a driven window is
+    /// not key).
+    weak var lastTable: NSView?
+    /// `noteResponders` (Window.swift).
+    var loggedResponders = ""
 
     enum Stop: Error { case bad, failed }
 
@@ -175,6 +184,8 @@ final class StepRun {
         // (a runner may have Reduce motion set).
         fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
         host.anim.reduceOverride = false
+        // Nor on the accessibility display options: each is off until a `host-event "media"`.
+        host.mediaOverride = ["prefers-contrast": "no-preference", "prefers-reduced-transparency": "no-preference", "inverted-colors": "none"]
     }
 
     /// The fake clock's start: the animation player's time is seconds since then, plus 1000
@@ -187,6 +198,8 @@ final class StepRun {
     func run(_ path: String) -> Int32 {
         let code = steps(path)
         if code == 0, let shot = ProcessInfo.processInfo.environment["BOINK_SHOT"] { screenshot(shot) }
+        // A program that does not end leaves its transcript.
+        out.flush()
         if started {
             boink_engine_ops_clear()
             boink_engine_deinit()
@@ -214,14 +227,16 @@ final class StepRun {
                 out.line("FAIL: more than \(StepRun.maxSteps) steps")
                 return 2
             }
-            out.line("> \(line)")
+            echo(line)
             probe.reset()
             do {
                 let w = try StepRun.words(line)
                 try step(w)
+                noteResponders("step \(lineNo)")
                 // One display pass, as the window server would give a shown window: a
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
+                noteResponders("display after step \(lineNo)")
                 lists()
                 if !["dump", "render", "select", "caret"].contains(w[0]), !StepRun.quietVerbs.contains(w[0]) { summary() }
             } catch Stop.bad {
@@ -232,6 +247,44 @@ final class StepRun {
             }
         }
         return 0
+    }
+
+    // MARK: Secure fields
+
+    /// The text of a field with a `secure` attribute never goes into the transcript: a bullet
+    /// for each character, also while `secure={Bool}` is false.
+    func masked(_ n: Node, _ value: String) -> String {
+        n.attrs["secure"] == nil ? value : String(repeating: "\u{2022}", count: value.count)
+    }
+
+    /// The step line as the transcript has it: the text typed or sent into a secure field is
+    /// masked.
+    private func echo(_ line: String) {
+        guard let w = try? StepRun.words(line), ["type", "fill", "send"].contains(w.first ?? ""),
+            w.count >= 3, let data = w.last, StepRun.isQuoted(data),
+            let n = fieldOfStep(w), n.attrs["secure"] != nil
+        else {
+            out.line("> \(line)")
+            return
+        }
+        out.put("> ")
+        for word in w.dropLast() {
+            if StepRun.isQuoted(word) { out.quoted(StepRun.unquoted(word)) } else { out.put(word) }
+            out.put(" ")
+        }
+        out.quoted(masked(n, StepRun.unquoted(data)))
+        out.put("\n")
+    }
+
+    /// The node of a `type`, `fill` or `send EVENT` step's locator, or nil when the locator does
+    /// not match one node: the step then fails and says so.
+    private func fieldOfStep(_ w: [String]) -> Node? {
+        let start = w[0] == "send" ? 2 : 1
+        guard start < w.count - 1, let at = try? stepLocator(w[start..<(w.count - 1)]) else { return nil }
+        var found: [Node] = []
+        findAll(host.root, at.tag, at.text, &found)
+        if let k = at.nth { return k < found.count ? found[k] : nil }
+        return found.count == 1 ? found[0] : nil
     }
 
     // MARK: Words
@@ -281,6 +334,9 @@ final class StepRun {
         return (out, cut)
     }
 
+    /// A number as Zig prints it: no point for a whole one.
+    static func number(_ v: Float) -> String { v == v.rounded() ? String(Int(v)) : "\(v)" }
+
     static func isQuoted(_ w: String) -> Bool { w.hasPrefix("\"") }
     static func unquoted(_ w: String) -> String { String(w.dropFirst()) }
 
@@ -307,7 +363,7 @@ final class StepRun {
                 out.put(" :" + d.name)
                 if d.code == UInt32(BOINK_ATTR_BOOL) { continue }
                 out.put(" ")
-                out.quoted(value)
+                out.quoted(d.name == "value" ? masked(n, value) : value)
             }
         }
         let inlineOnly = !n.children.contains { $0.name != nil }
@@ -345,8 +401,11 @@ final class StepRun {
         case .comment:
             break
         case .element:
+            // A menu's items are not text of the view around it, nor a toolbar's.
+            if Host.holdsMenu(n) || n.name == Host.toolbarName { break }
             gap = true
-            for child in n.children { textWords(child, &out, &gap) }
+            // Nor are a dialog's and a sheet's (Dialogs.swift), nor a popover's.
+            for child in n.children where !Host.isModal(child) && child.name != Host.popoverName { textWords(child, &out, &gap) }
             gap = true
         }
     }
@@ -365,8 +424,8 @@ final class StepRun {
         for child in n.children { findAll(child, tag, text, &found) }
     }
 
-    /// The locator at `w`: TAG ["TEXT"] [@N]. The node, and the words it used.
-    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+    /// The words of a locator at `w`: TAG ["TEXT"] [@N], and how many it used.
+    private func stepLocator(_ w: ArraySlice<String>) throws -> (tag: String, text: String?, nth: Int?, used: Int) {
         guard let first = w.first, !StepRun.isQuoted(first) else { throw Stop.bad }
         var used = 1
         var tag = first
@@ -388,6 +447,12 @@ final class StepRun {
                 }
             }
         }
+        return (tag, text, nth, used)
+    }
+
+    /// The locator at `w`: the node, and the words it used.
+    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+        let (tag, text, nth, used) = try stepLocator(w)
         var found: [Node] = []
         findAll(host.root, tag, text, &found)
         if let k = nth {
@@ -436,6 +501,26 @@ final class StepRun {
         }
         probe.calls = calls
         host.drain()
+    }
+
+    /// A refresh of the frame loop at `ms`; it draws for `ms` + 16.
+    func refresh(_ ms: UInt32) {
+        let now = UInt64(ms) * 1_000_000
+        FrameDriver.stepNow = now
+        // 0: a turn of the loop is no hole call of the transcript (as linux_host.zig).
+        host.turn(.event) {
+            boink_engine_frame_vsync(now, now + 16_000_000, 1)
+            return 0
+        }
+        host.drain()
+    }
+
+    /// Runs the main run loop until `done`, at most `seconds`.
+    static func runLoop(_ seconds: TimeInterval, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
     }
 
     /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
@@ -500,6 +585,23 @@ final class StepRun {
 
     func step(_ w: [String]) throws {
         let verb = w[0]
+        if verb == "host-parts" {
+            // The parts of Parts.swift, with a line for each call of a motor or of the focus (as
+            // linux_host.zig). A font whose bytes start with `font` is the one of its fake text engine.
+            guard !started, w.count == 1 else { throw Stop.bad }
+            HostParts.give(host) { parts, text in
+                parts.audio_open = { Transcript.current?.line("host: audio opens") }
+                parts.rumble = { pad, device, low, high, ms in
+                    Transcript.current?.line("host: rumble pad \(pad) device \(device) \(StepRun.number(low)) \(StepRun.number(high)) \(ms) ms")
+                }
+                parts.focus = { Transcript.current?.line("host: focus \($0)") }
+                text.add = { family, familyLen, bytes, len in
+                    let data = Data(UnsafeBufferPointer(start: bytes, count: len))
+                    return data.starts(with: Array("font".utf8)) || TextEngine.add("test", data) ? 1 : 0
+                }
+            }
+            return
+        }
         if verb == "start" {
             if started || w.count > 2 || (w.count == 2 && !StepRun.isQuoted(w[1])) { throw Stop.bad }
             started = true
@@ -517,6 +619,10 @@ final class StepRun {
             var n = 0
             if let r = boink_engine_render(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: r, count: n)) }
             out.put("\n")
+        case "press":
+            // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+            guard w.count == 2, StepRun.isQuoted(w[1]) else { throw Stop.bad }
+            try pressKey(StepRun.unquoted(w[1]))
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
@@ -539,14 +645,80 @@ final class StepRun {
         case "frame":
             // `frame MS` (as linux_host.zig): a display refresh at MS; the step draws for MS + 16.
             guard w.count == 2, let ms = UInt32(w[1]) else { throw Stop.bad }
-            let now = UInt64(ms) * 1_000_000
-            FrameDriver.stepNow = now
-            // 0: a turn of the loop is no hole call of the transcript (as linux_host.zig).
-            host.turn(.event) {
-                boink_engine_frame_vsync(now, now + 16_000_000, 1)
-                return 0
+            refresh(ms)
+        case "visible":
+            // Mac only: `visible`: waits until the system says that the window is visible, because the GPU thread
+            // takes no drawable of a covered window. It tries what a start from the Finder does. A line on stderr
+            // for each second tells the state of the window and of the app, and the last ones tell what is on the
+            // screen. The whole screen goes to $BOINK_CAPTURE-screen.png.
+            guard w.count == 1 else { throw Stop.bad }
+            let window = host.window
+            let shown = { window.occlusionState.contains(.visible) }
+            let screen = NSScreen.main.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "none"
+            for second in 0..<12 where second == 0 || !shown() {
+                var tried = ""
+                switch second {
+                case 3:
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate(ignoringOtherApps: true)
+                    tried = ", then activated"
+                case 6:
+                    window.makeKeyAndOrderFront(nil)
+                    tried = ", then makeKeyAndOrderFront"
+                case 9:
+                    window.orderFrontRegardless()
+                    tried = ", then orderFrontRegardless"
+                default: break
+                }
+                StepRun.runLoop(1) { false }
+                let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+                FileHandle.standardError.write(Data("visible: second \(second)\(tried): window \(shown() ? "visible" : "covered"), key \(window.isKeyWindow), on the active space \(window.isOnActiveSpace), app active \(NSApp.isActive), front app \(front), screen \(screen), asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)\n".utf8))
             }
-            host.drain()
+            let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            for one in all.prefix(12) {
+                let owner = one[kCGWindowOwnerName as String] as? String ?? "?", layer = one[kCGWindowLayer as String] as? Int ?? 0
+                let place = one[kCGWindowBounds as String] as? [String: Double] ?? [:]
+                let numbers = ["X", "Y", "Width", "Height"].map { String(Int(place[$0] ?? 0)) }.joined(separator: " ")
+                FileHandle.standardError.write(Data("visible: on the screen: \(owner), layer \(layer), \(numbers)\n".utf8))
+            }
+            if let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] {
+                let shot = Process()
+                shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                shot.arguments = ["-x", "\(given)-screen.png"]
+                try shot.run()
+                StepRun.runLoop(10) { !shot.isRunning }
+                if shot.isRunning { shot.terminate() }
+            }
+            out.put("visible: \(shown() ? "yes" : "no")\n")
+        case "frames":
+            // Mac only: `frames NAME FROM STEP COUNT`: COUNT refreshes, STEP ms apart. Each waits at most 5 s until the
+            // GPU thread took a drawable of the surface. Prints how many it took in all.
+            guard w.count == 5, let from = UInt32(w[2]), let step = UInt32(w[3]), let count = UInt32(w[4]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            let before = layer.counts.taken
+            var missed = false
+            for i in 0..<count {
+                refresh(from + i * step)
+                // After a refresh with no drawable the next ones wait less, so that a run with none ends.
+                StepRun.runLoop(missed ? 0.05 : 5) { layer.counts.taken > before + Int(i) }
+                missed = missed || layer.counts.taken <= before + Int(i)
+            }
+            // One more than expected would come now.
+            StepRun.runLoop(0.3) { false }
+            out.put("frames \(w[1]): \(count) refreshes, \(layer.counts.taken - before) drawables\n")
+        case "frame-times":
+            // Mac only: `frame-times NAME COUNT`: the real display link for COUNT refreshes, at most 60 s. The
+            // times go to stderr, because they are those of the machine.
+            guard w.count == 3, let count = Int(w[2]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            let before = layer.counts.taken
+            let done = host.frames.awaitRefreshes(count, seconds: 60)
+            FileHandle.standardError.write(Data("frame-times \(w[1]): \(host.frames.report()), \(layer.counts.taken - before) drawables\n".utf8))
+            out.put("frame-times \(w[1]): \(done ? "all" : "too few") refreshes, \(layer.counts.taken > before ? "drawn" : "nothing drawn")\n")
+        case "mac-key":
+            // Mac only: `mac-key CODE down|up`: a key event of the window, by its key code.
+            guard w.count == 3, let code = UInt16(w[1]), w[2] == "down" || w[2] == "up" else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            guard let key = NSEvent.keyEvent(with: w[2] == "down" ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: host.window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Stop.bad }
+            host.devices.key(key)
         case "await-frame":
             // Wakes of the GPU thread and their delivery, until an arrival turn ran.
             guard w.count == 1 else { throw Stop.bad }
@@ -571,6 +743,62 @@ final class StepRun {
             // run loop runs until three refreshes came, at most 5 s.
             guard w.count == 1 else { throw Stop.bad }
             out.put(host.frames.awaitRefreshes(3, seconds: 5) ? "frame-link: 3 refreshes\n" : "frame-link: no refresh\n")
+        case "drawables":
+            // Mac only: `drawables NAME N` waits at most 5 s for N drawables of the real layer of the surface, then
+            // prints how many the GPU thread took. How many the display showed goes to stderr: a runner can have
+            // no display.
+            guard w.count == 3, let least = Int(w[2]), let layer = GpuSurface.named(w[1])?.layer as? CountedLayer else { throw Stop.bad }
+            StepRun.runLoop(5) { layer.counts.taken >= least && layer.counts.shown >= least }
+            // One more than expected would come now.
+            StepRun.runLoop(0.3) { false }
+            FileHandle.standardError.write(Data("drawables \(w[1]): \(layer.counts.shown) shown\n".utf8))
+            out.put("drawables \(w[1]): \(layer.counts.taken)\n")
+        case "capture":
+            // Mac only: `capture NAME [LABEL COLOURS]`: the window from the screen into $BOINK_CAPTURE, and the colour
+            // in the middle of the surface on stderr. With LABEL the file is $BOINK_CAPTURE-LABEL.png, and the
+            // transcript tells whether the surface shows at least COLOURS colours.
+            guard w.count == 2 || w.count == 4, let view = GpuSurface.named(w[1]), let given = ProcessInfo.processInfo.environment["BOINK_CAPTURE"] else { throw Stop.bad }
+            let path = w.count == 4 ? "\(given)-\(w[2]).png" : given
+            var colours: Set<UInt32> = []
+            StepRun.runLoop(0.3) { false }
+            let shot = Process()
+            shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            shot.arguments = ["-x", "-o", "-l", String(host.window.windowNumber), path]
+            try shot.run()
+            StepRun.runLoop(10) { !shot.isRunning }
+            if shot.isRunning { shot.terminate() }
+            var line = "no picture"
+            if let data = FileManager.default.contents(atPath: path), let picture = NSBitmapImageRep(data: data) {
+                let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+                let scale = Double(picture.pixelsWide) / Double(host.window.frame.width)
+                let x = Int(Double(middle.x) * scale), y = picture.pixelsHigh - Int(Double(middle.y) * scale)
+                if let c = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
+                    line = "\(Int(c.redComponent * 255)) \(Int(c.greenComponent * 255)) \(Int(c.blueComponent * 255))"
+                }
+                if w.count == 4 {
+                    let left = x - Int(Double(view.bounds.width) * scale / 2), top = y - Int(Double(view.bounds.height) * scale / 2)
+                    for j in stride(from: 2, to: Int(Double(view.bounds.height) * scale) - 2, by: 4) {
+                        for i in stride(from: 2, to: Int(Double(view.bounds.width) * scale) - 2, by: 4) {
+                            guard let c = picture.colorAt(x: left + i, y: top + j) else { continue }
+                            colours.insert(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255))
+                        }
+                    }
+                    line += ", \(colours.count) colours, \(picture.pixelsWide)x\(picture.pixelsHigh)"
+                }
+            }
+            FileHandle.standardError.write(Data("capture \(w[1])\(w.count == 4 ? " \(w[2])" : ""): \(line)\n".utf8))
+            if w.count == 4 {
+                guard let least = Int(w[3]) else { throw Stop.bad }
+                out.put("capture \(w[1]) \(w[2]): \(colours.count >= least ? "drawn" : "empty")\n")
+            }
+        case "picture":
+            // `picture NAME COLOURS` (as linux_host.zig): the last picture of a surface with no layer.
+            guard w.count == 3, let least = UInt32(w[2]) else { throw Stop.bad }
+            let name = Array(w[1].utf8)
+            var colours: UInt32 = 0
+            let size = boink_engine_test_picture(name, name.count, ProcessInfo.processInfo.environment["BOINK_PICTURE"] ?? "/dev/null", &colours)
+            FileHandle.standardError.write(Data("picture \(w[1]): \(colours) colours\n".utf8))
+            out.put("picture \(w[1]): \(size >> 32)x\(size & 0xffff_ffff), \(colours >= least ? "drawn" : "empty")\n")
         case "gpu-surface":
             // `gpu-surface NAME W H`, `NAME size W H`, `NAME gone` (as linux_host.zig): a surface with no layer.
             guard w.count >= 3, w.count <= 5 else { throw Stop.bad }
@@ -583,6 +811,89 @@ final class StepRun {
                 (width, height, what) = (pw, ph, w.count == 5 ? 1 : 0)
             }
             name.withUnsafeBufferPointer { boink_engine_gpu_surface($0.baseAddress, $0.count, nil, width, height, what) }
+        case "devices-mac-press", "devices-mac-release":
+            // Mac only: `devices-mac-press ID` presses the primary button on the middle of an element, and
+            // `devices-mac-release` lets it go at 5, 7, which is outside.
+            let down = w[0] == "devices-mac-press"
+            guard w.count == (down ? 2 : 1), let content = host.window.contentView else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            content.layoutSubtreeIfNeeded()
+            // As before a turn of the display link: the engine tells which surface the frame loop draws on.
+            GpuSurface.reportPlaces(host)
+            var at = content.convert(NSPoint(x: 5, y: content.isFlipped ? 7 : content.bounds.height - 7), to: nil)
+            if down {
+                var found: NSView?
+                host.root.walk { n in if n.attrs["id"] == w[1] { found = n.view } }
+                guard let view = found else { throw fail("no element \(w[1])") }
+                at = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            }
+            guard let event = NSEvent.mouseEvent(with: down ? .leftMouseDown : .leftMouseUp, location: at, modifierFlags: [], timestamp: 1, windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: down ? 1 : 0) else { throw Stop.bad }
+            host.devices.mouse(event)
+        case "devices-mac":
+            // Mac only: what the other steps give by hand comes from AppKit here. The key W and the
+            // primary button go down as events of the window, and each line says what a part of the host gave.
+            guard w.count == 1 else { throw Stop.bad }
+            host.devices.begin(steps: true)
+            guard let content = host.window.contentView else { throw Stop.bad }
+            let at = content.convert(NSPoint(x: 5, y: content.isFlipped ? 7 : content.bounds.height - 7), to: nil)
+            let number = host.window.windowNumber
+            if let key = NSEvent.keyEvent(with: .keyDown, location: at, modifierFlags: [], timestamp: 1, windowNumber: number, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13),
+                let press = NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 1, windowNumber: number, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            {
+                host.devices.key(key)
+                host.devices.mouse(press)
+                out.line("devices-mac: a key and a press")
+            }
+            host.devices.pads.send()
+            out.line("devices-mac: pads read")
+            // A row of two boxes over one: right, down, and left from the first.
+            let boxes = [FocusOrder.Center(NSRect(x: 0, y: 50, width: 10, height: 10)), FocusOrder.Center(NSRect(x: 50, y: 50, width: 10, height: 10)), FocusOrder.Center(NSRect(x: 0, y: 0, width: 10, height: 10))]
+            let moves = [5, 3, 4, 0, 1].map { FocusOrder.next(boxes, from: 0, $0).map(String.init) ?? "none" }
+            out.line("devices-mac: focus \(moves.joined(separator: " "))")
+            let font = FileManager.default.contents(atPath: "/System/Library/Fonts/Supplemental/Georgia.ttf") ?? Data()
+            let added = TextEngine.add("Own Font", font)
+            let family = Array("own font, serif".utf8).withUnsafeBufferPointer {
+                TextEngine.font(boink_font(family: $0.baseAddress, family_len: $0.count, weight: 400, px: 32)).familyName ?? ""
+            }
+            out.line("devices-mac: font \(added) \(family)")
+        case "input":
+            // `input WHAT ID [X [Y [Z [W]]]]` (as linux_host.zig): an event at the time of the last frame.
+            let names = [
+                "key", "pointer", "pointer_leave", "motion", "button", "wheel", "zoom", "touch", "virtual", "lock", "focus",
+                "rotation", "unit",
+            ]
+            guard w.count >= 3, w.count <= 7, let what = names.firstIndex(of: w[1]), let id = UInt64(w[2]) else { throw Stop.bad }
+            var v = try w[3...].map { t in
+                guard let x = Float(t) else { throw Stop.bad }
+                return x
+            }
+            while v.count < 4 { v.append(0) }
+            boink_engine_input(UInt32(what), id, v[0], v[1], v[2], v[3], FrameDriver.stepNow ?? 0)
+        case "place":
+            // `place NAME X Y W H`: where the surface NAME is; prints whether the game has it.
+            let name = Array(w.count == 6 ? w[1].utf8 : "".utf8), v = w.dropFirst(2).compactMap { Float($0) }
+            guard w.count == 6, v.count == 4 else { throw Stop.bad }
+            out.line("place: \(name.withUnsafeBufferPointer { boink_engine_surface_place($0.baseAddress, $0.count, v[0], v[1], v[2], v[3]) })")
+        case "pads":
+            // `pads [DEVICE MODEL FAMILY RUMBLE BUTTONS]`: the one gamepad, or none.
+            let n = w.dropFirst().compactMap { UInt32($0) }
+            guard w.count == 1 || w.count == 6, n.count == w.count - 1 else { throw Stop.bad }
+            var pads: [boink_pad] = []
+            if n.count == 5 {
+                var pad = boink_pad()
+                (pad.device, pad.model, pad.time_ns) = (UInt64(n[0]), UInt64(n[1]), FrameDriver.stepNow ?? 0)
+                (pad.family, pad.rumble, pad.buttons) = (n[2], n[3], n[4])
+                pads = [pad]
+            }
+            pads.withUnsafeBufferPointer { boink_engine_pads($0.baseAddress, UInt32($0.count)) }
+        case "labels":
+            guard w.count == 2, StepRun.isQuoted(w[1]) else { throw Stop.bad }
+            Array(StepRun.unquoted(w[1]).utf8).withUnsafeBufferPointer { boink_engine_key_labels($0.baseAddress, $0.count) }
+        case "app":
+            // `app shown|hidden|audio-lost|audio-back|audio-device|flush [MS]`; prints the result.
+            let names = ["shown", "hidden", "audio-lost", "audio-back", "audio-device", "flush"]
+            guard w.count == 2 || w.count == 3, let what = names.firstIndex(of: w[1]), let ms = w.count == 3 ? UInt32(w[2]) : 0 else { throw Stop.bad }
+            out.line("app: \(boink_engine_app(UInt32(what), ms))")
         case "reply":
             // `reply ID STATUS "BODY"` (as linux_host.zig): the step is the answer of request ID, so the real one is dropped.
             guard w.count == 4, let id = UInt32(w[1]), let status = UInt16(w[2]), StepRun.isQuoted(w[3]) else { throw Stop.bad }
@@ -601,6 +912,14 @@ final class StepRun {
         default:
             // type, select, caret, and the Edit menu: the field editor (Editing.swift).
             if try editStep(w) { return }
+            // The menu bar (Menus.swift).
+            if try menuStep(w) { return }
+            // The toolbars (Toolbar.swift).
+            if try toolbarStep(w) { return }
+            // The status items and the Dock tile (StatusItems.swift).
+            if try statusStep(w) { return }
+            // The split views and panes (Panes.swift).
+            if try panesStep(w) { return }
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }
@@ -625,15 +944,18 @@ final class StepRun {
             } else if verb == "toggle" {
                 data = checked(n) ? "false" : "true"
             }
+            if verb == "click" && n.name == Host.toolbarButtonName { try pressToolbarButton(n); return }
             try send(n, v.event, data)
         }
     }
 
     // MARK: Summary
 
-    /// The views of the step: elements it made that are still there and have a view.
+    /// The views of the step: elements it made that are still there.
     func views() -> Int {
-        probe.made.filter { n in n.view != nil && n.id.map { host.nodes[$0] === n } == true }.count
+        // As the Linux test host counts them: also the elements with no AppKit view (`app`,
+        // `dock-tile`, the parts of a dialog, a menu or a toolbar).
+        probe.made.filter { n in n.id.map { host.nodes[$0] === n } == true }.count
     }
 
     /// The `=` line of a step.

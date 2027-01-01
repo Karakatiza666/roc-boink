@@ -111,7 +111,7 @@ mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm examples/dvui/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # The shared GPU specs on DVUI need libboink_gpu and wgpu-native (spec-dvui-gpu -Dgpu,
 # SPEC_DVUI_GPU=1): that run takes them alone, with the GPU mutants; spec-dvui leaves them out.
-gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_send_dvui.scm"
+gpu_specs="tests/spec/specs/gpu_kinds.scm tests/spec/specs/gpu_owners.scm tests/spec/specs/gpu_surface.scm tests/spec/specs/gpu_textures.scm tests/spec/specs/gpu_frame.scm tests/spec/specs/gpu_render.scm tests/spec/specs/gpu_cube.scm tests/spec/specs/gpu_readback.scm tests/blitz/gpu_target/surface.scm tests/spec/specs/gpu_indirect.scm tests/spec/specs/gpu_atomics.scm tests/spec/specs/gpu_send_dvui.scm tests/spec/specs/gpu_pass.scm tests/spec/specs/gpu_follow.scm tests/spec/specs/gpu_ids.scm tests/spec/specs/asset_upload.scm"
 dvui_gpu=0
 if [ "$host" = dvui ] && [ "${SPEC_DVUI_GPU:-}" = 1 ]; then
 	[ -n "${BOINK_GPU_LIB:-}" ] && [ -n "${BOINK_WGPU_LIB:-}" ] || { echo "spec-dvui: SPEC_DVUI_GPU=1 needs --gpu-lib and --wgpu-lib" >&2; exit 2; }
@@ -167,6 +167,12 @@ for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
 done
 
 pf= boink=
+if [ "$host" != dvui-walk ] && [ -z "${BOINK_MEDIA_LIB:-}" ]; then
+	# Assets, sounds and saves: the host loads libboink_media at their first use.
+	"$zig" build media-libs >"$work/media.build" 2>&1 || { cat "$work/media.build" >&2; echo "spec-$host: libboink_media did not build" >&2; exit 1; }
+	case $(uname -s) in Darwin) so=dylib sys=macos ;; *) so=so sys=linux ;; esac
+	export BOINK_MEDIA_LIB=$root/zig-out/media/$(uname -m | sed 's/arm64/aarch64/')-$sys/libboink_media.$so
+fi
 if [ "$host" = blitz ]; then
 	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
@@ -185,13 +191,14 @@ if [ "$host" = blitz ]; then
 	fi
 fi
 
-# templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), or an app of a
-# directory of .boink templates. On the DVUI drivers only if it imports one of them: such a
+# templated DIR SRC: SRC is built by boink: a routed app (a routes/ tree, RT3), an app with plugins
+# (a Build.roc), or an app of a directory of .boink templates. On the DVUI drivers only if it imports one of them: such a
 # directory may hold a hand-written DVUI app beside an html template app (tests/spec/pointer_tpl).
 templated() {
 	local app=$1/$2 d t name
 	d=$(dirname "$app")
 	[ ! -d "$d/routes" ] || return 0
+	[ ! -f "$d/Build.roc" ] || return 0
 	for t in "$d"/*.boink; do
 		[ -e "$t" ] || continue
 		[ "$host" != blitz ] || return 0
@@ -244,7 +251,7 @@ build_app() {
 		fi
 		(cd "$dir" && "${cmd[@]}" "${deps[@]}" --output="$exe" "$src") >"$log" 2>&1
 	else
-		local cmd=("$roc" build $ROC_LOWER)
+		local cmd=("$root/scripts/roc-ok.sh" "$roc" build $ROC_LOWER)
 		[ $templates = 0 ] || cmd=("$boink" build --roc="$roc" --no-cache -j1)
 		(cd "$dir" && "${cmd[@]}" --opt="$opt" --target="${DVUI_ROC_TARGET:-x64glibc}" --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
@@ -375,6 +382,16 @@ run_spec() {
 			build_app "$root" "$app" "$exe" "$opt" || { bad=1; return; }
 			built="$built$app.$opt "
 		esac
+		# Each run its own saves. The files of an app are in the directory of its name.
+		if [ "$host" != dvui-walk ]; then
+			rm -rf "$got.data"
+			vars="XDG_DATA_HOME=$got.data${vars:+ $vars}"
+			# NAME_dvui.roc is NAME.roc in DVUI's tags: the same files.
+			assets=${app%.roc} assets=${assets%_dvui}/assets
+			[ ! -d "$assets" ] || vars="BOINK_ASSETS=$root/$assets $vars"
+		fi
+		# The facts and answers of a program with no libboink_media beside it.
+		[ "$s" != tests/dvui/specs/facts.scm ] || vars="BOINK_MEDIA_LIB=/nonexistent${vars:+ $vars}"
 		# The spec of the app with no GPU: no adapter for wgpu.
 		[ "$s" != tests/blitz/mandelbrot/nogpu.scm ] || vars="WGPU_BACKEND=metal${vars:+ $vars}"
 		# A sched spec's first run is at seed 0 (`BOINK_SIM_SEED` wins over the setup's).
@@ -412,6 +429,46 @@ done
 if [ $only_mutants = 0 ] && ! scripts/react.sh check --runner "$host" --out "$work" "${specs[@]}"; then
 	echo "spec-$host: the counts differ from the records (scripts/react.sh check)" >&2
 	bad=1
+fi
+# An app without assets, sounds, text and saves does not load libboink_media, also when the
+# library is there; the asset app is the control. The loader's log (LD_DEBUG) names each file
+# that it loads. In parts, the specs of the two apps are in different ones, so the first part of the
+# mutants builds both and has this check.
+loads_media() { # SPEC: a run of the spec's app loads the library
+	local lines=$work/lines/$(key "$1").txt app exe
+	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
+	exe=$work/bin/$(tr / _ <<<"${app%.roc}").dev
+	[ -x "$exe" ] || build_app "$root" "$app" "$exe" dev || return 2
+	# The DVUI spec host checks with no flag.
+	LD_DEBUG=files timeout $limit "$exe" --boink-spec "$lines" $([ "$host" = dvui ] || echo --boink-check) 2>&1 | grep -a 'file=[^ ]*libboink_media' >/dev/null
+}
+with=tests/spec/specs/asset_files.scm
+without=tests/spec/specs/controls.scm
+[ "$host" != dvui ] || without=tests/dvui/specs/tasks.scm
+if [ "$host" != dvui-walk ] && [ "$(uname -s)" = Linux ] && { [ $only_mutants = 0 ] || in_part 1; } && [[ " ${specs[*]} " == *" $without "* && " ${specs[*]} " == *" $with "* ]]; then
+	loads_media "$with"; with=$?
+	loads_media "$without"; without=$?
+	if [ $with != 0 ]; then echo "spec-$host: the asset app did not load libboink_media: the check is broken" >&2; bad=1
+	elif [ $without != 1 ]; then echo "spec-$host: an app without assets loads libboink_media" >&2; bad=1
+	else echo "spec-$host: an app without assets does not load libboink_media"; fi
+fi
+# An app without the field `editor` in `main` has none of the code of editor.zig, when the link
+# drops what the app does not reach, as roc's link of a released app does. A build with --opt=dev
+# keeps the call, so it has the code. The app of the editor specs is the control. In parts, the first part of the mutants
+# has this check, as above.
+if [ "$host" = dvui-walk ] && { [ $only_mutants = 0 ] || in_part 1; } && [[ " ${specs[*]} " == *" tests/spec/specs/editor.scm "* && " ${specs[*]} " == *" tests/dvui/scripts/editor_unlinked.scm "* ]]; then
+	has_editor() { # APP
+		local exe
+		exe=$work/bin/$(tr / _ <<<"${1%.roc}").speed
+		[ -f "$exe.a" ] || build_app "$root" "$1" "$exe" speed || return 2
+		"$zig" cc -Wl,--gc-sections -o "$work/gc" "$host_obj" "$exe.a" -lm || return 2
+		nm "$work/gc" | grep ' editor\.' >/dev/null
+	}
+	has_editor tests/spec/editor/dvui/app.roc; with_field=$?
+	has_editor tests/dvui/apps/editor_unlinked.roc; without_field=$?
+	if [ $with_field != 0 ]; then echo "spec-$host: the editor app has no symbol of editor.zig: the check is broken" >&2; bad=1
+	elif [ $without_field != 1 ]; then echo "spec-$host: an app without \`editor: {}\` has code of editor.zig" >&2; bad=1
+	else echo "spec-$host: an app without \`editor: {}\` has no code of editor.zig"; fi
 fi
 [ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
 
@@ -616,6 +673,8 @@ if [ $mutant = 1 ]; then
 	# The labeled refresh of the frame loop (R4).
 	if [ "$host" = dvui ]; then
 		kill_host_mutant tests/spec/specs/frame_write.scm dvui-frame-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
+		kill_host_mutant tests/spec/specs/frame_tell.scm dvui-tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm dvui-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 	fi
 	# The state lists and the counters of a turn and of a service step (perf-010 T4 to T6): a step
 	# that keeps a second holder of its list copies the list at each turn or message.
@@ -641,6 +700,16 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-blur-unsent "no blur from a text input" '^fail 5 expect-text css "#name-issue" "At least 2 characters"' "at the issue after the blur" || exit 1
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-focus-ignored "focus requests dropped" '^fail [0-9]* expect-focused label "Name"' "at the focus after the invalid submit" || exit 1
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-maxlength-ignored "maxlength ignored" '^fail [0-9]* expect-attr label "Name" "value" "Annabel Smit"' "at the cut name" || exit 1
+	fi
+	# Text areas (walk.zig): `wrap="clip"` ignored, and a long text laid out whole in each frame.
+	if [ "$host" = dvui-walk ]; then
+		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-wraps "a text area that breaks the lines it must keep" '^fail 5 expect-text css "#result" ' "at the line under the first" || exit 1
+		kill_host_mutant tests/dvui/scripts/textarea.scm dvui-entry-uncached "a long text with no kept layout" '^fail [0-9]* host "expect" "cached_entries"' "at the kept layout" || exit 1
+		# The code editor (editor.zig).
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-one-frame "keys after an arrow key that go in with it" '^fail 8 expect-text css "#text" ' "at the keys of one frame" || exit 1
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-obeys-echo "the app's copy of the selection moves the caret" '^fail 8 expect-text css "#text" ' "at the keys of one frame" || exit 1
+		kill_host_mutant tests/dvui/scripts/editor_busy.scm dvui-editor-keeps-refused "an edit that the app refused stays in the editor" '^fail 1[0-9] expect-text css "#text" ' "after the refused key" || exit 1
+		kill_host_mutant tests/dvui/specs/editor.scm dvui-editor-in-crlf "a caret between the bytes of a CRLF" '^fail 29 expect-text css "#place" ' "at the caret after the line end" || exit 1
 	fi
 	if [ "$host" = dvui-walk ]; then
 		kill_host_mutant examples/dvui/form/specs/invalid.scm dvui-invalid-undrawn "no error border" '^fail 7 host "expect" "styles"' "at the styles of the invalid name" || exit 1
@@ -727,6 +796,9 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-draw-offset "an indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-indexed-offset "an indexed indirect draw ignores the offset" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-indirect-own "a dispatch writes its own argument buffer" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_pass.scm game-resolve-unchecked "a resolve target of another size is not refused" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/gpu_pass.scm game-write-level-ignored "a texture write goes to level 0" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
+		kill_host_mutant tests/spec/specs/host_ports.scm game-host-post-mail "a post to a host port gives mail" '^fail [0-9]* expect-text ' "at the other mail" || exit 1
 		kill_host_mutant tests/spec/specs/gpu_indirect.scm game-limits-no-indirect "the limits report no indirect ops" '^fail [0-9]* (until [0-9]* )?expect-text ' "at the result line" || exit 1
 		# Sent lists (game.rs, `Gpu.send!` and `Gpu.wait!`).
 		f=tests/spec/specs/gpu_send_results.scm
@@ -781,6 +853,8 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/gpu_target/surface.scm render-target-size-kept "a Target surface that keeps its size" '^fail [0-9]* host "surface-center" ' "at the wider canvas" || exit 1
 		kill_host_mutant tests/spec/specs/frame_write.scm game-no-refresh "no labeled refresh after a turn" '^fail [0-9]* advance ' "at the first turn" || exit 1
 		kill_host_mutant tests/blitz/specs/frame_size.scm game-size-ignored "a new size leaves the frame loop idle" '^fail [0-9]* expect-text' "at the new size" || exit 1
+		kill_host_mutant tests/spec/specs/frame_tell.scm tell-dropped "a text of the page that the frame loop does not get" '^fail [0-9]* expect-text' "at the first text" || exit 1
+		kill_host_mutant tests/spec/specs/frame_wake.scm game-wake-late "a \`Wake\` that waits for the next refresh" '^fail [0-9]* expect-text css "#heard"' "at the text of the task" || exit 1
 		# The services (jobs/services.rs, game.rs): the Blitz twins of the DVUI mutants above.
 		f=tests/spec/specs/service_frame.scm
 		kill_host_mutant $f service-no-post "the posts of a frame not sent" '^fail [0-9]* expect-text' "at the first answer" || exit 1

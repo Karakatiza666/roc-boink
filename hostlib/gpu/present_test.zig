@@ -336,8 +336,11 @@ test "present: the gate keeps the order of the queue: a kind behind a gated list
     const r1 = try f.record(0);
     try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
     const s1 = try f.p.hand(r1);
+    // The latch: G has the list and the kind in its first round, so a kind that goes first has its answer before the gate counts.
+    f.s.testCloseLatch();
     try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
     const t = try f.s.submit(137, 0, "", "", 0);
+    f.s.testOpenLatch();
     try until(f.s, struct {
         fn c(s: *gpu.Service) bool {
             return s.pipeStats().gate_waits >= 1;
@@ -654,6 +657,35 @@ test "present: stop with a gated list queued: the list runs after P is gone (T-s
 
 fn deferred1(s: *gpu.Service) bool {
     return s.pipeStats().g_deferred >= 1;
+}
+
+test "present: an offscreen window has one frame on the GPU, as a display" {
+    // Frames that cost the GPU much and the CPU nothing: one quad over the window, 60 times.
+    const side = 512;
+    const frames = 12;
+    var f = try Fix.init(2) orelse return error.SkipZigTest;
+    defer f.deinit();
+    const v = [4]ui.Vertex{
+        .{ .pos = .{ 0, 0 }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 0, 0 } },
+        .{ .pos = .{ side, 0 }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 1, 0 } },
+        .{ .pos = .{ side, side }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 1, 1 } },
+        .{ .pos = .{ 0, side }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 0, 1 } },
+    };
+    const quads: [60][6]u16 = @splat(.{ 0, 1, 2, 0, 2, 3 });
+    const start = gpu.monoNs();
+    for (0..frames) |_| {
+        const r = f.p.record(f.win, side, side, 0) orelse return error.NoFreeRecord;
+        try r.draw(.none, .over, &v, @ptrCast(&quads), null);
+        f.p.wait(try f.p.hand(r));
+    }
+    const handed = gpu.monoNs();
+    gpu.waitPoll(f.p.dev.device, null);
+    const left = gpu.monoNs() - handed;
+    // One frame is left, not all of them: without the wait the hands take no time.
+    std.testing.expect(left < handed - start) catch |err| {
+        std.debug.print("handed in {d} us, then {d} us on the GPU\n", .{ (handed - start) / 1000, left / 1000 });
+        return err;
+    };
 }
 
 test "present: the scope lock: a scoped kind of G waits while P encodes; its error is its own (T-lock-2)" {

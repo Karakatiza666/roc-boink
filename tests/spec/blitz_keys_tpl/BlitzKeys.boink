@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/blitz_keys.scm: shortcuts, a handler outside a menu, and
+# the window's facts.
+Model : { log : Str, open : Bool, focused : Bool, visible : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { log: "", open: True, focused: False, visible: False }
+</script>
+
+<main>
+	<boink:key event="shortcut" keys="mod+k, mod+shift+p" on={|k| log = "${log} ${k}"} />
+	<boink:key event="shortcut" keys="x" on={|k| log = "${log} ${k}"} />
+	<boink:status of="focused" on={|on| focused = on} />
+	<boink:status of="visible" on={|on| visible = on} />
+	<input id="in" />
+	<button id="elsewhere">Elsewhere</button>
+	{#if open}
+		<ul id="menu" onpointerdown|outside={|_| open = False}>
+			<li id="item">Item</li>
+		</ul>
+	{/if}
+	<p data-testid="log">log{log}</p>
+	<p data-testid="facts">focused {if focused "yes" else "no"}, visible {if visible "yes" else "no"}</p>
+</main>

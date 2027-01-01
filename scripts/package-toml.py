@@ -13,14 +13,21 @@ SOURCES = {
     "roc-boink-core": "packages/core",
     "roc-boink-html": "packages/html",
     "roc-boink-markdown": "packages/markdown",
+    "roc-boink-rocl": "packages/rocl",
+    "rocl": "programs/rocl",
     "roc-boink-html-widgets": "packages/ui",
     "roc-boink-valid": "packages/valid",
     "roc-boink-appkit": "packages/macos",
     "roc-boink-plugin-api": "packages/plugin",
     "roc-boink-dvui": "packages/dvui",
     "roc-boink-mobile": "packages/mobile",
+    "roc-boink-devmode": "packages/devmode",
     "rocco": "packages/rocco",
+    "roc-boink-live": "packages/live",
+    "plugin-markdown": "plugins/markdown",
+    "plugin-rocl": "plugins/rocl",
     "roc-boink-web": "platforms/web",
+    "roc-boink-spec-platform": "platforms/spec",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",
     "roc-boink-plugin": "platforms/plugin",
@@ -30,8 +37,11 @@ SOURCES = {
     "roc-boink-tool": "platforms/boink-tool",
     "boink": "platforms/boink-tool/app",
 }
+# The same for the bundle whose source is in the checkout of rocconstein (scripts/fetch-rocconstein.sh).
+ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets", "plugin-lint": ".tmp/rocconstein/plugins/lint", "plugin-scenery": ".tmp/rocconstein/plugins/scenery"}
 
-KEYS = {"description", "tags", "license", "docs", "examples"}
+# `boink`: the oldest boink that compiles the package's templates (PACKAGE BOINK, zig/boink/src/main.zig).
+KEYS = {"description", "tags", "license", "docs", "examples", "boink"}
 DROPPED = {"roc", "roc-lang", "package", "library", "platform"}
 MAX_BYTES = 16 * 1024
 REPO = "https://github.com/Karakatiza666/roc-boink/"
@@ -102,6 +112,8 @@ def check_text(data):
                 bad.append("tags: a tag is there two times")
     if "license" in doc and not (isinstance(doc["license"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", doc["license"])):
         bad.append("license: not an SPDX id (letters, digits, '.', '+' and '-')")
+    if "boink" in doc and not (isinstance(doc["boink"], str) and re.fullmatch(r"\d+\.\d+\.\d+", doc["boink"])):
+        bad.append('boink: not a version such as "0.0.10"')
     if "docs" in doc:
         bad += check_docs(doc["docs"])
     if "examples" in doc:
@@ -124,9 +136,10 @@ def check_file(path):
 
 
 def stage(name, dest):
-    if name not in SOURCES:
+    source = {**SOURCES, **ROCCONSTEIN}.get(name)
+    if source is None:
         sys.exit(f"package-toml: no package.toml source for the bundle {name!r}: add it to SOURCES in scripts/package-toml.py")
-    src = os.path.join(ROOT, SOURCES[name], "package.toml")
+    src = os.path.join(ROOT, source, "package.toml")
     if not os.path.isfile(src):
         sys.exit(f"package-toml: {os.path.relpath(src, ROOT)} is missing (the package.toml of the bundle {name})")
     out = os.path.join(dest, "package.toml")
@@ -139,7 +152,8 @@ def stage(name, dest):
 
 def check_all():
     bad = []
-    for name, d in SOURCES.items():
+    here = {**SOURCES, **(ROCCONSTEIN if os.path.isdir(os.path.join(ROOT, ".tmp/rocconstein")) else {})}
+    for name, d in here.items():
         p = os.path.join(d, "package.toml")
         if not os.path.isfile(os.path.join(ROOT, d, "main.roc")):
             bad.append(f"{d}: no main.roc (the source of {name})")
@@ -147,21 +161,23 @@ def check_all():
     tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "*package.toml"], capture_output=True, text=True, check=True).stdout.split()
     known = {os.path.join(d, "package.toml") for d in SOURCES.values()}
     bad += [f"{p}: in no row of SOURCES" for p in tracked if os.path.basename(p) == "package.toml" and p not in known]
-    # Each bundle is made by a release script: one of them calls `bundle NAME` (or sets NAME=).
+    # Each bundle is made by a release script: one of them calls `bundle NAME`, sets NAME=, or
+    # stages NAME for release_plugins, alone or in a `for name in` list.
     import glob
 
     made = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, "scripts", "release*.sh")))
-    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in SOURCES if not re.search(r"(bundle |NAME=)" + re.escape(name) + r"(?![\w-])", made)]
+    bad += [f"{name}: no scripts/release*.sh makes this bundle" for name in here if not re.search(r"(bundle |NAME=|plugin_of_boink |\$stage/|for name in [^;\n]*)" + re.escape(name) + r"(?![\w-])", made)]
     for b in bad:
         print(f"package-toml: {b}", file=sys.stderr)
     if bad:
         sys.exit(1)
-    print(f"package-toml: {len(SOURCES)} package.toml files pass")
+    print(f"package-toml: {len(here)} package.toml files pass")
 
 
 def self_test():
     good = open(os.path.join(ROOT, SOURCES["roc-boink-core"], "package.toml"), "rb").read().decode()
     assert not check_text(good.encode()), check_text(good.encode())
+    assert not check_text(('boink = "0.0.10"\n' + good).encode()), "the key boink must pass"
 
     def sub(old, new):
         assert re.search(old, good, re.M), old
@@ -184,6 +200,8 @@ def self_test():
         "docs to a missing heading": sub(r'^docs = ".*"$', f'docs = "{base}docs/GUIDE.md#no-such-heading"'),
         "license with a space": sub(r'^license = ".*"$', 'license = "UPL 1.0"'),
         "unknown key": good + '\nicon = "x.png"\n',
+        "boink with two numbers": sub(r"^description", 'boink = "1.0"\ndescription'),
+        "boink as a number": sub(r"^description", "boink = 1\ndescription"),
         "examples with no roc block": good.replace("```roc\n", "```sh\n"),
         "examples with an open block": sub(r"^examples = '''", "examples = '''\n```roc\nopen\n"),
         "invalid TOML": good + "\n[broken\n",

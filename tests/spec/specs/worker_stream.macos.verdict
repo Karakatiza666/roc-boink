@@ -1,0 +1,16 @@
+test "worker streams: items, progress, a cancel closes the service, a file fold"
+ok 1 click css "#words"
+ok 2 await-work
+ok 3 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end"
+ok 4 expect-host "worker close"
+ok 5 click css "#forever"
+ok 6 await-work
+ok 7 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end, item 0"
+ok 8 click css "#stop"
+ok 9 expect-host "worker close"
+ok 10 files css "#file" "notes.txt"
+ok 11 await-work
+ok 12 expect-text css "#log" "3, 1/5, 5, 4, 5, 6, end, item 0, 14 bytes, 3 lines, 1 pieces"
+ok 13 expect-host "worker close"
+ok 14 expect-law
+passed 14 of 14

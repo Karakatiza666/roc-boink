@@ -63,8 +63,10 @@ pub const Cmd = union(enum) {
     nothing,
     /// The host's too: it sends the bytes to the service of `port`.
     post: struct { port: u32, stamp: u64, data: []const u8 },
-    /// The render records 0x0101 to 0x010A, the order of core `Encoder`. `depth` 0: none.
-    begin_pass: struct { target: u32, keep: bool, clear: [4]f32, depth: u32, depth_clear: f32 },
+    /// `TimeSections`: the GPU time of each section of the list, as one readback.
+    time_sections: struct { tag: u32, stamp: u64 },
+    /// The render records 0x0101 to 0x010C, the order of core `Encoder`.
+    begin_pass: BeginPass,
     end_pass,
     pipeline: u32,
     /// `offsets`: one word for each dynamic offset.
@@ -80,8 +82,9 @@ pub const Cmd = union(enum) {
     /// 0x010B `DrawIndirect` and 0x010C `DrawIndexedIndirect`: the arguments are at `offset` of `buffer`.
     draw_indirect: Indirect,
     draw_indexed_indirect: Indirect,
-    /// 0x0202 `WriteTexture`: `data` has `bytes_per_row` bytes a row.
-    write_texture: struct { texture: u32, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, data: []const u8 },
+    /// 0x0202 `WriteTexture`: `data` has `bytes_per_row` bytes for each row of texels, or of blocks
+    /// in a compressed format.
+    write_texture: struct { texture: u32, x: u32, y: u32, w: u32, h: u32, bytes_per_row: u32, level: u32, layer: u32, data: []const u8 },
     /// A render op that no native host runs yet.
     later,
 };
@@ -94,6 +97,33 @@ fn float(a: []const u8, i: usize) f32 {
 pub fn isRender(op: u16) bool {
     return op >= 0x0101 and op <= 0x010C;
 }
+
+/// 0x0101. The handles `color`, `resolve` and `depth` are 0 for none.
+pub const BeginPass = struct {
+    color: u32,
+    resolve: u32,
+    flags: u32,
+    clear: [4]f32,
+    depth: u32,
+    depth_clear: f32,
+
+    pub const keep_color = 1;
+    pub const keep_depth = 2;
+    pub const drop_color = 4;
+    pub const drop_depth = 8;
+
+    pub fn has(b: BeginPass, flag: u32) bool {
+        return b.flags & flag != 0;
+    }
+
+    /// Why no device can run the pass, whatever its handles are, else null.
+    pub fn rule(b: BeginPass) ?[]const u8 {
+        if (b.flags > 15) return "unknown flags of a pass";
+        if (b.color == 0 and b.depth == 0) return "a pass with no color and no depth";
+        if (b.color == 0 and b.resolve != 0) return "a resolve target with no color";
+        return null;
+    }
+};
 
 /// Arguments in a buffer: of a dispatch 12 bytes, of a draw 16, of an indexed draw 20.
 pub const Indirect = struct { buffer: u32, offset: u64 };
@@ -174,13 +204,17 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             if (n < 1 or n != 1 + words_of(word(a, 0))) return error.BadLength;
             return .nothing;
         },
+        0x0402 => {
+            if (n != 3) return error.BadLength;
+            return .{ .time_sections = .{ .tag = word(a, 0), .stamp = wide(a, 1) } };
+        },
         0x0601 => {
             if (n < 4 or n != 4 + words_of(word(a, 3))) return error.BadLength;
             return .{ .post = .{ .port = word(a, 0), .stamp = wide(a, 1), .data = a[16..][0..word(a, 3)] } };
         },
         0x0101 => {
-            if (n != 8) return error.BadLength;
-            return .{ .begin_pass = .{ .target = word(a, 0), .keep = word(a, 1) == 1, .clear = .{ float(a, 2), float(a, 3), float(a, 4), float(a, 5) }, .depth = word(a, 6), .depth_clear = float(a, 7) } };
+            if (n != 9) return error.BadLength;
+            return .{ .begin_pass = .{ .color = word(a, 0), .resolve = word(a, 1), .flags = word(a, 2), .clear = .{ float(a, 3), float(a, 4), float(a, 5), float(a, 6) }, .depth = word(a, 7), .depth_clear = float(a, 8) } };
         },
         0x0102 => {
             if (n != 0) return error.BadLength;
@@ -219,10 +253,10 @@ pub fn decode(r: Record) error{ BadLength, UnknownOp }!Cmd {
             return .{ .scissor = .{ word(a, 0), word(a, 1), word(a, 2), word(a, 3) } };
         },
         0x0202 => {
-            if (n < 7) return error.BadLength;
+            if (n < 9) return error.BadLength;
             const count = word(a, 6);
-            if (n != 7 + words_of(count)) return error.BadLength;
-            return .{ .write_texture = .{ .texture = word(a, 0), .x = word(a, 1), .y = word(a, 2), .w = word(a, 3), .h = word(a, 4), .bytes_per_row = word(a, 5), .data = a[28..][0..count] } };
+            if (n != 9 + words_of(count)) return error.BadLength;
+            return .{ .write_texture = .{ .texture = word(a, 0), .x = word(a, 1), .y = word(a, 2), .w = word(a, 3), .h = word(a, 4), .bytes_per_row = word(a, 5), .level = word(a, 7), .layer = word(a, 8), .data = a[36..][0..count] } };
         },
         // Every later render op too, as the web and Blitz answer it.
         0x010D...0x01FF => return .later,
@@ -292,7 +326,7 @@ pub fn putReadback(list: *std.ArrayList(u8), gpa: std.mem.Allocator, tag: u32, s
 
 /// The ops of the reports (`Frame.Report`).
 pub const command_invalid: u16 = 0x8001;
-/// A pass with a depth texture of another size than its target: skipped.
+/// A pass with a depth texture or a resolve target of another size than its target: skipped.
 pub const pass_invalid: u16 = 0x8002;
 pub const device_lost: u16 = 0x8004;
 pub const unsupported: u16 = 0x8005;
@@ -372,8 +406,9 @@ test "arguments: each op, a wrong length and an unknown op" {
     try t.expectError(error.BadLength, decode(rec(0x0205, &words(&.{ 3, 1, 1, 1, 1, 7 }))));
     try t.expectError(error.BadLength, decode(rec(0x0207, &words(&.{ 7, 0, 0, 0 }))));
     try t.expectError(error.UnknownOp, decode(rec(0x0777, "")));
-    const p = (try decode(rec(0x0101, &words(&.{ 7, 1, 0x3F800000, 0, 0, 0x3F800000, 9, 0x3F000000 })))).begin_pass;
-    try t.expect(p.target == 7 and p.keep and p.clear[0] == 1 and p.clear[3] == 1 and p.depth == 9 and p.depth_clear == 0.5);
+    const p = (try decode(rec(0x0101, &words(&.{ 7, 8, 9, 0x3F800000, 0, 0, 0x3F800000, 9, 0x3F000000 })))).begin_pass;
+    try t.expect(p.color == 7 and p.resolve == 8 and p.has(BeginPass.keep_color) and p.has(BeginPass.drop_depth) and !p.has(BeginPass.keep_depth) and !p.has(BeginPass.drop_color));
+    try t.expect(p.clear[0] == 1 and p.clear[3] == 1 and p.depth == 9 and p.depth_clear == 0.5);
     const gr = (try decode(rec(0x0104, &words(&.{ 1, 5, 2, 256, 512 })))).group;
     try t.expect(gr.index == 1 and gr.group == 5 and gr.offsets.len == 8 and word(gr.offsets, 1) == 512);
     const vb = (try decode(rec(0x0105, &words(&.{ 1, 7, 4, 1 })))).vertex;
@@ -382,12 +417,16 @@ test "arguments: each op, a wrong length and an unknown op" {
     try t.expect(ib.buffer == 7 and ib.bits == 32 and ib.offset == 8);
     const di = (try decode(rec(0x0108, &words(&.{ 6, 2, 1, 0xFFFFFFFF, 3 })))).draw_indexed;
     try t.expect(di.indices == 6 and di.instances == 2 and di.base == -1 and di.first_instance == 3);
-    const wt = (try decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 0x04030201, 5 })))).write_texture;
+    const wt = (try decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 3, 4, 0x04030201, 5 })))).write_texture;
+    try t.expect(wt.level == 3 and wt.layer == 4);
     try t.expect(wt.texture == 7 and wt.x == 1 and wt.y == 2 and wt.w == 2 and wt.h == 1 and wt.bytes_per_row == 8);
     try t.expectEqualSlices(u8, &.{ 1, 2, 3, 4, 5 }, wt.data);
-    try t.expectError(error.BadLength, decode(rec(0x0101, "")));
+    try t.expectError(error.BadLength, decode(rec(0x0101, &words(&.{ 7, 0, 0, 0, 0, 0, 0, 0 }))));
     try t.expectError(error.BadLength, decode(rec(0x0104, &words(&.{ 1, 5, 1 }))));
-    try t.expectError(error.BadLength, decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 1 }))));
+    try t.expectError(error.BadLength, decode(rec(0x0202, &words(&.{ 7, 1, 2, 2, 1, 8, 5, 0, 0, 1 }))));
+    const ts = (try decode(rec(0x0402, &words(&.{ 5, 2, 1 })))).time_sections;
+    try t.expect(ts.tag == 5 and ts.stamp == 0x1_0000_0002);
+    try t.expectError(error.BadLength, decode(rec(0x0402, &words(&.{ 5, 2 }))));
     try t.expectEqual(Cmd.end_pass, try decode(rec(0x0102, "")));
     const ni = (try decode(rec(0x010B, &words(&.{ 7, 16, 1 })))).draw_indirect;
     try t.expect(ni.buffer == 7 and ni.offset == 0x1_0000_0010);
@@ -402,6 +441,22 @@ test "arguments: each op, a wrong length and an unknown op" {
     try t.expectError(error.BadLength, decode(rec(0x010C, &words(&.{ 7, 16, 0, 0 }))));
     try t.expectEqual(Cmd.later, try decode(rec(0x010D, "")));
     try t.expect(isRender(0x0101) and isRender(0x010C) and !isRender(0x010D) and !isRender(0x0201));
+}
+
+test "the rules of a pass that need no handle" {
+    const t = std.testing;
+    const ok: BeginPass = .{ .color = 7, .resolve = 8, .flags = 15, .clear = @splat(0), .depth = 9, .depth_clear = 1 };
+    try t.expect(ok.rule() == null);
+    var p = ok;
+    p.color = 0;
+    try t.expect(p.rule() != null);
+    p.resolve = 0;
+    try t.expect(p.rule() == null);
+    p.depth = 0;
+    try t.expect(p.rule() != null);
+    p = ok;
+    p.flags = 16;
+    try t.expect(p.rule() != null);
 }
 
 test "windows, copies and clears (R5, R8, R9)" {

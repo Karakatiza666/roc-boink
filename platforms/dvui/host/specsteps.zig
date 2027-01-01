@@ -531,12 +531,13 @@ const Spec = struct {
                 if (rest.len != 1) return s.fail("usage: fill LOC \"text\"", .{});
                 const h = s.actionable(l) orelse return;
                 switch (t.node(h).kind) {
-                    .text_input, .text_area => {},
-                    else => return s.fail("fill needs a text_input or text_area, got <{s}>", .{t.tagOf(h)}),
+                    .text_input, .text_area, .code_editor => {},
+                    else => return s.fail("fill needs a text_input, text_area or code_editor, got <{s}>", .{t.tagOf(h)}),
                 }
                 if (walking) return W.fill(s.r, h, rest[0]);
                 s.takeFocus(h);
                 if (s.r.failed) return;
+                if (t.node(h).kind == .code_editor) return s.r.typeEditor(h, rest[0]);
                 // The entry's own buffer (what DVUI edits) takes the text first, as `type`
                 // (at most its `maxlength` characters).
                 const typed = s.r.typedText(h, rest[0]);
@@ -997,7 +998,7 @@ fn textIs(t: *Tree, h: u32, want: []const u8) bool {
 fn roleOf(kind: Kind) ?[]const u8 {
     return switch (kind) {
         .button => "button",
-        .text_input, .text_area => "textbox",
+        .text_input, .text_area, .code_editor => "textbox",
         .checkbox => "checkbox",
         .toggle => "switch",
         .slider, .range => "slider",
@@ -1160,6 +1161,7 @@ pub fn run(path: []const u8) u8 {
     const routed: ?[]u8 = if (route_toks.n == 2) std.fmt.allocPrint(gpa, "{s}\n0\n{s}", .{ route_toks.items[1], flags }) catch oom() else null;
     defer if (routed) |x| gpa.free(x);
     if (routed) |x| flags = x;
+    if (tasks.tapeFlags()) |x| flags = x;
     var tree = Tree.init(gpa) catch oom();
     // A real run must give back its IO threads and fds (`script.exitIoCheck`, as `--script`).
     const fds0 = @import("main.zig").fdsNow();

@@ -5,7 +5,8 @@
 # (package-macos.sh, since removed, package-blitz.sh, blitz.sh, dev-blitz.sh) did not build. This test fails:
 #   1. when a shell script, Python script or workflow under scripts/, tests/ or .github/ calls
 #      `zig build-exe`, `build-obj`, `build-lib` or `zig test` on zig/boink sources or with a
-#      boink module (`-Mcore_boink=`, `-Murls=`, ...), joined over `\` line continuations;
+#      boink module (`-Mcore_boink=`, `-Murls=`, ...), joined over `\` line continuations. A `zig test` with no
+#      `--dep` and no `-M` is no fault;
 #   2. when a source of zig/boink/src imports a module by name (not a .zig file, std, builtin
 #      or root) that addModules does not list, or addModules lists one that no source imports;
 #   3. when the root build.zig wires one of these modules itself, not through addModules.
@@ -90,6 +91,9 @@ for top in ("scripts", "tests", ".github"):
                     cmd = cmd.rstrip()[:-1] + " " + lines[i]
                 i += 1
                 if cmd.lstrip().startswith("#"):
+                    continue
+                # A test of one source that needs no module has no list: limit.zig on macOS and Windows.
+                if re.search(r"\bzig\"? test\b", cmd) and not re.search(r"--dep|-M", cmd):
                     continue
                 if hand.search(cmd) and boinkish.search(cmd):
                     fails.append(f"{p}:{start + 1}: builds boink's sources with its own module list; use zig build --build-file zig/boink/build.zig")

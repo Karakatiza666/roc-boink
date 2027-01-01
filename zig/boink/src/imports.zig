@@ -418,14 +418,27 @@ pub const Tree = struct {
             if (same) return .{ try inDir(t.a, dir, name), try inDir(t.a, dir, e) };
         };
         if (depth == 0) return null;
-        next: for (entries) |e| {
-            const name_of_dir = subdirOf(e) orelse continue;
-            const sub = try inDir(t.a, dir, name_of_dir);
-            // Another app or package has its own root.
-            for ([_][]const u8{ app_pathm.name, "main.roc" }) |x| if (try t.entry(sub, x, "") != null) continue :next;
+        for (entries) |e| {
+            const sub = try t.ownDir(dir, e) orelse continue;
             if (try t.elsewhere(sub, name, depth - 1)) |found| return found;
         }
         return null;
+    }
+
+    /// The directory `e` (an entry of `dir`) when it can hold modules of this root. Another app or package
+    /// has its own root.
+    fn ownDir(t: *Tree, dir: []const u8, e: []const u8) E!?[]const u8 {
+        const sub = try inDir(t.a, dir, subdirOf(e) orelse return null);
+        for ([_][]const u8{ app_pathm.name, "main.roc" }) |x| if (try t.entry(sub, x, "") != null) return null;
+        return sub;
+    }
+
+    fn assets(t: *Tree, dir: []const u8, depth: u8, out: *std.ArrayList([]const u8)) E!void {
+        for (try t.list(dir)) |e| {
+            const ext = std.fs.path.extension(e);
+            for ([_][]const u8{ ".js", ".ts", ".css" }) |x| if (eql(u8, ext, x)) try out.append(t.a, try inDir(t.a, dir, e));
+            if (depth > 0) if (try t.ownDir(dir, e)) |sub| try t.assets(sub, depth - 1, out);
+        }
     }
 
     const max_depth = 8;
@@ -575,6 +588,15 @@ pub const Followed = struct {
     }
 };
 
+/// The `.js`, `.ts` and `.css` files of the package in `root`, from it: those beside its `main.roc`, and
+/// those in each directory that an import can name.
+pub fn assetsOf(a: Allocator, io: Io, root: []const u8) E![]const []const u8 {
+    var t: Tree = .{ .a = a, .io = io, .root = root };
+    var out: std.ArrayList([]const u8) = .empty;
+    try t.assets("", Tree.max_depth, &out);
+    return out.items;
+}
+
 // ---- the record in the copy ----
 
 /// The file in the copy that lists what the last build read below the root. Its lines are:
@@ -604,6 +626,14 @@ const Record = struct {
         return r;
     }
 };
+
+/// The files of the `file` lines of a record.
+pub fn recordedFiles(a: Allocator, text: []const u8) E![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.tokenizeScalar(u8, text, '\n');
+    while (lines.next()) |l| if (std.mem.startsWith(u8, l, "file ")) try out.append(a, l["file ".len..]);
+    return out.items;
+}
 
 /// Write the record of `x` to the directory `copy`. After a build that passed (`done`), remove the
 /// modules of earlier builds that `x` does not have. False when the record is empty.
@@ -650,6 +680,9 @@ pub fn watchLines(t: *Tree, x: Followed, package: bool, out: *std.ArrayList([]co
             const dir = std.fs.path.dirname(f.path) orelse ".";
             try out.append(a, try std.mem.concat(a, u8, &.{ "code ", try std.fs.path.join(a, &.{ dir, name }) }));
         }
+        // The stylesheet of the component, also when it is not there yet.
+        if (f.kind == .boink and f.route == null and f.up == null and (package or dirOf(f.key).len > 0))
+            try out.append(a, try std.mem.concat(a, u8, &.{ "code ", try t.pathOf(f.key, ".css") }));
         // The `.js` and `.ts` modules, which `follow` does not read.
         for (uses) |u| switch (u.found) {
             .file => |kind| if ((kind == .js or kind == .ts) and (package or dirOf(u.key).len > 0)) {
@@ -882,16 +915,21 @@ pub fn below(a: Allocator, windows: bool, dir: []const u8, path: []const u8) E!?
     return rel;
 }
 
-/// Whether the module file `entry` (`app.roc`, a package's `main.roc`) reaches a template in a
-/// directory below it, by its imports or those of its modules.
-pub fn reachesTemplate(a: Allocator, io: Io, entry: []const u8) !bool {
+/// The files below the directory of the module file `entry` (`app.roc`, a package's `main.roc`) that it
+/// reaches by its imports or those of its modules.
+pub fn nestedOf(a: Allocator, io: Io, entry: []const u8) ![]const File {
     var t: Tree = .{ .a = a, .io = io, .root = std.fs.path.dirname(entry) orelse "." };
     for (try t.list("")) |e| {
         if (subdirOf(e) != null) break;
-    } else return false;
-    const src = Io.Dir.cwd().readFileAlloc(io, entry, a, .limited(64 << 20)) catch return false;
+    } else return &.{};
+    const src = Io.Dir.cwd().readFileAlloc(io, entry, a, .limited(64 << 20)) catch return &.{};
     const x = try t.follow(&.{.{ .key = std.fs.path.stem(entry), .kind = .roc, .path = entry, .src = src }});
-    for (x.imported()) |f| if (f.kind == .boink) return true;
+    return x.nested(a);
+}
+
+/// Whether one of `nestedOf` is a template.
+pub fn reachesTemplate(a: Allocator, io: Io, entry: []const u8) !bool {
+    for (try nestedOf(a, io, entry)) |f| if (f.kind == .boink) return true;
     return false;
 }
 
@@ -1184,6 +1222,7 @@ test "watchLines: templates, modules, `.js`, file imports and missing modules be
         \\code ROOT/lib/Chart.js
         \\template lib/Card.boink
         \\code ROOT/lib/my data.txt
+        \\code ROOT/lib/Card.css
         \\code ROOT/lib/Fmt.roc
         \\code ROOT/lib/../top.txt
         \\code ROOT/lib/Gone.boink
@@ -1204,5 +1243,5 @@ test "watchLines: each file of a package, its template as code" {
         .{ "inner/Row.boink", "<p></p>" },
     });
     const got = try testWatchLines(a, root, "main.roc", true);
-    try testing.expectEqualStrings("code ROOT/main.roc\ncode ROOT/inner/Row.boink", got);
+    try testing.expectEqualStrings("code ROOT/main.roc\ncode ROOT/inner/Row.boink\ncode ROOT/inner/Row.css", got);
 }

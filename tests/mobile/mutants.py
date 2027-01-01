@@ -1,7 +1,10 @@
 # Mutants of packages/mobile: each edit must make its check fail. Alone: python3 -I tests/mobile/mutants.py [--root DIR] [--jobs N] [--roc PATH]
-# Run by the mobile-mutants step (zig build mobile-mutants); it is not part of mobile-check. Exits 1 when a mutant survives or does not apply.
-import os, re, shutil, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+# Run by the mobile-mutants step (zig build mobile-mutants); it is not part of mobile-check. Exits 1 when a check fails with no mutant, or a mutant survives or does not apply.
+import os, re, shutil, sys, tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mutant
 
 T = "\t"
 M = "packages/mobile/Mobile.roc"
@@ -31,6 +34,11 @@ def t(name, f, old, new):
 def ty(name, case, edits):
     muts.append((name, "typing", edits, case))
 
+
+t("V1 anchor Top is top-start", M, 'Top => "top"\n\t\t\tTopEnd', 'Top => "top-start"\n\t\t\tTopEnd')
+t("V2 Rgba swaps red and blue", M, "Mobile.hex6(r.to_u32() * 65536 + g.to_u32() * 256 + b.to_u32())", "Mobile.hex6(b.to_u32() * 65536 + g.to_u32() * 256 + r.to_u32())")
+t("V3 Rgba without alpha", M, '${Mobile.hex6(a.to_u32()).drop_prefix("0000")}', "")
+t("V4 the anchor prop is align", M, 'Mobile.Prop.static("anchor",', 'Mobile.Prop.static("align",')
 
 # MobileAnim.roc (A1 to A7)
 t("A1 Fade default duration 300", A, "Fade := { duration : U64 ?? 400", "Fade := { duration : U64 ?? 300")
@@ -133,11 +141,11 @@ ty("N1 Row accepts align_x", "bad_n01_align_x_on_row", add_method("Row", "align_
 ty("N2 Column accepts align_y", "bad_n02_align_y_on_column", add_method("Column", "align_y", "align_x"))
 ty("N3 HorizontalAlign has Top", "bad_n03_top_is_not_horizontal", [
     (M, "HorizontalAlign : [Start, Center, End]", "HorizontalAlign : [Start, Center, End, Top]"),
-    (M, 'End => "end"', 'End => "end"\n' + T * 3 + 'Top => "top"'),
+    (M, 'End => "end"\n\t\t}', 'End => "end"\n' + T * 3 + 'Top => "top"\n\t\t}'),
 ])
 ty("N4 VerticalAlign has Start", "bad_n04_start_is_not_vertical", [
     (M, "VerticalAlign : [Top, Center, Bottom]", "VerticalAlign : [Top, Center, Bottom, Start]"),
-    (M, 'Bottom => "bottom"', 'Bottom => "bottom"\n' + T * 3 + 'Start => "start"'),
+    (M, 'Bottom => "bottom"\n\t\t}', 'Bottom => "bottom"\n' + T * 3 + 'Start => "start"\n\t\t}'),
 ])
 ty("N5 Button accepts field", "bad_n05_placeholder_on_button", add_method("Button", "field", "control"))
 ty("N6 Text accepts press", "bad_n06_click_on_text", add_method("Text", "press", "text"))
@@ -196,6 +204,7 @@ ty("O6 Screen has no present", "ok_o6_screen_present", [(M, "Screen : { present 
 ty("N29 a tab icon is any record", "bad_n29_tab_icon_record", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, icon : { asset : Str } }")])
 ty("O7 Tab has no icon", "ok_o7_tabs_value", [(M, "Tab(r) : { route : r, title : Str, icon : Str }", "Tab(r) : { route : r, title : Str, image : Str }")])
 ty("N33 Button accepts entry", "bad_n33_secure_on_button", add_method("Button", "entry", "control"))
+ty("N34 Button accepts fill", "bad_n34_fill_on_button", add_method("Button", "fill", "control"))
 ty("N31 Keyboard has Search", "bad_n31_keyboard_unknown", [
     (M, "Keyboard : [Text, Number, Decimal, Email, Phone, Url]", "Keyboard : [Text, Number, Decimal, Email, Phone, Url, Search]"),
     (M, 'Url => "url"', 'Url => "url"\n' + T * 3 + 'Search => "search"'),
@@ -206,10 +215,11 @@ ty("O5 bar_size_word renamed", "ok_o5_bar_size_and_hidden", [(M, "bar_size_word 
 ty("O3 pose renamed", "ok_o3_pose_springs_and_per_os", [(M, "pose : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose = |p|", "pose_x : MobileAnim.Pose -> Mobile.Prop(s, w)\n\tpose_x = |p|")])
 
 
-def run_one(i, mut, root, roc):
-    name, kind, edits, case = mut
-    d = os.path.join(root, ".tmp/mobile-mutants", str(i))
-    shutil.rmtree(d, ignore_errors=True)
+def run_one(m, start, root, roc):
+    kind, case = start
+    edits = m[2] if m else []
+    os.makedirs(root + "/.tmp/mobile-mutants", exist_ok=True)
+    d = tempfile.mkdtemp(dir=root + "/.tmp/mobile-mutants")
     os.makedirs(d + "/packages")
     os.makedirs(d + "/scripts")
     os.makedirs(d + "/tests/mobile/typing")
@@ -220,27 +230,22 @@ def run_one(i, mut, root, roc):
         for f in ("check.sh", case + ".roc"):
             shutil.copy(f"{root}/tests/mobile/typing/{f}", d + "/tests/mobile/typing/" + f)
     for f, old, new in edits:
-        p = os.path.join(d, f)
-        s = open(p).read()
-        n = s.count(old)
-        if n != 1:
-            return name, "NOT APPLIED", f"old text found {n} times in {f}: {old[:60]!r}"
-        open(p, "w").write(s.replace(old, new, 1))
+        mutant.edit_file(os.path.join(d, f), old, new)
     if kind == "test":
         cmd = ["bash", "-c", '. scripts/roc-env.sh; exec "$0" test $ROC_LOWER packages/mobile/main.roc', roc]
     else:
         cmd = ["bash", "tests/mobile/typing/check.sh", roc]
-    r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=600)
-    out = r.stdout + r.stderr
     if kind == "test":
-        m = re.search(r"(\d+) failed", out)
-        killed = r.returncode != 0 and m is not None and int(m.group(1)) > 0 and "0 compiler errors" in out
-        why = "a test fails" if killed else out.strip().splitlines()[-1:] or ["no output"]
+        verdict, out = mutant.roc_test(cmd, 600, cwd=d)
     else:
-        killed = r.returncode != 0 and case + ".roc" in out
-        why = "the case fails" if killed else out.strip().splitlines()[-1:] or ["no output"]
+        code, out = mutant.run(cmd, 600, cwd=d)
+        verdict = mutant.TIMEOUT if code is None else mutant.PASSED if code == 0 else mutant.NO_RESULT
+        if code and re.search(r"^── ✗ .*packages/mobile/", out, re.M):
+            verdict = mutant.COMPILE
+        elif code and case + ".roc" in out:
+            verdict = mutant.FAILED
     shutil.rmtree(d, ignore_errors=True)
-    return name, "killed" if killed else "SURVIVED", why
+    return verdict, out
 
 
 def main():
@@ -257,16 +262,9 @@ def main():
         elif k == "--roc":
             roc = os.path.abspath(args.pop(0))
     roc = roc or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools/roc/roc"))
-    t0 = time.time()
-    bad = 0
-    with ThreadPoolExecutor(jobs) as pool:
-        for name, verdict, why in pool.map(lambda a: run_one(a[0], a[1], root, roc), enumerate(muts)):
-            if verdict != "killed":
-                bad += 1
-            print(f"{verdict:11} {name} | {why}", flush=True)
+    code = mutant.check("packages/mobile", muts, lambda m, start: run_one(m, start, root, roc), jobs=jobs, start=lambda m: (m[1], m[3]))
     shutil.rmtree(os.path.join(root, ".tmp/mobile-mutants"), ignore_errors=True)
-    print(f"mobile-mutants: {len(muts) - bad} of {len(muts)} killed in {time.time() - t0:.1f} s")
-    sys.exit(1 if bad else 0)
+    sys.exit(code)
 
 
 main()

@@ -1027,11 +1027,75 @@ impl Run {
                 while self.pump(until) {}
                 self.advance(ms as f64);
             }
+            #[cfg(feature = "spec")]
+            ("tape-play", 1) | ("tape-to", 2) => {
+                // `tape-to TURN`: the tape up to that turn. Then the page and the picture stand still.
+                let until = w.get(1).map(|n| n.parse::<usize>());
+                if matches!(until, Some(Err(_))) {
+                    return self.fail("usage: host tape-to TURN");
+                }
+                let until = until.and_then(Result::ok);
+                if crate::tape::with(|p| p.until = until).is_none() {
+                    return self.fail("no tape (BOINK_TAPE)");
+                }
+                // Frames of 16 ms until the tape is at its end, or for 10 s waits for something that
+                // does not come.
+                let state = || crate::tape::with(|p| (p.next, p.differs.is_empty())).unwrap_or_default();
+                let mut at = state();
+                let mut since = Instant::now();
+                let stands = || crate::tape::with(|p| p.stands()) == Some(true);
+                while at.1 && since.elapsed() < Duration::from_secs(10) && !stands() {
+                    self.pump(Instant::now() + Duration::from_millis(1));
+                    crate::media::spec_frame();
+                    self.advance(16.0);
+                    let now = state();
+                    if now != at {
+                        (at, since) = (now, Instant::now());
+                    } else if crate::tape::with(|p| p.ended()) == Some(true) {
+                        break;
+                    }
+                }
+                if let Some(turn) = until.filter(|_| !stands()) {
+                    let why = crate::tape::with(|p| p.why(turn)).flatten();
+                    return self.fail(&format!("tape-to {turn}: {}", why.unwrap_or("an answer of the tape has no call".into())));
+                }
+            }
+            #[cfg(feature = "spec")]
+            ("tape-turns", 2) => {
+                let Ok(turns) = w[1].parse::<usize>() else { return self.fail("usage: host tape-turns N") };
+                match crate::tape::with(|p| p.why(turns)) {
+                    None => return self.fail("no tape (BOINK_TAPE)"),
+                    Some(Some(why)) => return self.fail(&why),
+                    Some(None) => {}
+                }
+            }
+            // `tests/spec/asset/www/test-page.html` has these as scripts of its page: a load that
+            // waits, and files that `boink dev` finds changed.
+            #[cfg(feature = "spec")]
+            ("page-script", 2) => {
+                let Some(m) = crate::media::loaded() else { return self.fail("page-script: libboink_media is not loaded") };
+                let change = |taken: bool, paths: &str| (m.changed(paths) == taken).then_some(()).ok_or_else(|| format!("the change of {paths:?} is {}taken", if taken { "not " } else { "" }));
+                let done = match w[1].as_str() {
+                    "hold-files" | "release-files" => {
+                        m.hold(w[1] == "hold-files");
+                        Ok(())
+                    }
+                    "change-one" => change(true, "digits.txt"),
+                    "change-more" => change(true, "pics/four.png\ndigits.txt"),
+                    "change-for-nobody" => change(false, "digits.txt"),
+                    other => Err(format!("no page script {other}")),
+                };
+                if let Err(e) = done {
+                    return self.fail(&e);
+                }
+            }
             ("advance", 2) => {
                 let Ok(ms) = w[1].parse::<f64>() else { return self.fail("usage: advance MS") };
                 if !(0.0..=3_600_000.0).contains(&ms) {
                     return self.fail("advance: 0 to 3600000 ms");
                 }
+                #[cfg(feature = "spec")]
+                crate::media::spec_frame();
                 self.advance(ms);
             }
             ("motion", 2) if w[1] == "reduce" || w[1] == "no-preference" => {
@@ -1725,6 +1789,8 @@ pub fn run(path: &str, check: bool, args: &[String]) -> i32 {
     };
     let flags = src.lines().next().and_then(tokenize).filter(|t| t.w.len() == 2 && t.w[0] == "args").map(|t| t.w[1].clone()).unwrap_or_default();
     let flags = app_flags(&flags, args);
+    #[cfg(feature = "spec")]
+    let flags = crate::tape::flags().unwrap_or(flags);
     let mut stdout = std::io::stdout().lock();
     engine::init(check);
     // The virtual animation clock, at 0 (Q8): CSS transitions and animations move only

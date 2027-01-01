@@ -41,10 +41,14 @@ def header_line(path, names):
     name = os.path.basename(path)
     with open(path, encoding="utf-8") as f:
         body = "".join(l for l in f if not l.lstrip().startswith("#"))
-    platform, packages, pinned = None, [], False
+    platform, packages, others, pinned = None, [], set(), False
     for key, is_platform, url in ENTRY.findall(body):
         if key == "roc":
             pinned = True
+            continue
+        engine = re.fullmatch(r"https://github\.com/Karakatiza666/(rocconstein)/releases/download/([^/]+)/[^/]+", url)
+        if engine:
+            others.add(f"{engine.group(1)} {engine.group(2)}")
             continue
         if url not in names:
             sys.exit(f"release-notes: {name} names {url}, which is not a row of the manifest")
@@ -57,7 +61,8 @@ def header_line(path, names):
     if not pinned:
         sys.exit(f"release-notes: {name} has no roc entry (`roc: \"nightly-...\"`, the Roc pin)")
     pk = f", packages {natural(packages)}" if packages else ""
-    return f"- `{name}`: platform `{platform}`{pk}."
+    more = "".join(f", and packages of {other}" for other in sorted(others))
+    return f"- `{name}`: platform `{platform}`{pk}{more}."
 
 
 def notes(version, dist):
@@ -74,12 +79,13 @@ def notes(version, dist):
     if not base.endswith(suffix):
         sys.exit(f"release-notes: base_url {base!r} does not end with {suffix!r}")
     repo = base[: -len(suffix)]
-    bundles = [x["name"] for x in m["files"] if x.get("kind") not in ("tool", "editor") and not x["name"].endswith(".js")]
+    bundles = [x["name"] for x in m["files"] if x.get("kind") not in ("tool", "editor", "spec") and not x["name"].endswith(".js")]
     tools = [x for x in m["files"] if x.get("kind") == "tool"]
     if not tools:
         sys.exit(f"release-notes: {manifest_path} has no boink archive (a row of kind \"tool\"; scripts/release-platforms.sh makes them)")
     sums = [(x["sha256"], x["file"]) for x in tools]
     editors = [x["file"] for x in m["files"] if x.get("kind") == "editor"]
+    specs = [x["file"] for x in m["files"] if x.get("kind") == "spec"]
     urls = {x["url"]: x["name"] for x in m["files"] if "url" in x}
     # The halves that the Mac makes.
     for half in ("manifest-macos.json", "manifest-ios.json"):
@@ -115,8 +121,9 @@ def notes(version, dist):
         "A user takes two things: the URL of the platform bundle, in the app header (Roc downloads it), and the `boink` archive of their system. Nothing is copied into a project.",
         "",
         f"- Roc bundles (`NAME-HASH.tar.zst`): {names}.",
-        "- `roc-boink-runtime.js`: the browser runtime, with its add-ons `roc-boink-router.js` (the router), `roc-boink-pointer.js` (pointer capture, pointer lock, long press, the samples of a move) `roc-boink-stream.js` (HTTP transfers, `Http.open!`) `roc-boink-locks.js` (`io.exclusive!`), `roc-boink-gpu.js` (GPU compute, `core.GpuDevice` and `core.Gpu`), `roc-boink-game.js` (the frame loop of `core.Frame` and the GPU command list), `roc-boink-render.js` (drawing, `core.Render`, samplers and `Target` surfaces), `roc-boink-controls.js` (the keys and the pointer of a game, `core.Controls`) and `roc-boink-jobs.js` (`core.Worker`) (a hand-written page passes them as the mount option `addons: { router: () => import('./roc-boink-router.js'), pointer: () => import('./roc-boink-pointer.js'), stream: () => import('./roc-boink-stream.js'), locks: () => import('./roc-boink-locks.js'), gpu: () => import('./roc-boink-gpu.js'), jobs: () => import('./roc-boink-jobs.js'), game: () => import('./roc-boink-game.js'), render: () => import('./roc-boink-render.js'), controls: () => import('./roc-boink-controls.js') }`), with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
+        f"- `roc-boink-runtime.js`: the browser runtime, with its add-ons and the files that they load ([the list]({repo}/blob/{version}/docs/RELEASING.md#the-browser-files)), with `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-joy-LICENSE` and `licenses-joy-README.md`.",
         "- `boink` archives, one for each system (`bin/boink`, or `bin/boink.exe` on Windows; the sha256 are below): " + ", ".join(f"`{f}`" for _, f in sums) + ".",
+        *([f"- The spec stages of `boink test` (the web specs, and the spec hosts of Blitz, DVUI, macOS and Android): " + ", ".join(f"`{f}`" for f in specs) + " (boink downloads the ones it needs; you do not)."] if specs else []),
         *[f"- VS Code: `{f}` (`code --install-extension {f}`); it runs the boink of this release by default." for f in editors],
         "- iOS: the platform bundle `roc-boink-ios` (in `manifest-ios.json`, header `header-ios.roc`): unsigned libraries for the arm64 simulator and arm64 devices, and `ios/ios.sh`, which links an app. It needs a Mac with Xcode 26 or newer; `boink dev --host=ios app.roc` runs the app in the simulator.",
         f"- macOS (Apple silicon): the platform bundle `roc-boink-macos` (`NAME-HASH.tar.zst`, in `manifest-macos.json`). Apps run on macOS 15 or later; linking needs no Xcode and no Command Line Tools. `boink` for macOS is the aarch64-macos archive.",

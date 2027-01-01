@@ -18,6 +18,7 @@ case ${1-} in build) ;; *) exit 0 ;; esac
 echo build >> "$LOG"
 for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; esac; done
 printf 'program boink:core.GpuDevice.open!' > "$out"
+echo "0 errors and 0 warnings found in 1 ms"
 SH2
 chmod +x "$work/bin/roc"
 export LOG=$work/log

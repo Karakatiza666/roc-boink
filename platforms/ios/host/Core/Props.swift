@@ -22,7 +22,7 @@ public enum Prop: Equatable {
     /// A color: a palette token, or RGB.
     public enum Ink: Equatable {
         case token(String)
-        case rgb(Int)
+        case rgb(Int, alpha: Int = 255)
     }
 
     public struct PaletteEntry: Equatable {
@@ -50,7 +50,7 @@ public enum Prop: Equatable {
         case .ink(let k):
             switch k {
             case .token(let t): return .str(t)
-            case .rgb(let v): return .obj([("hex", .str("#" + hex6(v)))])
+            case .rgb(let v, let a): return .obj([("hex", .str("#" + hex6(v)))] + (a == 255 ? [] : [("alpha", .int(Int64(a)))]))
             }
         case .palette(let es):
             return .obj(es.map { ($0.token, .obj([("light", .str("#" + hex6($0.light))), ("dark", .str("#" + hex6($0.dark)))])) })
@@ -164,7 +164,20 @@ public enum Props {
         case "pose":
             try need(w.isEmpty || w.hasPrefix("pose "), "not a pose")
             return .word(w)
-        case "spacing": return .number(try number(w))
+        case "data-control":
+            let button = try number(w)
+            try need(button < 32, "not a virtual button")
+            return .number(button)
+        case "spacing", "radius": return .number(try number(w))
+        case "anchor":
+            try need(Wire.anchorWords.contains(w), "not an anchor")
+            return .word(w)
+        case "fill":
+            if Wire.color.contains(w) { return .ink(.token(w)) }
+            guard w.utf8.count == 9 else { return .ink(.rgb(try hexColor(w))) }
+            // The last two digits are the opacity.
+            let rgb = try hexColor(String(w.dropLast(2)))
+            return .ink(.rgb(rgb, alpha: try hexColor("#0000" + w.suffix(2))))
         case "padding":
             let parts = w.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
             try need(parts.count == 4, "padding is four numbers")

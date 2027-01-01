@@ -72,6 +72,7 @@ pub const Kind = enum(u8) {
     button,
     text_input,
     text_area,
+    code_editor,
     checkbox,
     slider,
     select,
@@ -132,6 +133,11 @@ pub const Kind = enum(u8) {
     animate,
 };
 
+/// The kinds that take typed text.
+pub fn isEntry(k: Kind) bool {
+    return k == .text_input or k == .text_area or k == .code_editor;
+}
+
 const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     .{ "window", .window },             .{ "column", .column },             .{ "row", .row },
     // A form is a column; the walk and the drivers find it by its tag (`formOf`).
@@ -156,7 +162,7 @@ const tag_kinds = std.StaticStringMap(Kind).initComptime(.{
     // Widgets 3.
                   .{ "tree_view", .tree_view },
     .{ "tree_row", .tree_row },         .{ "color_picker", .color_picker }, .{ "range", .range },
-    .{ "toggle", .toggle },             .{ "animate", .animate },
+    .{ "toggle", .toggle },             .{ "animate", .animate },           .{ "code_editor", .code_editor },
 });
 
 pub fn kindOfTag(tag: []const u8) Kind {
@@ -607,7 +613,7 @@ pub const Tree = struct {
 
     pub fn focusableKind(k: Kind) bool {
         return switch (k) {
-            .button, .text_input, .text_area, .checkbox, .slider, .select, .radio_group => true,
+            .button, .text_input, .text_area, .code_editor, .checkbox, .slider, .select, .radio_group => true,
             // Widgets 3.
             .toggle, .range, .color_picker, .tree_view => true,
             else => false,

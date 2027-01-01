@@ -265,15 +265,15 @@ fork! = |io|
 
 # A close while a long fork runs (or before it starts): its answer is refused either way. A
 # fork on another port runs meanwhile; after the close a new port forks with the right bytes.
-# The fork has 40 slow chunks: on the web a lane needs about 0.1 s for one, so the close comes
-# before its end there too.
+# A fork that ends before the close gives its answer. So it has 250 slow chunks, about 2 s on the
+# 16 lanes of a page: with 40 it ended first now and then on a loaded machine.
 close! : Io(Fan.Model) => Try({}, [Canceled])
 close! = |io|
 	match (Worker.open!(io, Fan.service, []), Worker.open!(io, Fan.service, [])) {
 		(Ok(a), Ok(b)) => {
 			io.run!(
 				|io2| {
-					r = shown(call!(io2, a, [253, 40]))
+					r = shown(call!(io2, a, [253, 250]))
 					io2.write!(|m| { ..m, note: r })
 					Ok({})
 				},

@@ -1,17 +1,24 @@
 import core.Encoder
 import core.GpuDevice
 import rbgpu.Rg
-import rbdraw.Pen
 import fx.Particles
 import Rec
 
 ## The cases of particles. The commands are the words of `core.Encoder`, which run.mjs
-## decodes as the hosts do; the buffers are those of the same calls on the CPU executor. Then
-## run.mjs draws the last particle buffer and reads pixels.
+## decodes as the hosts do. The buffers are those of the same calls on the CPU executor.
 ParticlesCases :: [].{}
 
 spray : U32, F32, F32, U32 -> Particles.Burst
-spray = |count, x, y, seed| { x, y, angle: -1.57, spread: 1.2, speed_min: 20, speed_max: 90, ttl_min: 0.6, ttl_max: 3, sprite: Pen.sprite_of({ cell: 0, size: 4 }), count, seed }
+spray = |count, x, y, seed| {
+	at: { x, y, z: 0 },
+	toward: { x: 0.2, y: -1, z: 0 },
+	spread: 1.2,
+	speed: { min: 20, max: 90 },
+	life: { min: 0.6, max: 3 },
+	style: seed % 2,
+	count,
+	seed,
+}
 
 # The same calls on any pen.
 drive = |fx0, pen0, steps, per_step| {
@@ -21,7 +28,7 @@ drive = |fx0, pen0, steps, per_step| {
 	while $i < steps {
 		(f1, p1) = $fx.emit($pen, spray(per_step, 50 + $i.to_f32(), 55, $i))
 		x = 20 + 3 * $i.to_f32()
-		f2 = f1.clear_mirrors().mirror_at({ x, y: 80, r: 8, vx: 90, vy: 0 }).mirror_at({ x: 60, y: 40, r: 12, vx: 0, vy: 0 })
+		f2 = f1.clear_mirrors().mirror_at({ x, y: 80, z: 0, r: 8, vx: 90, vy: 0, vz: 0 }).mirror_at({ x: 60, y: 40, z: 0, r: 12, vx: 0, vy: 0, vz: 0 })
 		(f3, p2) = f2.step(p1, 0.0166667)
 		$fx = f3
 		$pen = p2
@@ -52,27 +59,28 @@ case = |name, cfg, steps, per_step| {
 		},
 	)
 	compiled = Rg.compile(store, graph, Rg.default_limits, pipes) ?? crash "compile"
-	a = made.get(0) ?? crash "a"
-	b = made.get(1) ?? crash "b"
-	gpu = Particles.from(cfg, store, compiled, { a, b })
-	(fx, enc) = drive(gpu, Encoder.new({}), steps, per_step)
-	draw = fx.draw(Encoder.new({}), { target: 1, pipeline: 1, a: a.id, b: b.id })
+	(_, enc) = drive(Particles.from(cfg, store, compiled), Encoder.new({}), steps, per_step)
 	cpu0 = Particles.on_cpu(cfg) ?? crash "on_cpu"
 	(_, cpu) = drive(cpu0.fx, cpu0.cpu, steps, per_step)
 	ids = made.map(|m| m.id)
 	buffers = sizes.map_with_index(|len, i| "{\"id\":${(i + 1).to_str()},\"size\":${len.to_str()}}")
 	frame = "{\"list\":\"${Rec.hex(enc.bytes())}\",\"expect\":${Rec.contents(cpu, ids)}}"
-	extra = ",\"capacity\":${cfg.capacity.to_str()},\"draw\":\"${Rec.hex(draw.bytes())}\",\"drawSource\":\"${Rec.esc(Particles.source)}\""
-	Rec.case({ name: "particles ${name}", faults: cpu.faults().len(), kernels: graph.kernels, buffers, frames: [frame], extra })
+	Rec.case({ name: "particles ${name}", faults: cpu.faults().len(), kernels: graph.kernels, buffers, frames: [frame], extra: "" })
 }
 
 plain : Particles.Config
-plain = { ..Particles.config(256), bounds: { width: 100, height: 100 }, gravity: { x: 5, y: 60 }, drag: 0.4, radius: 1 }
+plain = {
+	..Particles.config(256, [{ ..Particles.style, bounce: 0.5 }, { ..Particles.style, gravity: 0.5, drag: 0.4, bounce: 0.2 }]),
+	space: Flat,
+	gravity: { x: 5, y: 60, z: 0 },
+	radius: 1,
+	walls: Walls({ low: { x: 0, y: 0, z: -5 }, high: { x: 100, y: 100, z: 5 } }),
+}
 
 expect {
 	dbg case("plain", plain, 1, 40)
 	dbg case("plain ring wrap", plain, 30, 25)
-	dbg case("contacts", { ..plain, collide: Bool.True, radius: 2 }, 3, 60)
-	dbg case("contacts 20 steps", { ..plain, capacity: 128, collide: Bool.True, radius: 2 }, 20, 6)
-	Bool.True
+	dbg case("contacts", { ..plain, contacts: Contacts({ stiffness: 0.2 }), radius: 2 }, 3, 60)
+	dbg case("contacts 20 steps", { ..plain, capacity: 128, contacts: Contacts({ stiffness: 0.2 }), radius: 2 }, 20, 6)
+	True
 }

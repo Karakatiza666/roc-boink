@@ -8,8 +8,12 @@
 # Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
 # Then the L3 app of tests/spec/specs/loads.scm: `Loaded` and `View.load` against a local server (tests/ios/loads_check.py).
 # Then the template app of tests/android/k3_tpl: loads in a `text` and beside one (tests/ios/k3_check.py).
+# Then the app of tests/android/websocket.py: `pf.WebSocket` against a server of the runner (tests/ios/websocket_check.py).
 # Job dev: `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
 # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
+# Job game: the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py); a commit message with
+# [only ios game] runs this job alone, and [only ios live] the job live.
+# The job `games` checks the sound of the app of `game`, then plays dots and cove of rocconstein in the simulator. It runs only with [only ios games], and then alone.
 name: ios
 on:
   push:
@@ -27,7 +31,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   replay:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 75  # two runtimes (about 22 min) and 12 app mutants (about 2.5 min each)
     steps:
@@ -71,7 +75,7 @@ jobs:
           path: out
           retention-days: 30
   live:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -202,6 +206,26 @@ jobs:
           codesign --force --sign - .tmp/ios/sim/k3.app
           xcrun simctl install booted .tmp/ios/sim/k3.app
           python3 -I tests/ios/k3_check.py dev.boink.k3 out/live/k3
+      - name: WebSocket in the simulator
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The app of tests/android/websocket.py, built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/socket_tpl examples/ios/socket
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/socket/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/socket.a examples/ios/socket/app.roc
+          for s in sim device; do scripts/ios.sh link $s .tmp/ios/socket.a .tmp/ios/$s/socket.app --bundle-id dev.boink.socket; done
+          # Only an app that opens a WebSocket has the client and the connections of the engine.
+          nm .tmp/ios/sim/socket.app/socket > .tmp/ios/socket.symbols
+          nm .tmp/ios/sim/Counter.app/Counter > .tmp/ios/counter.symbols
+          strings - .tmp/ios/sim/socket.app/socket >> .tmp/ios/socket.symbols
+          strings - .tmp/ios/sim/Counter.app/Counter >> .tmp/ios/counter.symbols
+          for part in BoinkSocket boink_engine_socket 'another task waits for this connection'; do
+            grep -qF "$part" .tmp/ios/socket.symbols || { echo "the app has no $part" >&2; exit 1; }
+            if grep -F "$part" .tmp/ios/counter.symbols; then echo "counter has $part" >&2; exit 1; fi
+          done
+          xcrun simctl install booted .tmp/ios/sim/socket.app
+          python3 -I tests/ios/websocket_check.py dev.boink.socket out/live/socket
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -209,7 +233,7 @@ jobs:
           path: out
           retention-days: 30
   dev:
-    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios game]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -240,3 +264,201 @@ jobs:
             .tmp/dev-ios-mac/times.txt
           include-hidden-files: true
           retention-days: 30
+  game:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ios]') && !contains(github.event.head_commit.message, '[only ios games]') && !contains(github.event.head_commit.message, '[only ios live]') }}
+    runs-on: macos-26  # it has more runners than macos-15, and Xcode 26.3 too
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mac
+      - name: link check
+        shell: bash
+        run: tests/ios/link_check.sh
+      - name: libraries, boink
+        id: libraries
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          xcodebuild -version
+          tools/zig/zig build -Dgpu ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+          ls -l zig-out/ios/lib/*
+      - name: live host
+        id: host
+        if: ${{ !cancelled() && steps.libraries.outcome == 'success' }}
+        shell: bash
+        run: |
+          mkdir -p .tmp/ios out
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+      # Pads, Shared and TextEngine are files of the macOS host too.
+      - name: macOS typecheck
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: scripts/macos.sh typecheck
+      - name: fingers
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p .tmp/ios
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: apps
+        id: apps
+        if: ${{ !cancelled() && steps.host.outcome == 'success' }}
+        shell: bash
+        run: |
+          tests/ios/twin.sh tests/macos/devices tests/ios/twin_devices
+          tests/ios/twin.sh tests/android/gpu_tpl tests/ios/twin_gpu
+          # The test font of macOS is a word, and iOS reads a real one.
+          cp /System/Library/Fonts/Supplemental/Arial.ttf tests/ios/twin_devices/assets/fake.font
+          app() { # NAME SOURCE [options]
+            local name=$1 src=$2
+            shift 2
+            zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$name.a $src/app.roc
+            for s in sim device; do scripts/ios.sh link $s .tmp/ios/$name.a .tmp/ios/$s/$name.app --bundle-id dev.boink.$name "$@"; done
+          }
+          app game tests/ios/game_tpl --assets tests/ios/game_tpl/assets --fullscreen
+          app devices tests/ios/twin_devices --assets tests/ios/twin_devices/assets
+          app gpu tests/ios/twin_gpu
+          app saves tests/ios/saves_tpl
+          app counter examples/ios/counter
+          for s in sim device; do
+            wc -c .tmp/ios/$s/*.app/{game,devices,gpu,saves,counter} 2>/dev/null
+            ls .tmp/ios/$s/*.app/licenses
+          done
+      # An app has only the libraries that it uses.
+      - name: libraries of the apps
+        if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
+        shell: bash
+        run: |
+          bad=0
+          has() { # APP LIBRARIES: the tables of libraries that the app defines
+            local got
+            got=$(nm .tmp/ios/$s/$1.app/$1 | sed -nE 's/^[0-9a-f]+ [A-TV-Z] _boink_(gpu|media|packs|audio|opus)_api$/\1/p' | sort -u | xargs)
+            [ "$got" = "$2" ] && echo "ok   $s: $1 has '$got'" || { echo "FAIL $s: $1 has '$got', not '$2'"; bad=1; }
+          }
+          sounds() { # APP yes|no: the app loads AVFAudio
+            local got=no
+            if otool -L .tmp/ios/$s/$1.app/$1 | grep AVFAudio; then got=yes; fi
+            [ $got = $2 ] && echo "ok   $s: $1 loads AVFAudio: $got" || { echo "FAIL $s: $1 loads AVFAudio: $got"; bad=1; }
+          }
+          for s in sim device; do
+            has game "audio gpu media opus packs"
+            has saves media
+            has counter ""
+            sounds game yes
+            sounds saves no
+            sounds counter no
+            [ "$(ls .tmp/ios/$s/counter.app/licenses)" = boink.md ] || { echo "FAIL $s: counter has licenses of libraries"; bad=1; }
+            if nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_'; then echo "FAIL $s: counter has code of a library"; bad=1; fi
+          done
+          exit $bad
+      - name: simulator
+        id: simulator
+        if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
+        shell: bash
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          for n in game devices gpu; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      # The reader of tapes on the shared tapes of tests/unit/tapes. The replay of a whole game is not here.
+      - name: check tapes
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: |
+          tools/zig/zig test-obj --test-no-exec -target aarch64-ios.17.0-simulator -lc -femit-bin=.tmp/ios/tapes.o --test-runner tests/ios/test_runner.zig \
+            --dep tapes -Mroot=hostlib/tape/tape.zig -Mtapes=tests/unit/tapes/tapes.zig
+          tools/zig/zig build-lib -OReleaseSafe -target aarch64-ios.17.0-simulator -femit-bin=.tmp/ios/libcompiler_rt.a tools/zig/lib/compiler_rt.zig
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator .tmp/ios/tapes.o .tmp/ios/libcompiler_rt.a -o .tmp/ios/tapes
+          xcrun simctl spawn booted "$PWD/.tmp/ios/tapes"
+      - name: check devices
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py devices out/devices .tmp/ios/fingers.dylib
+      - name: check game
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py game out/game .tmp/ios/fingers.dylib
+      - name: check gpu
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py gpu out/gpu
+      - name: check kill
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -I tests/ios/game_check.py kill out/kill
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ios-game
+          path: out
+          retention-days: 30
+  games:
+    if: ${{ contains(github.event.head_commit.message, '[only ios games]') }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: rocconstein at the commit of .rocconstein-version
+        run: scripts/fetch-rocconstein.sh
+      - uses: ./.github/actions/setup-mac
+      - name: libraries, boink
+        shell: bash
+        run: |
+          git -C .tmp/rocconstein log --oneline -1
+          tools/zig/zig build -Dgpu -Droc=tools/roc/roc boink plugin-host sound-tool ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+          mkdir -p .tmp/ios out
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: games
+        shell: bash
+        run: |
+          tests/ios/games.sh build .tmp/rocconstein dots cove
+          tests/ios/games.sh link dots cove
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/game.a tests/ios/game_tpl/app.roc
+          scripts/ios.sh link sim .tmp/ios/game.a .tmp/ios/sim/game.app --bundle-id dev.boink.game --assets tests/ios/game_tpl/assets --fullscreen
+          ls .tmp/ios/sim/{dots,cove}.app .tmp/ios/sim/dots.app/licenses
+      - name: simulator
+        id: simulator
+        shell: bash
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          for n in game dots cove; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      # The tone of the test game: what the device plays reaches the library of the test.
+      - name: check tone
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: python3 -Iu tests/ios/game_check.py tone out/tone .tmp/ios/fingers.dylib
+      - name: check dots
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py dots out/dots .tmp/ios/fingers.dylib
+      - name: check cove
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        shell: bash
+        run: perl -e 'alarm 900; exec @ARGV' python3 -Iu tests/ios/game_check.py cove out/cove .tmp/ios/fingers.dylib
+      # A crash of an app leaves its report here.
+      - name: crash reports
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p out
+          for f in ~/Library/Logs/DiagnosticReports/{dots,cove}*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-games
+          path: out
+          retention-days: 7

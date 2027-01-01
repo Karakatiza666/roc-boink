@@ -19,6 +19,7 @@
 //! The functions here read and edit source text only; main.zig `rocCmd` runs roc.
 
 const std = @import("std");
+const FileHash = @import("file_hash.zig").FileHash;
 
 /// The two lines boink adds (with `Ctx.Keep` when the app imports `Ctx`): the derived
 /// JSON codec saves the model, and `load` reads it back (core `Ctx.Keep`).
@@ -29,6 +30,13 @@ const mark = "# Added by boink dev (dev mode level 3): the model kept over a bui
 
 fn isIdent(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '_' or c == '!';
+}
+
+/// The first line of a value: `name = ...`.
+fn isValue(line: []const u8) bool {
+    var end: usize = 0;
+    while (end < line.len and isIdent(line[end])) end += 1;
+    return end > 0 and std.mem.startsWith(u8, line[end..], " =") and !std.mem.startsWith(u8, line[end..], " ==");
 }
 
 /// A top-level line that starts with the name `name` (a definition or its type).
@@ -156,18 +164,26 @@ const at_address = ".map_ok(|m| boink_at(m, fresh)) }\n" ++
 /// A hash of the type declarations of a module (a line that starts with an upper-case
 /// letter and has a `:`, with the lines below it that are indented more or close it) and
 /// of its imports: `Model` and the types it names. The same hash for all files that roc
-/// reads, the same codec verdict, so roc is not asked twice.
+/// reads, the same codec verdict, so roc is not asked twice. A value inside a type
+/// (`Yard :: [].{ .. }` holds a whole level) is left out, because it changes no codec.
 pub fn typesHash(h: anytype, src: []const u8) void {
     var declared_at: ?usize = null; // the indent of the declaration being read
+    var value_at: ?usize = null; // the indent of the value inside it being read
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| {
         const t = std.mem.trim(u8, l, " \t\r");
         if (t.len == 0 or t[0] == '#') continue;
         const indent = std.mem.indexOfNone(u8, l, " \t").?;
-        const inside = if (declared_at) |d| indent > d or (indent == d and std.mem.indexOfScalar(u8, "]})", t[0]) != null) else false;
+        const closes = std.mem.indexOfScalar(u8, "]})", t[0]) != null;
+        if (value_at) |v| if (indent > v or (indent == v and closes)) continue;
+        value_at = null;
+        const inside = if (declared_at) |d| indent > d or (indent == d and closes) else false;
         if (!inside) {
             declared_at = if (std.ascii.isUpper(t[0]) and std.mem.indexOfScalar(u8, t, ':') != null) indent else null;
             if (declared_at == null and !std.mem.startsWith(u8, t, "import ")) continue;
+        } else if (isValue(t)) {
+            value_at = indent;
+            continue;
         }
         h.update(t);
         h.update("\n");
@@ -244,6 +260,10 @@ pub fn verdict(a: std.mem.Allocator, report: []const u8, cwd: []const u8, app_ab
     return .{ .only = try std.mem.concat(a, u8, &.{ "no JSON codec for `", why, tail }) };
 }
 
+/// roc crashes only with the generated `keep`.
+pub const codec_crash = "roc crashes on the JSON codec of the model (roc-lang/roc#14511)";
+pub const codec_crash_line = "boink dev: the model is not kept over a build: " ++ codec_crash ++ ". It happens when a type with `encoder_for : _` and another place of the model have the same record. Fix: another record in one of them, or a `keep` of the app\n";
+
 /// The one terminal line for a model with no codec (printed once per type text).
 pub fn noCodecLine(a: std.mem.Allocator, reason: []const u8) ![]u8 {
     return std.mem.concat(a, u8, &.{ "boink dev: the model is not kept over a build: ", reason, ". Fix: `encoder_for : _` and `parser_for : _` in the type, or a `keep` of the app\n" });
@@ -299,6 +319,24 @@ test "defines finds a top-level name only" {
     try std.testing.expect(defines("x\nkeep = 1\n", "keep"));
     try std.testing.expect(defines("keep : Ctx.Keep(Model)\n", "keep"));
     try std.testing.expect(!defines("keeper = 1\n  keep = 2\n", "keep"));
+}
+
+test "typesHash: a value inside a type does not count, a type there does" {
+    const level = "Yard :: [].{\n\tKind := [Lamp, Crate({ hp : U32 })].{\n\t\tencoder_for : _\n\t}\n\n\tyard : Level(Kind)\n\tyard = {\n\t\tvar $p1 = Level.new({})\n\t\t$p1 = $p1.own(17, Thing.wall(1, 2, 3))\n\t}\n\n\tMore : U8\n}\n\nview = 1\n";
+    const same = [_][2][]const u8{ .{ "1, 2, 3", "1, 2, 4" }, .{ "own(17", "own(18" }, .{ "view = 1", "view = 2" }, .{ "\n\n\tyard :", "\n\n\n\tyard :" } };
+    const other = [_][2][]const u8{ .{ "hp : U32", "hp : U8" }, .{ "encoder_for : _", "parser_for : _" }, .{ "More : U8", "More : U16" }, .{ "yard : Level(Kind)", "yard : Level(More)" } };
+    for (same) |c| try std.testing.expectEqual(try hashWith(level, .{ "Yard", "Yard" }), try hashWith(level, c));
+    for (other) |c| try std.testing.expect(try hashWith(level, .{ "Yard", "Yard" }) != try hashWith(level, c));
+}
+
+/// The hash of `src` with the second text of `c` in place of the first.
+fn hashWith(src: []const u8, c: [2][]const u8) !u64 {
+    try std.testing.expect(std.mem.indexOf(u8, src, c[0]) != null);
+    const text = try std.mem.replaceOwned(u8, std.testing.allocator, src, c[0], c[1]);
+    defer std.testing.allocator.free(text);
+    var h = FileHash.init(0);
+    typesHash(&h, text);
+    return h.final();
 }
 
 test "keepAddress: the load of the generated lines takes the address of the fresh model" {

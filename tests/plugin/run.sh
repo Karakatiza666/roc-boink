@@ -14,6 +14,7 @@
 # | dep     | upper imports a package; a change there | the same tree reuses the runner; the change gives a second runner and the new output |
 # | stale   | a stored output with `<script module>`  | the same boink uses it (SCRIPT); another boink build makes a new runner and a new output |
 # | exe-boink | as exe, checked by another boink build | a second stored transform of the Exe plugin    |
+# | dead    | a stand-in roc that dies, or prints nothing, in `version` or in the build of the runner | an error that says it; no runner. When only the first build dies, the next one gives the runner |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
@@ -28,6 +29,19 @@
 # | spin    | tests/plugin/bad, `spin` in X.bad      | PLUGIN LIMIT (time, BOINK_PLUGIN_TIMEOUT_MS=1500) |
 # | memory  | tests/plugin/bad, `memory` in X.bad    | PLUGIN LIMIT (memory)                         |
 # | virt    | tests/plugin/virt: the virtual module Hello in place of Page.up | the wasm; .boink/app/Hello.boink from `load` |
+# | art     | tests/plugin/art beside upper: `A.nums`, art/yard, art/hall, a 20 MB file | the assets, the Roc modules (boink test); the warnings, also of a second run |
+# | art-again | the art copy again; then a change of one directory; then a removed directory | no hook runs; one batch runs; its asset goes |
+# | art-same | art with the plugin name `assets`; check, build and test with no change after a check | no batch runs, and no asset is written |
+# | art-dev | `emit --assets` as in `boink dev`; check; build; check of an app whose plugin asks for `Env.dev` | dev, dev, release, release |
+# | art-name | the plugin name `claims`            | an error that names it                        |
+# | art-roc | `b = 1 + "x"` in A.nums                | roc's error at A.nums:2 |
+# | art-bad | art/bad, which the plugin refuses; an asset path `../up.pack` | BAD ART at the file; PLUGIN PATH |
+# | art-clash | ArtYARD.roc, A.roc, assets/packs/yard.pack in the app | an error that names both |
+# | art-tool | the tool tests/plugin/art/up; `boink plugin pin`; then another hash | the asset in upper case; one run for each input; PLUGIN PIN, and the tool does not run |
+# | art-pack | the tool `boink-pack`; the check again; arguments that no encoder has | packed slices; no second run; PLUGIN TOOL |
+# | art-open | check; `emit --assets --stdin` with the text of one file | the new text in `.boink/app-open/`, and no change in the app |
+# | art-encode | check; `emit --assets` as in `boink dev`; that with a changed file; build; `emit --assets` | the runs of the encoder: one for each file, then 0, 1, 1, 0. `boink dev` takes the output of a check or a release, and a release takes none of `boink dev` |
+# | art-noplug | `boink check --no-plugins` of art    | the directory art is told |
 # | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell, md-boink and md-folder-report cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
 # | exe     | the Exe plugin tests/plugin/exe/banner, Page.up as Page.ex; `boink plugin pin` | the wasm; Page.roc.map names Page.ex; the banner line (so: HOME unset, cwd the staged dir) |
 # | exe-roc | as exe, `{n + "x"}` in Page.ex         | roc's error at Page.ex:13, through the Exe plugin's map |
@@ -286,6 +300,224 @@ elif ! grep -qF '<p id="hello">hello from virt</p>' "$out/virt/.boink/app/Hello.
 else
 	say "virt ok (the wasm, Hello from load)"
 fi
+
+# art: files and Roc modules from bytes (`emit`), and a Roc module from a claimed file.
+art_copy() { # CASE: the example with the plugin tests/plugin/art after upper
+	copy "$1"
+	mkdir -p "$out/$1/art/yard" "$out/$1/art/hall"
+	printf 'yard one ' > "$out/$1/art/yard/1.raw"
+	printf 'two' > "$out/$1/art/yard/2.raw"
+	: > "$out/$1/art/hall/empty.raw"
+	printf 'a = 1\nb = 2\nc = 3' > "$out/$1/A.nums"
+	printf 'a = 1' > "$out/$1/B.nums"
+	sed -i 's|^\tupper: "plugins/upper/main.roc",|&\n\tart: "../../../tests/plugin/art/main.roc",|; s|^import upper.Upper|&\nimport art.Art|; s|^\t\tBoinkPlugin.use(Upper.plugin, .*|&\n\t\tBoinkPlugin.use(Art.plugin, { prefix: "Art" }),|' "$out/$1/Build.roc"
+	sed -i 's/^import Page$/import Page\nimport A\nimport B\nimport ArtYARD\nimport ArtHALL\nimport ArtIndex/' "$out/$1/app.roc"
+	printf '\nexpect A.a + A.b + A.c + B.a == 7 and ArtYARD.path == "packs/yard.pack" and ArtYARD.size == 12 and ArtHALL.size == 0 and ArtIndex.names == "hall yard"\n' >> "$out/$1/app.roc"
+}
+apptest() { timeout 300 "$boink" test --roc="$roc" "$out/$1/app.roc" > "$out/$1.log" 2>&1; }
+art_copy art
+d=$out/art
+assets=$d/.boink/app/assets
+if ! apptest art; then
+	bad "art: boink test failed" art
+elif [ "$(cat "$assets/packs/yard.pack")" != "yard one two" ] || [ -s "$assets/packs/hall.pack" ]; then
+	bad "art: the assets are not the bytes of the files" art
+elif ! grep -qF "── ○ EMPTY ART ── $d/art/hall/empty.raw:1:1" "$out/art.log" || ! grep -qF "── ○ FEW NUMBERS ── $d/B.nums:1:1" "$out/art.log"; then
+	bad "art: the warnings are not at their files" art
+else
+	say "art ok"
+fi
+# art-again: the records of the batches say which hooks ran.
+records() { (cd "$d/.boink/app/plugins/art/emit" && stat -c '%n %Y.%y' -- *.batch join); }
+before=$(records)
+pack=$(stat -c %y "$assets/packs/yard.pack")
+if ! apptest art || [ "$(records)" != "$before" ] || [ "$(stat -c %y "$assets/packs/yard.pack")" != "$pack" ]; then
+	bad "art-again: a build with no change made a batch again" art
+elif ! grep -qF "EMPTY ART" "$out/art.log" || ! grep -qF "FEW NUMBERS" "$out/art.log"; then
+	bad "art-again: a stored output lost its warning" art
+else
+	# 20 MB with every byte value.
+	python3 -I -c 'import sys; open(sys.argv[1], "wb").write(bytes(range(256)) * 78125)' "$d/art/yard/2.raw"
+	sed -i 's/ArtYARD.size == 12/ArtYARD.size == 20000009/' "$d/app.roc"
+	if ! apptest art || [ "$(records | sort | comm -13 <(sort <<< "$before") - | wc -l)" != 1 ]; then
+		bad "art-again: a change of one directory did not make one batch again" art
+	elif ! cat "$d/art/yard/1.raw" "$d/art/yard/2.raw" | cmp -s - "$assets/packs/yard.pack"; then
+		bad "art-again: the 20 MB asset is not the bytes of the files" art
+	else
+		rm -r "$d/art/hall"
+		sed -i '/^import ArtHALL$/d; s/ArtHALL.size == 0/True/; s/"hall yard"/"yard"/' "$d/app.roc"
+		if ! apptest art || [ -e "$assets/packs/hall.pack" ] || [ -e "$d/.boink/app/ArtHALL.roc" ]; then
+			bad "art-again: the output of a removed directory stays" art
+		else
+			say "art-again ok"
+		fi
+	fi
+fi
+timeout 60 "$boink" check --roc="$roc" --no-plugins "$d/app.roc" > "$out/art-noplug.log" 2>&1
+expect art-noplug $? "$d/art: a plugin makes modules and assets from this directory"
+rm "$d/art/yard/2.raw" "$assets/packs/yard.pack"
+
+# named_copy CASE NAME: the art copy, where the plugin has the name NAME.
+named_copy() {
+	art_copy "$1"
+	rm -rf "${out:?}/$1-plugin"
+	cp -r tests/plugin/art "$out/$1-plugin"
+	sed -i "s|^\t\tname: \"art\",|\t\tname: \"$2\",|" "$out/$1-plugin/Art.roc"
+	sed -i "s|../../../tests/plugin/art/main.roc|../$1-plugin/main.roc|" "$out/$1/Build.roc"
+}
+
+# art-dev: a build does not take the files of `boink dev`, and a check takes both.
+art_copy art-dev
+d=$out/art-dev
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", kind: "" }|' "$d/Build.roc"
+sed -i 's/ArtYARD.size == 12/ArtYARD.size > 12/; s/ArtHALL.size == 0/ArtHALL.size > 0/' "$d/app.roc"
+kinds=
+for step in dev check build check; do
+	case $step in
+		dev) timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets > "$out/art-dev.log" 2>&1 ;;
+		*) $step art-dev ;;
+	esac
+	kinds+=" $(cut -c13- "$d/.boink/app/assets/packs/yard.pack")"
+done
+if [ "$kinds" != " dev dev release release" ]; then
+	bad "art-dev: the packs are of the builds$kinds" art-dev
+else
+	say "art-dev ok"
+fi
+
+# art-open: the text of an editor in place of a file. The app of the last build stays as it is.
+art_copy art-open
+d=$out/art-open
+yard() { cat "$d/.boink/$1/assets/packs/yard.pack"; }
+check art-open
+before=$(yard app; cat "$d/.boink/app/plugins/art/emit/sources")
+if ! printf 'THREE' | timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets --stdin art/yard/2.raw > "$out/art-open.log" 2>&1; then
+	bad "art-open: emit failed" art-open
+elif [ "$(yard app-open)" != "$(yard app | sed 's/two/THREE/')" ]; then
+	bad "art-open: the pack is $(yard app-open)" art-open
+elif [ "$before" != "$(yard app; cat "$d/.boink/app/plugins/art/emit/sources")" ] || [ "$(cat "$d/art/yard/2.raw")" != two ]; then
+	bad "art-open: a file of the app changed" art-open
+elif ! printf 'two' | timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets --stdin art/yard/2.raw > "$out/art-open.log" 2>&1 || [ "$(yard app-open)" != "$(yard app)" ]; then
+	bad "art-open: the second text is not there" art-open
+else
+	say "art-open ok"
+fi
+
+# art-same: the title of a stored warning is changed. A batch that runs again writes its record
+# again, and then the title is the old one.
+named_copy art-same assets
+d=$out/art-same
+if ! check art-same; then
+	bad "art-same: boink check failed" art-same
+else
+	emit=$d/.boink/app/plugins/assets/emit
+	sed -i 's/EMPTY ART/KEPT ART/' "$emit"/*.batch
+	same=1
+	times() { (cd "$d/.boink/app" && stat -c '%n %y' assets/packs/* plugins/assets/emit/*.batch plugins/assets/emit/join); }
+	before=$(times)
+	for command in check build apptest; do
+		if ! "$command" art-same || ! grep -qF "KEPT ART" "$emit"/*.batch || [ "$(times)" != "$before" ]; then
+			bad "art-same: $command with no change made a batch again" art-same
+			same=0
+		fi
+	done
+	[ $same = 0 ] || say "art-same ok"
+fi
+
+named_copy art-name claims
+check art-name
+expect art-name $? 'A plugin is named `claims`. That name is the name of a file'
+
+art_copy art-roc
+printf 'a = 1\nb = 1 + "x"\nc = 3' > "$out/art-roc/A.nums"
+check art-roc
+expect art-roc $? "$out/art-roc/A.nums:2:" 'b = 1 + "x"'
+
+art_copy art-bad
+mkdir "$out/art-bad/art/bad"
+printf 'x' > "$out/art-bad/art/bad/x.raw"
+check art-bad
+expect art-bad $? "── ● BAD ART ── $out/art-bad/art/bad/x.raw:1:1" 'The plugin `art` reports this.'
+mv "$out/art-bad/art/bad" "$out/art-bad/art/up"
+check art-bad
+expect art-bad $? "── ● PLUGIN PATH ── $out/art-bad/Build.roc:" "../up.pack"
+[ -e "$out/art-bad/.boink/app/up.pack" ] && bad "art-bad: an asset is outside of the assets" art-bad
+
+art_copy art-clash
+d=$out/art-clash
+mkdir -p "$d/assets/packs"
+for c in "ArtYARD.roc" "A.roc" "assets/packs/yard.pack"; do
+	printf 'x = 1\n' > "$d/$c"
+	if check art-clash || ! grep -qF "$d/$c" "$out/art-clash.log"; then
+		bad "art-clash: $c is not an error that names it" art-clash
+	fi
+	rm "$d/$c"
+done
+if check art-clash; then say "art-clash ok"; else bad "art-clash: the check fails with no clash" art-clash; fi
+
+# art-tool: a tool runs when Build.roc has its hash.
+art_copy art-tool
+d=$out/art-tool
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", tool: { name: "up", path: "../../../tests/plugin/art/up", sha256: "" } }|' "$d/Build.roc"
+check art-tool
+expect art-tool $? "── ● PLUGIN PIN ── $d/Build.roc:" "boink plugin pin"
+if [ -e "$d/runs" ]; then
+	bad "art-tool: a tool with no pin ran" art-tool
+elif ! "$boink" plugin pin "$d/app.roc" > "$out/art-tool.log" 2>&1 || ! apptest art-tool; then
+	bad "art-tool: boink failed after boink plugin pin" art-tool
+elif [ "$(cat "$d/.boink/app/assets/packs/yard.pack")" != "YARD ONE TWO" ] || [ "$(wc -l < "$d/runs")" != 3 ]; then
+	bad "art-tool: not one run of the tool for each file" art-tool
+else
+	printf 'yard 1 ' > "$d/art/yard/1.raw"
+	sed -i 's/ArtYARD.size == 12/ArtYARD.size == 10/' "$d/app.roc"
+	if ! apptest art-tool || [ "$(wc -l < "$d/runs")" != 4 ]; then
+		bad "art-tool: a change of one file did not run the tool once" art-tool
+	else
+		say "art-tool ok (one run for each input)"
+	fi
+fi
+
+# art-pack: the encoders of asset packs in the plugin runner. A slice starts with its kind (1: bytes).
+art_copy art-pack
+d=$out/art-pack
+ops=$d/.boink/plugin-ops
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", pack: ["bytes"] }|' "$d/Build.roc"
+if ! check art-pack || [ "$(od -An -tu1 -N1 "$d/.boink/app/assets/packs/yard.pack" | tr -d ' ')" != 1 ]; then
+	bad "art-pack: the assets are not packed slices" art-pack
+else
+	before=$(cd "$ops" && stat -c '%n %y' *)
+	if ! check art-pack || [ "$(cd "$ops" && stat -c '%n %y' *)" != "$before" ]; then
+		bad "art-pack: the second check encoded again" art-pack
+	else
+		sed -i 's|pack: \["bytes"\]|pack: ["zip"]|' "$d/Build.roc"
+		check art-pack
+		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "no encoder with these arguments"
+		sed -i 's|pack: \["zip"\]|pack: ["bytes", "v0"]|' "$d/Build.roc"
+		check art-pack
+		expect art-pack $? "── ● PLUGIN TOOL ── $d/Build.roc:" "zig build host boink plugin-host"
+	fi
+fi
+
+# art-encode: a picture that a check or a release has encoded is not encoded again for `boink dev`.
+art_copy art-encode
+d=$out/art-encode
+sed -i 's|{ prefix: "Art" }|{ prefix: "Art", pack: ["bytes"] }|' "$d/Build.roc"
+# The size of a slice is not that of its file.
+sed -i 's/ArtYARD.size == 12/ArtYARD.size > 0/; s/ArtHALL.size == 0/ArtHALL.size > 0/' "$d/app.roc"
+count=0 runs=
+for step in check dev change build dev; do
+	case $step in
+		check | build) $step art-encode ;;
+		*)
+			[ $step = change ] && printf 'another yard' > "$(ls "$d"/art/yard/*.raw | head -1)"
+			timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets > "$out/art-encode.log" 2>&1
+			;;
+	esac
+	files=$(ls "$d/.boink/plugin-ops" | wc -l)
+	runs+=" $((files - count))"
+	count=$files
+done
+if [ "$runs" = " $(ls "$d"/art/{yard,hall}/*.raw | wc -l) 0 1 1 0" ]; then say "art-encode ok"; else bad "art-encode: the encoder ran$runs times" art-encode; fi
 
 # exe: an Exe plugin (P12) next to the Roc plugin. Page.up is Page.ex, so the Exe plugin
 # makes the module Page. HOME is set here: the plugin fails when boink passes it on.
@@ -578,12 +810,34 @@ assert j["boink"] == open(sys.argv[2], encoding="utf-8").read()
 assert any(l[:1].isdigit() for l in j["map"].splitlines())
 PY
 
+# dead: with the good `version`, only the build of the runner is bad.
+copy dead
+for c in "version:kill -KILL \$\$:version\` gave no version (terminated with signal KILL" "version:exit 0:version\` gave no version (exited" \
+	"build:kill -KILL \$\$:(roc printed nothing, terminated with signal KILL" "build:exit 0:(roc printed nothing, exited"; do
+	sub=${c%%:*} c=${c#*:}
+	printf '#!/bin/sh\nif [ "$1" = %s ]; then %s; fi\nexec "%s" "$@"\n' "$sub" "${c%%:*}" "$(realpath "$roc")" > "$out/dead_roc.sh"
+	chmod +x "$out/dead_roc.sh"
+	timeout 60 "$boink" check --roc="$out/dead_roc.sh" "$out/dead/app.roc" > "$out/dead.log" 2>&1
+	expect dead $? "${c#*:}"
+	[ "$(runners dead)" = 0 ] || bad "dead: a runner after a dead $sub" dead
+done
+# Only the first build of the runner crashes.
+printf '#!/bin/sh\nif [ "$1" = build ] && mkdir "%s" 2>/dev/null; then kill -SEGV $$; fi\nexec "%s" "$@"\n' "$(realpath "$out")/dead-once" "$(realpath "$roc")" > "$out/dead_roc.sh"
+timeout 300 "$boink" check --roc="$out/dead_roc.sh" "$out/dead/app.roc" > "$out/dead.log" 2>&1
+code=$?
+if [ $code != 0 ] || [ "$(runners dead)" != 1 ] || ! grep -qF "boink: roc crashed, so boink runs it again with --no-cache. The crash: signal 11 (SIGSEGV)" "$out/dead.log"; then
+	bad "dead: no second build of the runner after a crash (exit $code)" dead
+else
+	say "dead ok (the build of the runner runs again after a crash)"
+fi
+
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).
 golden() { # NAME FILE
 	local g=tests/plugin/golden/$1
-	[ -n "${UPDATE_GOLDEN:-}" ] && cp "$2" "$g"
-	if diff -u "$g" "$2" > "$out/golden-$1.diff" 2>&1; then
+	scripts/drop-repeat.sh < "$2" > "$out/golden-$1.got"
+	[ -n "${UPDATE_GOLDEN:-}" ] && cp "$out/golden-$1.got" "$g"
+	if diff -u "$g" "$out/golden-$1.got" > "$out/golden-$1.diff" 2>&1; then
 		say "golden $1 ok"
 	else
 		say "golden $1: differs"

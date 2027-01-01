@@ -1,0 +1,11 @@
+test "Controls: switch"
+ok 1 expect-checked role switch "Wi-Fi" false
+ok 2 expect-visible text "Wi-Fi is off"
+ok 3 check label "Wi-Fi"
+ok 4 expect-checked role switch "Wi-Fi" true
+ok 5 expect-visible text "Wi-Fi is on"
+ok 6 click role switch "Wi-Fi"
+ok 7 expect-checked role switch "Wi-Fi" false
+ok 8 expect-visible text "Wi-Fi is off"
+ok 9 expect-law
+passed 9 of 9

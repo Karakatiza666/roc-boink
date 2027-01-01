@@ -584,6 +584,17 @@ impl Spec {
         Ok(())
     }
 
+    /// `host surface-png CANVAS PATH`: the pixels of the GPU surface of the canvas as a PNG
+    /// file. `screenshot` paints on the CPU, which leaves a GPU canvas empty.
+    fn surface_png(&mut self, canvas: &str, path: &str) -> Result<(), String> {
+        let n = self.resolve(&Loc { by: By::Css(canvas.into()), nth: None })?;
+        let name = ui::blitz().attr(n, "data-gpu").ok_or("the element has no data-gpu")?;
+        let (w, h, pixels) = crate::gpu_compute::read_surface(&name)?;
+        ui::write_png(path, &pixels, w, h)?;
+        eprintln!("[host] surface {name}: {path} ({w}x{h})");
+        Ok(())
+    }
+
     /// The one element a locator names (the native runner's `Dom.resolve`); its window
     /// becomes the current one.
     /// `host surface CANVAS SHOT PERCENT` (CSS selectors): the pixels of the GPU surface of the
@@ -1107,6 +1118,10 @@ impl Spec {
                     let [_, _, canvas, width, height, color] = w.as_slice() else { return Err("usage: host surface-center CANVAS WIDTH HEIGHT RRGGBBAA".into()) };
                     return self.surface_center(canvas, (num(width)?, num(height)?), color);
                 }
+                if w[1] == "surface-png" {
+                    let [_, _, canvas, path] = w.as_slice() else { return Err("usage: host surface-png CANVAS PATH".into()) };
+                    return self.surface_png(canvas, path);
+                }
                 // `host wheel-at CANVAS FX FY DY`: `wheel` over a fraction of the box, not its middle.
                 if w[1] == "wheel-at" {
                     let [_, _, canvas, fx, fy, dy] = w.as_slice() else { return Err("usage: host wheel-at CANVAS FX FY DY".into()) };
@@ -1606,6 +1621,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     engine::init(check);
     crate::anim::use_virtual();
     ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
+    let flags = crate::tape::flags().unwrap_or(flags);
     engine::start(&flags);
     // The task layer: the simulation with a `seed`; else real (the harness's mode), which a
     // first step `host real` starts itself (as the old `real` line: the same mode, so a spec

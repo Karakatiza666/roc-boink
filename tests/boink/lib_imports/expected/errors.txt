@@ -143,25 +143,7 @@ The value's type, which does not have a method named plus, is:
 Hint: The + operator calls a method named plus on the value preceding it,
 passing the value after the operator as the one argument.
 
-── ✗ type mismatch ────────────────────────────────── lib/functions/Fmt.roc:3:14
-
-This number is being used where a non-number type is needed.
-
-quote = |s| 1 + "[${s}]"
-            ^
-
-It gets that type from here:
-
-quote = |s| 1 + "[${s}]"
-            ^^^^^^^^^^^^
-
-Other code expects this to have the type:
-
-    Str
-
-Hint: Write the number in quotes to make it a Str, or convert it with .to_str().
-
-── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc
 ==== a prop of the component
 ── ○ COMPONENT PROP ── routes/Page.boink:5:35
 

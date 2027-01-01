@@ -1,0 +1,11 @@
+test "Controls: meter"
+ok 1 expect-attr role meter "Disk" "value" "40"
+ok 2 click role button "Fill the disk"
+ok 3 expect-attr role meter "Disk" "value" "70"
+ok 4 expect-attr role meter "Disk" "optimum" "10"
+ok 5 select-option role meter "Stars" "5"
+ok 6 expect-visible text "Stars: 5"
+ok 7 expect-attr role meter "Stars" "value" "5"
+ok 8 expect-attr role progressbar "Loading" "spinner" ""
+ok 9 expect-law
+passed 9 of 9

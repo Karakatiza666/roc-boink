@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Frame
+import core.Lens
+import rocco.Kit
+import Dots
+
+Model : { kit : K, audio : [Off, Locked, Running], shown : Str }
+
+K : Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+
+status : Kit(w, a, ev, c) -> Str
+status = |k|
+	match k.status {
+		Loading(_) => "loading"
+		Ready => if (k.fault != "") k.fault else "ready"
+		Failed(why) => "failed: ${why}"
+	}
+
+# `audio` is no part of the kit, so a frame does not refresh the page for it: the button `show` reads it.
+heard : [Off, Locked, Running] -> Str
+heard = |s|
+	match s {
+		Off => "off"
+		Locked => "locked"
+		Running => "running"
+	}
+
+# Where the ship is, in thirds of the field, and what it shot.
+seen : K -> Str
+seen = |k| {
+	w = k.world()
+	ship = w.ships.fold("no ship", |_, _, s| if (s.x > 640) "right" else if (s.x < 320) "left" else "middle")
+	"${ship}, ${if (w.shots.fold(0.U64, |n, _, _| n + 1) > 0) "shots" else "no shots"}"
+}
+</script>
+
+<script public lang="roc">
+kit_of : Lens(Model, Kit(Dots.W, Dots.Act, Dots.Ev, Dots.Cue))
+kit_of = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
+
+whole : Lens(Model, Model)
+whole = Lens.new(|m| m, |m, f| f(m))
+</script>
+
+<overlay width={Fixed(960)} height={Fixed(540)} padding={All(8)}>
+	<gpu-surface id="dots" name="dots" width={Fill} height={Fill} />
+	<box anchor={TopLeading} fill={Rgba(128, 128, 128, 128)}>
+		<hstack spacing={8}>
+			<text id="status">{status(kit)}</text>
+			<text id="shown">{shown}</text>
+			<button onclick={|_| shown = "${seen(kit)}, audio ${heard(audio)}"}>show</button>
+		</hstack>
+	</box>
+	{#if kit.status == Ready and Dots.menu_open(kit)}
+		<button anchor={Bottom} onclick={|_, ctx| Frame.tell!(ctx, "play")}>play</button>
+	{/if}
+</overlay>

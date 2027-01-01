@@ -29,6 +29,7 @@
 set -u
 boink=$1 roc=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
 rm -rf "$work"; mkdir -p "$work"
 work=$(cd "$work" && pwd)
 fail=0
@@ -224,6 +225,21 @@ for c in err_shell_mount err_shell_noapp err_path err_clash err_clash_404 err_cl
   [ ! -e "$work/$c/dist" ] || bad "$c: a site was written after an error"
   compare "$c" "$work/$c/dist"
 done
+
+# A checkout with no packs.decode.wasm (`zig build host` makes it): only an app that opens assets needs it.
+cp -r "$here/unrouted" "$work/unbuilt"
+mkdir -p "$work/checkout/platforms/web"
+cp -r "$root/platforms/web/main.roc" "$root/platforms/web/www" "$work/checkout/platforms/web/"
+rm -f "$work/checkout/platforms/web/www/"*.wasm
+touch "$work/checkout/platforms/web/www/"{audio.mixer,audio.decode,audio.opus,packs.heights}.wasm
+sed -i 's|platform "[^"]*"|platform "../checkout/platforms/web/main.roc"|' "$work/unbuilt/app.roc"
+site unbuilt one.wasm
+grep -q '^exit 0$' "$work/unbuilt.log" || { cat "$work/unbuilt.log"; bad "unbuilt: an app with no assets got no site"; }
+rm -rf "$work/unbuilt/dist"
+printf 'boink:core.Asset.open!' > "$work/assets.wasm"
+site unbuilt assets.wasm
+grep -q '^exit 1$' "$work/unbuilt.log" && grep -q 'WEB HOST' "$work/unbuilt.log" && grep -q "$work/checkout/platforms/web/www/packs.decode.wasm" "$work/unbuilt.log" && grep -q 'zig build host' "$work/unbuilt.log" || { cat "$work/unbuilt.log"; bad "unbuilt: the missing decoder of packs is not told"; }
+[ ! -e "$work/unbuilt/dist" ] || bad "unbuilt: a site was written with no decoder of packs"
 
 # An app that is not a web app has no site.
 mkdir -p "$work/dvui" && printf 'app [main] {\n\tpf: platform "../../../../platforms/dvui/main.roc",\n}\n' > "$work/dvui/app.roc"

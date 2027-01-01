@@ -42,7 +42,8 @@
 #       patched Blitz sources), host-deps (every dependency of the host, dist profile:
 #       scripts/cargo-deps.sh, so no cold build of the host is one job), host (the dist
 #       profile), crt (scripts/blitz.sh crt-files: the C runtime files), boink.
-#       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
+#       No STEP: all of them. STEP spec-host (not one of them) is the release's Blitz spec host
+#       (scripts/release-spec.sh). When all of them do not fit one 600 s job (a cold target
 #       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk (scripts/ci.sh
 #       blitz-release-smoke does).
 #       The hosts of the platform bundle's other targets (scripts/release-platforms.sh, REL3
@@ -131,7 +132,7 @@ CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.
 # host-deps: every dependency of the host with the same options (scripts/cargo-deps.sh), so a
 # cold build is two jobs (CI7: 102 s, then 143 s for the host crate's fat LTO; 263 s in one).
 BUILD_STEPS="sources host-deps host crt boink"
-DIST_RUSTFLAGS=$(printf '%s' "--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037')
+DIST_RUSTFLAGS=$(dist_rustflags "$ROOT")
 dist_cargo() { # [--deps] cargo build options...
 	local deps=()
 	[ "${1:-}" != --deps ] || { deps=("$ROOT/scripts/cargo-deps.sh"); shift; }
@@ -160,6 +161,9 @@ build_step() { # step
 		;;
 	crt) cap scripts/blitz.sh crt-files >&2 ;;
 	boink) boink_dist ;;
+	# Not one of BUILD_STEPS (the SDK has no spec host): scripts/ci.sh builds it before the
+	# steps that run `zig build release`, which then finds it built (scripts/release-spec.sh).
+	spec-host) CARGO_ENCODED_RUSTFLAGS=$DIST_RUSTFLAGS cap env CARGO="$CARGO" scripts/blitz.sh spec-host dist >&2 ;;
 	cross-deps:*) cross_target_of "${1#*:}" > /dev/null && dist_cross cross-deps "${1#*:}" ;;
 	cross:*)
 		local t=${1#*:} rt
@@ -324,6 +328,12 @@ sdk() {
 	done
 	chmod -R u+w "$stage/$PF/targets/x64glibc"
 	strip_archive "$stage/$PF/targets/x64glibc"
+	# The media libraries, where `boink build` takes them from (zig/boink/src/media.zig).
+	tools/zig/zig build media-libs || exit 1
+	mkdir -p "$stage/$PF/media/x64glibc"
+	cp zig-out/media/x86_64-linux/libboink_{media,packs,audio,opus}.so "$stage/$PF/media/x64glibc/" || exit 1
+	cp hostlib/media/PACKS-LICENSES.md hostlib/media/AUDIO-LICENSES.md "$stage/$PF/media/" || exit 1
+	cp hostlib/opus/LICENSE.md "$stage/$PF/media/OPUS-LICENSE.md" || exit 1
 	cp examples/blitz/counter_l3/counter.roc examples/blitz/todos_l3/todos.roc examples/blitz/todos_l3/todos.css examples/blitz/todos_l3/tw.css examples/blitz/windows_l3/windows.roc "$stage/examples/blitz/"
 	# The SDK keeps these examples side by side in examples/blitz/ (one level up from their folders here).
 	sed -i 's#"\.\./\.\./\.\./#"../../#' "$stage"/examples/blitz/{counter,todos,windows}.roc

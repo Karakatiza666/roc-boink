@@ -44,6 +44,7 @@ const std = @import("std");
 const app_pathm = @import("app_path.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
+const limitm = @import("limit.zig");
 const Allocator = std.mem.Allocator;
 const analyze = @import("lsp_analyze.zig");
 const importsm = @import("imports.zig");
@@ -125,13 +126,13 @@ fn worker(gpa: Allocator, io: Io) !u8 {
 const Ran = struct { stdout: []u8, stderr: []u8 = "", term: ?std.process.Child.Term, timed_out: bool };
 
 /// Run `argv` (in `cwd`, with `env` when it is not null), give it `input` on stdin, and
-/// read its stdout until it ends or `timeout_ms` pass; past that it is killed.
+/// read its stdout until it ends or `timeout_ms` pass. Then it is killed, with its children.
 fn runChild(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64) !Ran {
     return runChildEnv(a, io, argv, cwd, input, timeout_ms, null);
 }
 
 fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8, input: ?[]const u8, timeout_ms: i64, env: ?*const std.process.Environ.Map) !Ran {
-    var child = try std.process.spawn(io, .{
+    var child = try limitm.spawn(io, .{ .name = "boink" }, .{
         .argv = argv,
         .environ_map = env,
         .cwd = if (cwd) |c| .{ .path = c } else .inherit,
@@ -150,7 +151,7 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
     mr.init(a, io, mr_buf.toStreams(), &.{ child.stdout.?, child.stderr.? });
     // The kill first: on Windows `deinit` waits for the reads of a live program (after the time limit).
     defer {
-        child.kill(io);
+        limitm.kill(io, &child);
         mr.deinit();
     }
     var timed_out = false;
@@ -162,7 +163,7 @@ fn runChildEnv(a: Allocator, io: Io, argv: []const []const u8, cwd: ?[]const u8,
         else => return e,
     }
     if (timed_out) return .{ .stdout = "", .term = null, .timed_out = true };
-    const term = child.wait(io) catch null;
+    const term = limitm.wait(io, &child) catch null;
     const stdout = try mr.toOwnedSlice(0);
     const stderr = try mr.toOwnedSlice(1);
     // `boink check` prints roc's report on both streams.
@@ -840,8 +841,10 @@ const Server = struct {
 
     /// The plugin's output of a run that gave a module: `d`'s last good pair.
     fn keepLast(s: *Server, a: Allocator, d: *Document, r: ClaimedRun) void {
-        const Out = struct { boink: []const u8, map: []const u8, module: []const u8 };
+        const Out = struct { boink: []const u8, kind: []const u8 = "boink", map: []const u8, module: []const u8 };
         const o = std.json.parseFromSliceLeaky(Out, a, r.out, .{}) catch return;
+        // Hover and definition analyze a template. The plugin gave a Roc module.
+        if (!std.mem.eql(u8, o.kind, "boink")) return d.setLast(s.gpa, null);
         const text = s.gpa.dupe(u8, r.text) catch return;
         const boink = s.gpa.dupe(u8, o.boink) catch return;
         const map = s.gpa.dupe(u8, o.map) catch return;
@@ -893,13 +896,13 @@ const Server = struct {
             if (!gop.found_existing) gop.value_ptr.* = .empty;
             gop.value_ptr.append(a, fd) catch {};
         }
-        if (c.status.len > 0 and diags.len == 0) {
-            // No report to show (roc missing, time limit): say so on the app file.
+        if (c.status.len > 0) {
+            // No full report (roc missing or dead, time limit): say so on the app file.
             const app = app_pathm.of(a, s.io, c.app_dir) orelse app_pathm.name;
             const abs = std.fs.path.resolve(a, &.{ c.app_dir, app }) catch c.app_dir;
-            var l: std.ArrayList(FileDiag) = .empty;
-            l.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
-            by.put(a, abs, l) catch {};
+            if (by.getOrPutValue(a, abs, .empty)) |of_app| {
+                of_app.value_ptr.append(a, .{ .file = app, .line = 1, .col = 1, .len = 0, .severity = 1, .title = "BOINK CHECK", .body = c.status }) catch {};
+            } else |_| {}
         }
         // Clear what the last check of this directory published.
         if (s.check_uris.fetchRemove(c.app_dir)) |kv| {
@@ -1113,7 +1116,9 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
         argv.append(a, app) catch {};
         if (runChild(a, io, argv.items, app_dir, null, cfg.check_timeout_ms)) |ran| {
             report = ran.stdout;
-            if (ran.timed_out) status = std.fmt.allocPrint(a, "`boink check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+            if (ran.timed_out) {
+                status = std.fmt.allocPrint(a, "`boink check {s}` gave no report in {d} ms: stopped.", .{ app, cfg.check_timeout_ms }) catch "";
+            } else status = checkFailure(a, ran, app) catch "";
         } else |e| {
             status = std.fmt.allocPrint(a, "cannot run `{s} check`: {s}", .{ cfg.boink, @errorName(e) }) catch "";
         }
@@ -1125,6 +1130,13 @@ fn checkTask(io: Io, gpa: Allocator, cfg: Config, app_dir: []const u8, inbox: *I
     } });
 }
 
+/// Why the output of a `boink check` is no full report: it or roc died. "" for a full one.
+fn checkFailure(a: Allocator, ran: Ran, app: []const u8) ![]const u8 {
+    const code: ?u8 = if (ran.term) |t| (if (t == .exited) t.exited else null) else null;
+    const has_end = std.mem.indexOf(u8, ran.stdout, "boink: roc stopped before") == null;
+    if (code) |c| if (c == 0 or (c <= 2 and has_end and (try reportDiagnostics(a, ran.stdout)).len > 0)) return "";
+    return std.fmt.allocPrint(a, "`boink check {s}` did not come to its end, so there can be more errors.\n{s}", .{ app, std.mem.trim(u8, ran.stderr, " \r\n") });
+}
 // ---- roc's report (through `boink check`) as diagnostics ----
 
 pub const FileDiag = struct {
@@ -1294,6 +1306,8 @@ pub fn serve(gpa: Allocator, io: Io, cfg: Config, input: *Io.Reader, output: *Io
         if (eof and wait == null and s.running.count() == 0 and s.claimed_runs == 0) break :loop 1;
         if (eof and wait == null) wait = 50 * std.time.ns_per_ms; // a check still runs
     };
+    // After `exit` nobody reads the report of a check that still runs.
+    if (!eof) limitm.end(io);
     if (cfg.await_reader or eof) reader.await(io);
     for (s.checks.items) |*f| f.await(io);
     s.deinit();

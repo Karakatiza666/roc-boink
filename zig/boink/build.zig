@@ -2,7 +2,8 @@ const std = @import("std");
 
 // The one build of boink (BK1). The root build.zig and every script that builds boink use it:
 //   zig build              boink into zig-out/bin/boink
-//   zig build test         unit tests (scanner, markup, script scan)
+//   zig build test         unit tests (scanner, markup, script scan); -Dtest-filter=<text> runs
+//                          only the tests whose name holds the text
 //   zig build specs-tool   tests/blitz/dev/specs.zig (the markup module) into zig-out/bin/specs-tool
 // Options: -Dtarget, -Dcpu, -Doptimize (default ReleaseSafe), -Dstrip, -Dsrc=<dir> (main.zig
 // from another copy of src/, for the mutants of scripts/dev-blitz.sh).
@@ -24,7 +25,8 @@ pub fn build(b: *std.Build) void {
     addModules(b, mod, "../../", version);
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
-    const unit = b.addTest(.{ .root_module = mod });
+    const test_filter = b.option([]const u8, "test-filter", "Run only the unit tests whose name holds this text");
+    const unit = b.addTest(.{ .root_module = mod, .filters = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{} });
     const unit_run = b.addRunArtifact(unit);
     // The test of the CSP hash in docs/RECIPES.md reads that file.
     unit_run.addFileInput(b.path("../../docs/RECIPES.md"));
@@ -57,11 +59,14 @@ pub fn addModules(b: *std.Build, m: *std.Build.Module, root: []const u8, version
         .{ "macos_boink", "packages/macos/boink.zon" },
         .{ "mobile_boink", "packages/mobile/boink.zon" },
         .{ "urls", "hostlib/urls.zig" },
+        // What `libboink_packs` of this checkout reads (media.zig).
+        .{ "pack_formats", "hostlib/pack/formats.zig" },
         // The names a page refuses, and the tables of the printer's rules (statichtml.zig; tests).
         .{ "names", "hostlib/engine/names.zig" },
         .{ "names_table", "hostlib/test/names.txt" },
         .{ "markup_table", "hostlib/test/markup.txt" },
         .{ "static_table", "hostlib/test/static.txt" },
+        .{ "sound_pins", "hostlib/opus/pins.zon" },
         .{ "default_icons", "assets/icons/default_icons.zig" },
     };
     for (modules) |e| m.addAnonymousImport(e[0], .{ .root_source_file = b.path(b.fmt("{s}{s}", .{ root, e[1] })) });
