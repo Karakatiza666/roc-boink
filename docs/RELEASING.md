@@ -179,6 +179,14 @@ The capped jobs need `systemd-run` (package `systemd`, which Debian and Ubuntu i
 
 `scripts/release-platforms.sh build` runs each host build as its own capped job (`scripts/job.sh heavy --peak`) and stops at the first failure. `scripts/release-platforms.sh steps` prints the commands, to run them one by one.
 
+### A crash of the Roc compiler
+
+| Where roc crashed | What to do |
+| --- | --- |
+| `roc check` and `roc build` in `release.sh`, `release-apps.sh` and `release-spec.sh` | Nothing. They run again, the last time with one job, and the log has each crash |
+| The smoke tests on the target runners (`dvui-target-smoke.sh`, `blitz-target-smoke.sh`, `boink-tool-smoke.sh`, `release-dvui.sh mac-check`) | Start the job again |
+| `roc bundle` and `roc deps` | Start the script or the job again |
+
 ## 1. Date the CHANGELOG
 
 Set the version in every file that holds it, and date the CHANGELOG.
