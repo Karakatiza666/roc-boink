@@ -7,8 +7,9 @@
 # | quick         | PyYAML, the tree-sitter CLI                                    |
 # | phone         | NDK 27.2, SDK 36, JDK 21, swiftc                               |
 # | macos-tools   | nothing (the macOS apps on the Linux test host)                |
-# | boink         | nothing                                                        |
-# | web, web-*    | the headless shell with its sandbox                            |
+# | boink         | the esbuild of site/ (js_package)                              |
+# | web, web-*    | the headless shell with its sandbox; web-more: the esbuild     |
+# |               | of site/ (js-bundle)                                           |
 # | dvui          | Xvfb, the Vulkan loader                                        |
 # | blitz         | Rust                                                           |
 # | blitz-windows | Rust, bubblewrap, weston, lavapipe, AT-SPI                     |
@@ -109,6 +110,10 @@ jobs:
       - name: Libraries of the headless shell
         if: ${{ startsWith(matrix.group, 'web') || matrix.group == 'quick' }}
         run: tools/playwright/node_modules/.bin/playwright install-deps chromium
+      # tests/boink/js_package/run.sh fails without it, and scripts/js-bundle.sh skips a part and passes.
+      - name: esbuild, for a component file that imports a package
+        if: ${{ matrix.group == 'boink' || matrix.group == 'web-more' }}
+        run: cd site && npm ci --ignore-scripts --no-audit --no-fund
       # editors/tree-sitter-boink/test/run.sh: 0.27.2 makes the committed src/, 0.27.3 does not.
       - name: tree-sitter CLI
         if: ${{ matrix.group == 'quick' }}
