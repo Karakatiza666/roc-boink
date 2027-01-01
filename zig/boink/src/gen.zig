@@ -8335,7 +8335,8 @@ pub const Gen = struct {
     }
 
     /// The pattern of `cs` with each binder that `keep` does not name turned into `_`
-    /// (`{ x }` into `{ x: _ }`, `as x` into `as _x`), copied with its map.
+    /// (`{ x }` into `{ x: _ }`, `{ k: x }` into `{ k: _ }`), or taken out where Roc takes no `_`
+    /// (`p as x` into `p`, `..x` into `..`), copied with its map.
     fn patternWith(g: *Gen, b: *Buf, pat: parse.Expr, keep: []const lex.Use) E!void {
         const toks = pat.toks;
         var last = pat.span.start;
@@ -8346,13 +8347,13 @@ pub const Gen = struct {
             if (j > 0 and toks[j - 1].kind == .dot) continue;
             if (j + 1 < toks.len and toks[j + 1].kind == .colon) continue;
             if (useIn(keep, name)) continue;
-            try b.copy(g.a, g.src, last, t.start, true);
-            const after_as = j > 0 and isWord(g.src, toks[j - 1], "as");
-            if (after_as) {
-                try b.f(g.a, "_{s}", .{name});
-            } else if (inRecord(toks, j)) {
-                try b.f(g.a, "{s}: _", .{name});
-            } else try b.s(g.a, "_");
+            const after_as = j > 1 and isWord(g.src, toks[j - 1], "as");
+            try b.copy(g.a, g.src, last, if (after_as) toks[j - 2].end else t.start, true);
+            const before: ?lex.Kind = if (j > 0) toks[j - 1].kind else null;
+            if (!after_as and before != .dotdot) {
+                if (before != .colon and inRecord(toks, j)) try b.f(g.a, "{s}: ", .{name});
+                try b.s(g.a, "_");
+            }
             last = t.end;
         }
         try b.copy(g.a, g.src, last, pat.span.end, true);

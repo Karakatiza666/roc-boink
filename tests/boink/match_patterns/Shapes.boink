@@ -1,0 +1,38 @@
+<script lang="roc">
+# The names that a pattern gives a payload: a field with another name, `as`, and the rest of a record.
+Shape : [Dot({ kind : Str, size : U64 }), Box(Str, { kind : Str }), Group({ kind : [Flat, Deep({ kind : Str })] }), Empty]
+
+Model : { shapes : List(Shape), one : Shape }
+
+init! : Str, _ => Model
+init! = |_, _| { shapes: [Dot({ kind: "red", size: 2 }), Box("b", { kind: "big" })], one: Empty }
+</script>
+
+<main>
+	<button id="dot" onclick={|_| one = Dot({ kind: "red", size: 2 })}>dot</button>
+	<button id="box" onclick={|_| one = Box("b", { kind: "big" })}>box</button>
+	<button id="group" onclick={|_| one = Group({ kind: Deep({ kind: "far" }) })}>group</button>
+	{#match one}
+		{:case Dot({ kind: color, ..rest })}
+			<p>{color} {rest.size}</p>
+		{:case Box(label, { kind: height }) as whole}
+			<p>{label} {height} {Str.inspect(whole)}</p>
+		{:case Group({ kind: Deep({ kind: depth }) as inner })}
+			<p>{depth} {Str.inspect(inner)}</p>
+		{:case _}
+			<p>none</p>
+	{/match}
+	{#each shapes as shape (Str.inspect(shape))}
+		<div>
+			{#match shape}
+				{:case Dot({ kind: k, .. }) | Box(_, { kind: k })}
+					<i>{k}</i>
+				{:case _}
+					<i>-</i>
+			{/match}
+		</div>
+	{/each}
+	{#each [{ kind: "x", id: 1.U64 }] as { kind: letter, id: number } (number)}
+		<b>{letter}{number}</b>
+	{/each}
+</main>

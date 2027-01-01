@@ -91,6 +91,7 @@ The package `rocco` is not part of this release. It moves to [rocconstein](https
 
 ### Fixed
 
+- Templates: a pattern of `{:case}` or `{#each}` can give a payload field another name (`{:case A({ kind: k })}`), name a whole value (`{:case A(_) as a}`) and name the rest of a record (`{ kind, ..rest }`). Before, boink wrote a wrong pattern (`{ kind: k: _ }`), and roc told a syntax error in the generated code.
 - `boink dev` builds after an edit, a new file or a deleted file in each local package and platform that the app uses. Before, it did not see a package with no template, such as one with `Theme.roc` only, or a new template of a package.
 - `boink dev` keeps a model with a core `Form`, when the draft and the issue code have `encoder_for` and `parser_for`. A form that is read back is not sending and checks nothing. Before, each build said `no JSON codec`. A release build has the same size.
 - `boink dev`: a reload at another address shows that page also with `Routes.Model` inside a record of the app. Before, the kept page came back.

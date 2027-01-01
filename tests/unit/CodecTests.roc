@@ -222,3 +222,24 @@ expect {
 	c = Codec.msgpack({}).map(Celsius.from_tenths, Celsius.tenths_of)
 	c.decode([]).is_err()
 }
+
+# No name of a payload field meets the name of its tag: the tag is a key of its own in JSON, and the first
+# item of an array in MessagePack.
+Mark : [A({ kind : Str, tag : Str, type : Str, value : Str }), B({ kind : [A({ kind : U64 }), C] }), C]
+Marks : { arbitrary_field : List(Mark), kind : Str }
+
+marks : Marks
+marks = { arbitrary_field: [A({ kind: "B", tag: "C", type: "A", value: "v" }), B({ kind: A({ kind: 3 }) }), B({ kind: C }), C], kind: "A" }
+
+expect {
+	c : Codec(Marks)
+	c = Codec.json({})
+	json = "{\"arbitrary_field\":[{\"A\":{\"kind\":\"B\",\"tag\":\"C\",\"type\":\"A\",\"value\":\"v\"}},{\"B\":{\"kind\":{\"A\":{\"kind\":3}}}},{\"B\":{\"kind\":\"C\"}},\"C\"],\"kind\":\"A\"}"
+	c.encode(marks) == Ok(json.to_utf8()) and c.decode(json.to_utf8()) == Ok(marks)
+}
+
+expect {
+	c : Codec(Marks)
+	c = Codec.msgpack({})
+	c.decode(c.encode(marks) ?? []) == Ok(marks)
+}
