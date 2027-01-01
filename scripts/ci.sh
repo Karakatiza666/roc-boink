@@ -968,7 +968,7 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped boink-build bash -c 'bash tests/ci/boink_build_test.sh && bash tests/ci/gate_fixes_test.sh && bash tests/ci/roc_cache_test.sh && bash tests/ci/oom_count_test.sh && bash tests/release/roc_again_test.sh'
-capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/ci-steps-check.py --self-test $ZIG" "python3 -I scripts/ci-steps-check.py $ZIG" "python3 -I tests/mutant_test.py --roc $ROC --zig $ZIG" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "bash scripts/no-node-check.sh"
+capped_jobs package-toml "python3 -I scripts/package-toml.py --self-test" "python3 -I scripts/package-toml.py" "python3 -I scripts/check-mutants.py" "python3 -I scripts/ci-steps-check.py --self-test $ZIG" "python3 -I scripts/ci-steps-check.py $ZIG" "python3 -I tests/mutant_test.py --roc $ROC --zig $ZIG" "python3 -I scripts/roc-hazards.py --self-test" "python3 -I scripts/roc-hazards.py" "python3 -I scripts/io-kinds.py --self-test" "python3 -I scripts/io-kinds.py" "bash scripts/no-node-check.sh"
 capped tutorial env ROC="$ROC" scripts/tutorial-check.sh web
 capped tutorial-desktop env ROC="$ROC" scripts/tutorial-check.sh blitz
 capped tutorial-dvui env ROC="$ROC" scripts/tutorial-check.sh dvui
