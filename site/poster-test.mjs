@@ -114,6 +114,17 @@ const measureCurrent = () => {
   };
 };
 
+// The largest empty space between the parts of a page of the docs: the poster, the document, and the
+// links to the previous and the next page. From 800px the list of pages is beside them and must not
+// push them apart; below that it is one of the parts.
+const maxGap = 40;
+const measureGap = () => {
+  const list = document.getElementById('pages');
+  if (!list) return 0;
+  const parts = [...list.parentElement.children].filter((e) => e !== list || innerWidth < 800).map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0);
+  return Math.max(...parts.slice(1).map((r, i) => Math.round(r.top - parts[i].bottom)));
+};
+
 let faults = 0;
 for (const url of pages) {
   await page.goto(`http://127.0.0.1:${port}/roc-boink/${url}`);
@@ -125,6 +136,11 @@ for (const url of pages) {
     if (m.past > -margin || m.below > 0 || m.above > 0) {
       faults++;
       console.error(`poster-test: ${url} "${m.title}" at ${width}: right edge ${m.past}px, baseline ${m.below}px below, top ${m.above}px above`);
+    }
+    const gap = await page.evaluate(measureGap);
+    if (gap > maxGap) {
+      faults++;
+      console.error(`poster-test: ${url} at ${width}: ${gap}px of empty space between two parts of the page`);
     }
     const c = await page.evaluate(measureCurrent);
     if (c && (c.lines > 1 || c.past > 0 || c.covered || c.jump)) {
