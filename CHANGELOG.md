@@ -46,7 +46,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - `boink ide listen` and `boink ide ask`: a program asks the IDE that has a folder open, over the same kind of Unix socket as `boink ask`. The IDE of rocconstein uses it for the edits of a language model
 - DVUI: a file read or a process no longer waits behind a child process that runs as long as the app, when both start in one turn.
 - `boink dev`: a saved texture reaches the running game in 0.1 to 0.7 s, on DVUI too. Only the changed layers are encoded, with the quick effort. When a plugin refuses a source, the app goes on, and the next good save needs neither a build nor a page load.
-- `Live.areas`: a map of the package `areas` in a `.rocl` file reaches the running game with no build, also on DVUI, and the game makes only the changed parts again (`Show.repaint_ground_in`). Moved points and other numbers of `level`, `flat`, `cut` and `raise` take no compiler. A level, a table or a map with a fault costs no build: the game keeps the last good one, and `boink dev` names the line.
+- `Live.areas`: a map of the package `areas` in a `.rocl` file reaches the running game with no build, also on DVUI, and the game makes only the changed parts again (`Show.repaint_ground_in`). Moved points and other numbers of `hill`, `level`, `flat`, `cut` and `raise` take no compiler. A level, a table or a map with a fault costs no build: the game keeps the last good one, and `boink dev` names the line.
 - `boink dev`: a save of an editor made with boink no longer starts a build when the disk is slow, a `boink check` that runs beside it hides no change of a value, and a wrong value names the file that has it
 - `boink dev` reads a file again that an editor has emptied and not yet written, before it builds or tells a fault. A file that stays empty counts after 200 ms.
 - The encoders of asset packs stop with a message when the package `gltf` of rocconstein and the plugin host come from different releases. Before, such a pair could make textures with wrong colours.
@@ -57,8 +57,9 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A crash of an item in a prefab of another `.rocl` file is told at that file.
 - Plugins: `emit` and `join` can give `values`, such as the numbers of a picture from a text file. When only a value changes, `boink dev` runs no build, and the running app gets the bytes with `DevMode.watch_value!`, or a game with `Live.values`. It takes about 0.1 s on the web, Blitz and DVUI. A changed `key`, such as a new name, is a build, and `boink dev` says why. A release has no code for it.
 - Plugins: `Env.dev` says that a build is one of `boink dev`. After `boink dev`, `boink build` makes the assets of plugins again, so a release has the small files of the encoders.
+- `boink emit --app=app.roc --assets` makes the files of the plugins with no build. With `--stdin FILE` an editor gives the text of one source file that is not saved. The files then go into `.boink/app-open/`, and the app stays as it is.
 - `boink dev` on Blitz: a change in `assets/`, or in the sources of a plugin, runs no build when no module changed, as on DVUI, and the tasks that watch the files get them.
-- `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). `boink dev` counts these repeats in its log. When only one job passed, the next 20 builds of the app start with one job, and another roc starts again with parallel jobs.
+- `boink`: when roc crashes in a build, boink runs it again without its cache, then with one job (roc-lang/roc #14541). The line that tells a repeat has the last words of roc, with no directory in them. `boink dev` counts these repeats in its log. When only one job passed, the next 20 builds of the app start with one job, and another roc starts again with parallel jobs.
 - `boink` stops roc at a limit of memory (8 GB or three quarters of the RAM, but not below 3 GB) or time (20 minutes, and 300 s for a build of `boink dev`), with a message that says what it stopped and why. Before, a constant with a loop that does not end could fill the memory of the computer. `BOINK_ROC_MEMORY_MB`, `BOINK_ROC_SECONDS` and `BOINK_DEV_SECONDS` set other limits.
 - `boink roc check app.roc` runs roc with any arguments in these limits, for a program that starts roc.
 - When `boink` ends or stops a build, roc, the plugins and their child processes end too, also when they ignore the signal.
@@ -93,6 +94,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Fixed
 
+- Web: a `dbg` or `echo!` line of a turn of a game is on the console in that turn. Before, it waited for the next change of the page, so a paused game showed no line.
 - Android, iOS, macOS and DVUI: the workgroup memory of a compute shader starts at zero, as WGSL says and as in browsers. Before, a kernel that counts on it could give wrong results there, such as the radix sort of `gpu-prims`. Large workgroup memory costs time on phones: 4 ms for 1024 workgroups with 6 KB each on a Pixel 8 Pro.
 - `rocl check` after a crash of the compiler runs `check --no-cache` again, and no longer reads `check` as the name of a shorthand.
 - `rocl check`, `eval` and `fmt` give an error with its reason when the compiler dies, prints nothing or stops after a part of its output. Before, a check could end with `0 errors`. A compiler that cannot run is an error of `check` too.

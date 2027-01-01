@@ -21,7 +21,10 @@ if (typeof WorkerGlobalScope === 'function' && globalThis.name === WORKER) decod
 
 // ---------------------------------------------------------------- the page
 
-const waiting = [];
+const here = import.meta.url;
+// A single web file has no files beside it.
+const site = /^https?:.*\.js$/.test(here);
+const waiting = new Set();
 const workers = new Set();
 // The compiled files, by name.
 const modules = {};
@@ -35,34 +38,32 @@ export const tiles = (bytes, first, count, signal) => ask({ bytes, first, count 
 
 // Makes the decoders ready for a load that comes soon.
 export function warm() {
-  const here = import.meta.url;
-  if (!/^https?:.*\.js$/.test(here)) return;
-  modules.decode ??= compile(here.replace(/js$/, 'decode.wasm'), 'decode');
-  modules.decode.catch(() => {});
+  if (!site) return;
+  load('decode').catch(() => {});
   while (workers.size < MOST_WORKERS) rest(start());
 }
 
 function ask(what, signal) {
-  const here = import.meta.url;
-  if (!/^https?:.*\.js$/.test(here)) return Promise.reject([3, 'packed: not in a single web file']);
+  if (!site) return Promise.reject([3, 'packed: not in a single web file']);
   const file = what.bytes[0] === HEIGHTS ? 'heights' : 'decode';
-  modules[file] ??= compile(here.replace(/js$/, `${file}.wasm`), file);
+  load(file);
   return new Promise((done, fail) => {
     const job = { file, what, done, fail };
-    waiting.push(job);
+    waiting.add(job);
     // A worker that has the slice goes on, and nobody reads its answer.
     signal?.addEventListener('abort', () => {
-      const at = waiting.indexOf(job);
-      if (at >= 0) waiting.splice(at, 1);
+      waiting.delete(job);
       fail([2]);
     }, { once: true });
     next();
   });
 }
 
-async function compile(url, file) {
+const load = (file) => (modules[file] ??= compile(file));
+
+async function compile(file) {
   try {
-    const got = await fetch(url);
+    const got = await fetch(here.replace(/js$/, `${file}.wasm`));
     if (!got.ok) throw new Error(`packs.${file}.wasm: status ${got.status}`);
     return await WebAssembly.compile(await got.arrayBuffer());
   } catch (e) {
@@ -74,12 +75,13 @@ async function compile(url, file) {
 
 // Gives the slices that wait to free workers.
 function next() {
-  while (waiting.length) {
+  for (const job of waiting) {
     const free = [...workers].find((w) => !w.job) ?? (workers.size < MOST_WORKERS && start());
     if (!free) return;
     clearTimeout(free.timer);
-    free.job = waiting.shift();
-    give(free, free.job);
+    waiting.delete(job);
+    free.job = job;
+    give(free, job);
   }
 }
 
@@ -95,11 +97,14 @@ async function give(w, job) {
 }
 
 function start() {
-  const w = { worker: new Worker(import.meta.url, { type: 'module', name: WORKER }), job: null, timer: 0 };
+  const w = { worker: new Worker(here, { type: 'module', name: WORKER }), job: null, timer: 0 };
   workers.add(w);
   w.worker.onmessage = ({ data: { status, out } }) => {
     const { done, fail } = w.job;
-    if (status === 2) tellOlder(w.job.file);
+    if (status === 2 && !told) {
+      told = true;
+      console.error(`boink: packs.${w.job.file}.wasm is older than the pack. Run \`zig build host\`, then build the app again.`);
+    }
     if (status) fail(ANSWERS[status]);
     else done(out);
     rest(w);
@@ -114,14 +119,8 @@ function start() {
   return w;
 }
 
-let toldOlder = false;
-
-// One line for the first slice that the decoders are too old for.
-function tellOlder(file) {
-  if (toldOlder) return;
-  toldOlder = true;
-  console.error(`boink: cannot load a pack: packs.${file}.wasm is of an older build than the pack. Build the decoders again (\`zig build host\`) and then the app.`);
-}
+// Whether the console has the line about old decoders.
+let told = false;
 
 // The codes of `decode` in hostlib/pack/wasm.zig.
 const ANSWERS = { 1: [9, 'packed: the bytes are damaged, or the slice has another size'], 2: [3, 'packed: this app is older than the pack'], 3: [8] };

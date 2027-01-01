@@ -54,7 +54,7 @@ jobs:
           - group: web-addons
             steps: worker-web,web-addons-device,web-addons-asset,web-addons-audio,web-addons-text,web-addons-saves,tape
           - group: web-gpu
-            steps: gpu-web,spec-web-gpu-1,spec-web-gpu-2,spec-web-gpu-3,spec-web-gpu-4,spec-web-gpu-5
+            steps: gpu-web,spec-web-gpu-1,spec-web-gpu-2,spec-web-gpu-3,spec-web-gpu-4,spec-web-gpu-5,spec-web-gpu-15
           - group: web-gpu-frames
             steps: spec-web-gpu-6,spec-web-gpu-7,spec-web-gpu-8,spec-web-gpu-9,spec-web-gpu-10
           - group: web-gpu-mandelbrot

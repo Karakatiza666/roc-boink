@@ -2,6 +2,7 @@
 # What only a page shows of a game: input, sound and hidden tabs, in headless Chromium.
 # - game_input_web.mjs: each kind of input through to the game of game_input_app.roc,
 # - game_rebind_web.mjs: a rebinding that survives a reload (game_rebind_app.roc),
+# - game_lines_web.mjs: the `dbg` lines of turns that change nothing (game_lines_app.roc),
 # - game_audio_web.mjs: the sound of examples/dots of the engine.
 # Usage: tests/e2e/game_run.sh [minutes of music]. The engine checkout is .tmp/rocconstein
 # (scripts/fetch-rocconstein.sh). Needs `zig build host boink`. Work files: a new folder of each run in
@@ -23,7 +24,7 @@ dots=
 trap 'rm -rf "$work" ${dots:+"$dots"}' EXIT
 dots=$(mktemp -d "$engine/.tmp/game-e2e-dots.XXXXXX")
 
-for app in input rebind; do
+for app in input rebind lines; do
 	scripts/roc-build-app.sh "$roc" speed "tests/e2e/game_${app}_app.roc" "$work/$app.wasm"
 done
 # A copy of the game at the same depth, so that the build leaves the engine checkout as it is.
@@ -35,5 +36,6 @@ grep -q '^0 errors and ' <<< "$out" || { echo "$out" >&2; echo "game: examples/d
 bad=0
 timeout 300 "$node" tests/e2e/game_input_web.mjs platforms/web/www "$work/input.wasm" || bad=1
 timeout 100 "$node" tests/e2e/game_rebind_web.mjs platforms/web/www "$work/rebind.wasm" || bad=1
+timeout 100 "$node" tests/e2e/game_lines_web.mjs platforms/web/www "$work/lines.wasm" || bad=1
 timeout "$(awk "BEGIN { print int($minutes * 60) + 120 }")" "$node" tests/e2e/game_audio_web.mjs "$dots/dist" "$minutes" || bad=1
 exit $bad

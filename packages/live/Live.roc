@@ -429,6 +429,7 @@ form_of = |kind, numbers| {
 		("outline", _) => Ok(Outline(points(numbers)))
 		("line", [width, .. as rest]) => Ok(Line(points(rest), width))
 		("circle", [x, z, radius]) => Ok(Circle(x, z, radius))
+		("hill", [x, z, radius, high]) => Ok(Hill(x, z, radius, high))
 		_ => Err("no form `${kind}`")
 	}
 }
@@ -818,9 +819,16 @@ expect {
 		and height("cut:2").is_err() and height("dig:2:3").is_err() and height("cut:x:3").is_err()
 }
 
+# A hill with other numbers.
+expect {
+	map = Areas.new({ side: 64, below: Soil.Grass }).add([Areas.hill({ x: 20, z: 20, radius: 5, height: 1 }).at_line(7)]).build()
+	shapes_of("7 hill 0 0 - 20 30 5 -3".to_utf8()).map_ok(|list| map.reshaped(list).map_ok(|b| b.heights().at(|_, _| 1, 20, 30)) ?? 99) == Ok(-2)
+}
+
 # `Live.land` calls `changed` with a box around the samples that differ and with the new heights there, those of the
-# cache beside them, and `Pending` where no cell is. The same heights again call nothing.
-LandW : { ground : Ground, sim : Sim(Inline), calls : List({ boxes : List(Live.Part), inside : Try(F32, [Pending, Empty]), beside : Try(F32, [Pending, Empty]), far : Try(F32, [Pending, Empty]) }) }
+# cache beside them, and `Pending` where no cell is. The same heights again call nothing. The other cells keep their
+# colliders.
+LandW : { zone : Zone, ground : Ground, sim : Sim(Inline), calls : List({ boxes : List(Live.Part), inside : Try(F32, [Pending, Empty]), beside : Try(F32, [Pending, Empty]), far : Try(F32, [Pending, Empty]) }) }
 
 land_ground : Game.Lens(LandW, Ground, b, c)
 land_ground = |w, b, f| {
@@ -832,6 +840,28 @@ land_sim : Game.Lens(LandW, Sim(Inline), b, c)
 land_sim = |w, b, f| {
 	(a, c) = f(w.sim, b)
 	({ ..w, sim: a }, c)
+}
+
+land_zone : Game.Lens(LandW, Zone, b, c)
+land_zone = |w, b, f| {
+	(a, c) = f(w.zone, b)
+	({ ..w, zone: a }, c)
+}
+
+land_rules : Game.Spec(LandW, {}, Zone.Change, [Nothing], Cells)
+land_rules = {
+	step_ns: 16666667,
+	max_steps: 1,
+	events: 16,
+	cues: { room: 1, window: 0 },
+	stores: [],
+	phases: [
+		Zone.phase("cells", land_zone, |w| w.zone, |_| [{ x: 16, z: 16 }], |x, cell| x.here(cell), |change| change),
+		Ground.phase("ground", land_ground, land_sim, |w| w.zone, |x| x),
+		Game.on("events", |g, _, _| g),
+	],
+	huds: [],
+	merge: |_, late| late,
 }
 
 flat_land : Lane.Maker(Terrain.Scratch)
@@ -854,8 +884,9 @@ expect {
 	# The sample at (10, 5) m is 3 m high.
 	at = 4 * (5 * 33 + 10)
 	raised = [0.U64, 1, 2, 3].fold(old, |d, k| d.set(at + k, (3.F32).to_bits().shr_zf_wrap(k.to_u8_wrap() * 8).to_u8_wrap()) ?? [])
-	start : LandW
-	start = { ground: Ground.new({}), sim: Sim.start(Phys.config(32), Inline.new([])) ?? crash "the CPU world refuses the config", calls: [] }
+	begun : LandW
+	begun = { zone, ground: Ground.new({}), sim: Sim.start({ ..Phys.config(32), geometry_cap: 32 }, Inline.new([])) ?? crash "the CPU world refuses the config", calls: [] }
+	start = List.repeat({}, 6).fold(Game.start(land_rules, begun), |state, _| Game.one(land_rules, state, {}, cells).0).user
 	made : Live.Land(LandW)
 	made = Live.land({
 		ground: land_ground,
@@ -865,4 +896,5 @@ expect {
 	after = (made.take)(start, cells, [{ cell, data: raised }])
 	after.calls == [{ boxes: [{ min: { x: 9, z: 4 }, max: { x: 11, z: 6 } }], inside: Ok(3), beside: Ok(2), far: Err(Pending) }]
 		and (made.take)(start, cells, [{ cell, data: old }]).calls.is_empty()
+		and start.ground.count() > 1 and after.ground.count() == start.ground.count() - 1
 }

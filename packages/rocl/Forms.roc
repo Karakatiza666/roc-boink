@@ -13,7 +13,8 @@ Forms :: [].{
 	## `(x, z)`. `at` and `len` are those of the brackets.
 	Point : { x : Arg, z : Arg, at : U64, len : U64 }
 
-	Shape : [Outline(List(Point)), Line(Arg, List(Point)), Circle(Arg, Arg, Arg)]
+	## `Hill({ x, z, radius, height })` has no kind, so `kind` of its form is empty.
+	Shape : [Outline(List(Point)), Line(Arg, List(Point)), Circle(Arg, Arg, Arg), Hill({ x : Arg, z : Arg, radius : Arg, height : Arg })]
 
 	## One item of the map. `item`: its number in `Doc.items`. `kind`: its first argument, as the
 	## text has it. `round` and `soft`: those of its last call, if there is one. `does`: its last call of
@@ -53,7 +54,7 @@ Forms :: [].{
 		}
 	}
 
-	## All areas of the map that the file writes as a call of `Areas.outline`, `line` or `circle`.
+	## All areas of the map that the file writes as a call of `Areas.outline`, `line`, `circle` or `hill`.
 	read : Doc -> List(Form)
 	read = |doc| {
 		name = match map_name(doc) {
@@ -85,6 +86,7 @@ Forms :: [].{
 			Outline(list) => list
 			Line(_, list) => list
 			Circle(_, _, _) => []
+			Hill(_) => []
 		}
 
 	## All numbers of a form, without `round` and `soft`.
@@ -95,6 +97,7 @@ Forms :: [].{
 			Outline(list) => of_points(list)
 			Line(width, list) => [width].concat(of_points(list))
 			Circle(x, z, radius) => [x, z, radius]
+			Hill({ x, z, radius, height }) => [x, z, radius, height]
 		}
 	}
 
@@ -164,6 +167,7 @@ Forms :: [].{
 					Outline(_) => "outline"
 					Line(_, _) => "line"
 					Circle(_, _, _) => "circle"
+					Hill(_) => "hill"
 				}
 				heights = numbers_of(f).map(|d| "${d.call}:${word(d.size)}:${word(d.bank)}")
 				Str.join_with([f.line.to_str(), kind, number(f.round), number(f.soft), if (heights.is_empty()) "-" else Str.join_with(heights, ",")].concat(args(f.shape).map(word)), " ")
@@ -211,6 +215,7 @@ hole = |shape| {
 		Outline(list) => span(list)
 		Line(width, list) => [one(width)].concat(span(list))
 		Circle(x, z, radius) => [one(x), one(z), one(radius)]
+		Hill({ x, z, radius, height }) => [one(x), one(z), one(radius), one(height)]
 	}
 }
 
@@ -233,6 +238,7 @@ is_sound = |shape| {
 	at = |p| (value_of(p.x), value_of(p.z))
 	match shape {
 		Circle(_, _, radius) => value_of(radius) > 0
+		Hill({ radius, .. }) => value_of(radius) > 0
 		Line(width, list) => value_of(width) > 0 and list.len() >= 2
 		Outline(list) => {
 			n = list.len()
@@ -297,6 +303,10 @@ form = |doc, item, index, once| {
 		("outline", [_, list]) => Outline(points_of(src, list)?)
 		("line", [_, width, list]) => Line(arg_of(src, width), points_of(src, list)?)
 		("circle", [_, x, z, radius]) => Circle(arg_of(src, x), arg_of(src, z), arg_of(src, radius))
+		("hill", [record]) => {
+			of = |name| field(src, record, name).map_err(|_| NoForm)
+			Hill({ x: of("x")?, z: of("z")?, radius: of("radius")?, height: of("height")? })
+		}
 		_ => return Err(NoForm)
 	}
 	last = |name|
@@ -316,7 +326,7 @@ form = |doc, item, index, once| {
 			_ => []
 		}
 	does = last_of([("level", "at"), ("flat", "by")]).concat(last_of([("cut", "depth"), ("raise", "height")]))
-	Ok({ item: index, line: item.line, kind: arg_of(src, kind) |> text_of(doc), shape, round: last("round"), soft: last("soft"), does, is_once: once })
+	Ok({ item: index, line: item.line, kind: if (first.name == "hill") "" else arg_of(src, kind) |> text_of(doc), shape, round: last("round"), soft: last("soft"), does, is_once: once })
 }
 
 # The value of a field in the record `{ name: value, .. }`.
@@ -463,6 +473,16 @@ expect {
 		and first(pond("deep", "2")) == Ok("6 outline 2 0 cut:2:3 6 30 15 27.5 19 36")
 		and key(pond("2.1", "2")) == key(pond("3", "9")) and key(pond("2.1", "2")).is_ok()
 		and key(pond("deep", "2")) != key(pond("high", "2")) and key(".cut({ depth: 1, bank: 1 })") != key(".raise({ height: 1, bank: 1 })")
+}
+
+# A hill has its four numbers in any order, and no kind. Each one can change with no compiler.
+expect {
+	quick = |hill| Forms.quick(Doc.read("m : Areas(Z)\nm = Areas.new({})\n\tAreas.hill(${hill})\n"))
+	hill = quick("{ x: 176, z: 300, radius: 46, height: 7 }")
+	other = quick("{ x: 1, z: 2, radius: 3, height: -4.5 }")
+	hill.map_ok(|q| q.text) == Ok("3 hill 0 0 - 176 300 46 7") and other.map_ok(|q| q.text) == Ok("3 hill 0 0 - 1 2 3 -4.5") and hill.map_ok(|q| q.key) == other.map_ok(|q| q.key)
+		and quick("{ height: 7, x: 176, radius: 46, z: 300 }").map_ok(|q| q.text) == Ok("3 hill 0 0 - 176 300 46 7")
+		and [quick("{ x: far, z: 2, radius: 3, height: 4 }"), quick("{ x: 1, z: 2, radius: 3 }"), quick("{ x: 1, z: 2, radius: 0, height: 4 }"), quick("high")].all(|q| q.is_err())
 }
 
 # An outline that crosses itself or almost touches itself, and too few points, need the compiler.

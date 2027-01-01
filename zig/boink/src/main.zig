@@ -36,6 +36,7 @@ const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
 const limitm = @import("limit.zig");
+const crashm = @import("crash.zig");
 const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -100,6 +101,8 @@ const usage =
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
     \\       boink emit --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] [--parts] <file a plugin claims, or a virtual module>
+    \\       boink emit --app=<app.roc> [--roc=<roc>] --assets [--stdin <file of the sources of a plugin>]
+    \\       (the files that the plugins make, with no build. --stdin: with this text in place of the file, into .boink/<app>-open/)
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink emit|explain [--app=<app.roc> [--roc=<roc>]] [--out=<dir>] Route|Routes|routes/.../Page.boink ...
     \\       (the route tree of the app: `Route.roc`, the router template, a page or a layout with its names from the scan;
@@ -651,7 +654,8 @@ fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
         break;
     };
     if (std.mem.eql(u8, cmd, "emit")) if (ctx.emit_out) |out| return emitOut(ctx, out, args[2..]);
-    if (ctx.emit_assets and args.len == 2) if (ctx.emit_app) |app| return emitAssets(ctx, app);
+    if (ctx.emit_assets and args.len == 2) if (ctx.emit_app) |app| return emitAssets(ctx, app, null);
+    if (ctx.emit_assets and ctx.stdin and args.len == 3) if (ctx.emit_app) |app| return emitAssets(ctx, app, args[2]);
     if (ctx.emit_live and args.len == 2) if (ctx.emit_app) |app| return emitLive(ctx, app);
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         if (ctx.emit_app) |app| if (!std.mem.endsWith(u8, args[2], ".boink") and !isRoutesName(args[2])) return emitClaimed(ctx, app, args[2], .none);
@@ -689,11 +693,7 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const name = std.fs.path.stem(app);
     ctx.record = false;
-    if (ctx.stdin) {
-        var buf: [64 << 10]u8 = undefined;
-        var in = Io.File.stdin().readerStreaming(ctx.io, &buf);
-        ctx.text = try in.interface.allocRemaining(ctx.a, .limited(16 << 20));
-    }
+    if (ctx.stdin) ctx.text = try readStdin(ctx);
     if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
         ctx.target = schemam.forApp(app_src);
     } else |_| {};
@@ -742,6 +742,13 @@ fn emitClaimed(ctx: *Ctx, app: []const u8, file: []const u8, explain: @FieldType
     return 0;
 }
 
+/// The text that an editor has open.
+fn readStdin(ctx: *Ctx) ![]const u8 {
+    var buf: [64 << 10]u8 = undefined;
+    var in = Io.File.stdin().readerStreaming(ctx.io, &buf);
+    return in.interface.allocRemaining(ctx.a, .limited(16 << 20));
+}
+
 /// Where a stage keeps the hash of the modules that the plugins of `sources` made.
 const modules_record = "plugins/modules";
 
@@ -758,7 +765,9 @@ fn modulesHash(a: std.mem.Allocator, made: []const plugin_emitm.Made) ![]const u
 /// `sources`, into `.boink/<app>/assets/`, with no build. Exit 0: the app's modules are those of
 /// the last build but for their values (`plugin.Value`), so its program fits the new files and takes the new
 /// values. Exit 3: another change, so the app must be built, and stdout says why. Exit 1: after the messages of a plugin.
-fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
+/// `open` with `--stdin` (an editor): a file of the `sources`, as `Build.roc` would name it, whose text is stdin. The files
+/// go into `.boink/<app>-open/assets/`, so the app and its last build stay as they are, and the exit code is 0 or 1.
+fn emitAssets(ctx: *Ctx, app: []const u8, open: ?[]const u8) !u8 {
     const app_dir = std.fs.path.dirname(app) orelse ".";
     const name = std.fs.path.stem(app);
     ctx.record = false;
@@ -776,9 +785,12 @@ fn emitAssets(ctx: *Ctx, app: []const u8) !u8 {
         .build = true,
     })) orelse return 1;
     defer loaded.finish();
-    const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", name });
+    const stage_name = if (open == null) name else try textm.print(ctx.a, "{s}-open", .{name});
+    const dir = try std.fs.path.join(ctx.a, &.{ app_dir, ".boink", stage_name });
     try Io.Dir.cwd().createDirPath(ctx.io, dir);
-    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets }, loaded.plugins) orelse return 1;
+    const text: ?plugin_emitm.Open = if (open) |path| .{ .path = path, .bytes = try readStdin(ctx) } else null;
+    const made = try plugin_emitm.run(.{ .a = ctx.a, .io = ctx.io, .err = &ctx.err, .dir = dir, .app_dir = app_dir, .env = ctx.env, .verify = false, .quick = ctx.quick_assets, .open = text }, loaded.plugins) orelse return 1;
+    if (open != null) return 0;
     const built = Io.Dir.cwd().readFileAlloc(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, modules_record }), ctx.a, .limited(64)) catch return 3;
     if (!std.mem.eql(u8, built, try modulesHash(ctx.a, made))) return livePrint(ctx, "a module of a plugin changed");
     for (made) |m| if (m.value) |value| {
@@ -3051,6 +3063,8 @@ fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.proc
 
 /// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
 pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
+/// Between the option and the last words of roc, to the end of the line.
+pub const crash_words = ". The crash: ";
 
 /// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
 /// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
@@ -3066,7 +3080,7 @@ fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.proc
         } else false;
         if (has) continue;
         try argv.insert(ctx.a, at, option);
-        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}\n", .{option}));
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}" ++ crash_words ++ "{s}\n", .{ option, try crashWords(ctx, res) }));
         res = try spawnRoc(ctx, argv.items) orelse return null;
     }
     return res;
@@ -3169,7 +3183,17 @@ fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
 /// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
 fn rocCrashed(res: std.process.RunResult) bool {
     return !(res.term == .exited and res.term.exited <= 2) or
-        std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
+        std.mem.indexOf(u8, res.stdout, crashm.in_roc) != null or std.mem.indexOf(u8, res.stderr, crashm.in_roc) != null;
+}
+
+/// What roc wrote at its crash. With no text of roc: the signal or the exit code.
+fn crashWords(ctx: *Ctx, res: std.process.RunResult) ![]const u8 {
+    if (try crashm.words(ctx.a, res.stderr) orelse try crashm.words(ctx.a, res.stdout)) |words| return words;
+    return switch (res.term) {
+        .signal => |s| std.fmt.allocPrint(ctx.a, "signal {d} (SIG{s})", .{ @backingInt(s), std.enums.tagName(std.posix.SIG, s) orelse "?" }),
+        .exited => |code| textm.print(ctx.a, "exit {d}", .{code}),
+        else => "roc wrote no text",
+    };
 }
 
 /// roc ended before the last line of `sub`, for example with too little memory. Its exit code can be 0 then.
@@ -3210,9 +3234,6 @@ test "rocStopped: the last line of roc, or an error with no place" {
         try std.testing.expectEqual(c.has_stopped, rocStopped(c.sub, res));
     }
 }
-
-/// What the crash handler of roc writes.
-const in_roc = "in the Roc compiler";
 
 /// Writes what is left of the output of roc, `out` and `err_out`, and gives the exit code of boink: 0
 /// when every warning of roc was a `moduleAlias`, and 1 when roc stopped before its end with 0. `sub_run` is
@@ -5868,6 +5889,7 @@ test {
     _ = made_report;
     _ = roc_targetm;
     _ = @import("devserve.zig");
+    _ = @import("crash.zig");
     _ = @import("near.zig");
     _ = @import("text.zig");
     _ = @import("imports.zig");

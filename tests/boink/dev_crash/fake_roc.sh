@@ -9,6 +9,7 @@ echo "$call" >>"$FAKE_ROC_LOG"
 case "$FAKE_ROC_MODE:$1" in
 handler:build)
 	echo 'Segmentation fault (SIGSEGV) in the Roc compiler.'
+	printf '\nWork in progress on thread 1 (main), outermost first:\n  post-check    monotype %s\n' "$PWD/app.roc"
 	exit 139 ;;
 crash:check | handler:check)
 	echo '── ✗ canned check error ─── app.roc:3:7'
