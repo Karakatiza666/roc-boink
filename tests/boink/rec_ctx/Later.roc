@@ -135,6 +135,9 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, boink_d, _boink_ev, boink_ctx|
 		_ => crash "boink: no handler ${boink_i.to_str()} in Later.boink"
 	}
 
+boink_acts_box : Box((U64, Model, List(U64), U64, Str, Ctx(Model) => Model))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_tv : U64, U64 -> (Model, List(U64), U64 -> Str)
 boink_tv = |boink_i, boink_l| |boink_m, boink_env, _boink_d| boink_texts(boink_i, boink_m, boink_env, boink_l)
@@ -146,7 +149,7 @@ boink_onv : Str, U16, U64, U64 -> Attr(Model)
 boink_onv = |boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, Pure(|boink_m, boink_env, _boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_l, boink_ev)))
 
 boink_onv_with : Str, U16, U64, U64 -> Attr(Model)
-boink_onv_with = |boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, With(|boink_m, boink_env, _boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_l, boink_ev, boink_ctx)))
+boink_onv_with = |boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, With(|boink_m, boink_env, _boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_m, boink_env, boink_l, boink_ev, boink_ctx)))
 
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
@@ -158,7 +161,7 @@ boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_on_with : Str, U16, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : View(Model)
 boink_view =

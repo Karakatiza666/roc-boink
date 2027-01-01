@@ -112,6 +112,9 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		_ => crash "boink: no handler ${boink_i.to_str()} in RoutesPostsLayout.boink"
 	}
 
+boink_acts_box : Box((_, _, { filter : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, Str, Ctx(_) => _))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
@@ -119,7 +122,7 @@ boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : _, { filter : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, tags : { get : _, List(U64), U64 -> List(Str), over : _, List(U64), U64, (List(Str) -> List(Str)) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|

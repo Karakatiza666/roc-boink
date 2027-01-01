@@ -208,6 +208,9 @@ boink_acts_with! = |boink_i, boink_cn, boink_m, boink_env, boink_d, _boink_ev, b
 		_ => crash "boink: no handler ${boink_i.to_str()} in Reads.boink"
 	}
 
+boink_acts_box : Box((U64, _, Model, List(U64), U64, Str, Ctx(Model) => Model))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_t : _, U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_cn, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_cn, boink_m, boink_env, boink_d)
@@ -219,7 +222,7 @@ boink_on : _, Str, U16, U64 -> Attr(Model)
 boink_on = |boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_cn, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_on_with : _, Str, U16, U64 -> Attr(Model)
-boink_on_with = |boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_cn, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_cn, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_cn, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : View(Model)
 boink_view =

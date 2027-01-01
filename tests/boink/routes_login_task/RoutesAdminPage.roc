@@ -231,6 +231,9 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		_ => crash "boink: no handler ${boink_i.to_str()} in routes/admin/Page.boink"
 	}
 
+boink_acts_box : Box((_, _, { users : { get : _, List(U64), U64 -> List(User), over : _, List(U64), U64, (List(User) -> List(User)) -> _, modes : _ }, name : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, adding : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, log : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _, Str, Ctx(_) => _))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- {#await} (docs/BOINK_TASK_WRITES.md 4.2) ----
 # The start of an await's task, as `View.await`: when the host starts it (the key is new),
 # the task binds the names it reads from the model and the env of the call (the items
@@ -287,7 +290,7 @@ boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : _, { users : { get : _, List(U64), U64 -> List(User), over : _, List(U64), U64, (List(User) -> List(User)) -> _, modes : _ }, name : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, adding : { get : _, List(U64), U64 -> Bool, over : _, List(U64), U64, (Bool -> Bool) -> _, modes : _ }, log : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |boink_step, boink_props|

@@ -98,12 +98,14 @@ boink_acts_with! = |boink_i, _boink_step, _boink_props, boink_m, _boink_env, _bo
 		_ => crash "boink: no handler ${boink_i.to_str()} in routes/Layout.boink"
 	}
 
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : _, { user : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, count : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _ -> _
 boink_view = |boink_step, boink_props, boink_sl|

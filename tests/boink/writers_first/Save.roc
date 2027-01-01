@@ -88,12 +88,15 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx
 		_ => crash "boink: no handler ${boink_i.to_str()} in Save.boink"
 	}
 
+boink_acts_box : Box((U64, Model, List(U64), U64, Str, Ctx(Model) => Model))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on_with : Str, U16, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : View(Model)
 boink_view =

@@ -296,6 +296,9 @@ boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx
 		_ => crash "boink: no handler ${boink_i.to_str()} in Maps.boink"
 	}
 
+boink_acts_box : Box((U64, Model, List(U64), U64, Str, Ctx(Model) => Model))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- {#await} (docs/BOINK_TASK_WRITES.md 4.2) ----
 # The start of an await's task, as `View.await`: when the host starts it (the key is new),
 # the task binds the names it reads from the model and the env of the call (the items
@@ -357,7 +360,7 @@ boink_on : Str, U16, U64 -> Attr(Model)
 boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_on_with : Str, U16, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

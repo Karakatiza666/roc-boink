@@ -7037,7 +7037,7 @@ pub const Gen = struct {
         }
         if (usesWord(t.items, "boink_onv_with")) {
             if (!g.component) try o.ln(a, 0, try g.print("boink_onv_with : Str, U16, U64, U64 -> Attr({s})", .{M}));
-            try o.ln(a, 0, try g.print("boink_onv_with = |{s}{s}boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, With(|boink_m, boink_env, _boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, {s}{s}boink_m, boink_env, boink_l, boink_ev, boink_ctx)))", .{ sp, cnp, sp, cnp }));
+            try o.ln(a, 0, try g.print("boink_onv_with = |{s}{s}boink_event, boink_mode, boink_i, boink_l| On(boink_event, boink_mode, With(|boink_m, boink_env, _boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, {s}{s}boink_m, boink_env, boink_l, boink_ev, boink_ctx)))", .{ sp, cnp, sp, cnp }));
             try o.ln(a, 0, "");
         }
     }
@@ -18212,6 +18212,14 @@ pub const Gen = struct {
             const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}{s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ cs, g.model, g.model, g.model });
             const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@backingInt(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
+            // Each handler of the view calls the table through one box. Roc solves the lambda sets of
+            // a function again for each use, and the table holds all tasks of the file: with direct
+            // calls, `boink check` of an app with 20 pages took a minute. What a box holds has no
+            // lambda sets, so it is solved once. The op list has one call, and that one is direct:
+            // through the box, the release wasm of examples/routes was 22 KB larger.
+            try o.ln(a, 0, "");
+            if (sig orelse try g.scopeSig("boink_acts_with!", ps)) |s| try o.ln(a, 0, try g.print("boink_acts_box : Box(({s}))", .{s}));
+            try o.ln(a, 0, "boink_acts_box = Box.box(boink_acts_with!)");
         }
         if (g.problems.items.len > 0) {
             try o.ln(a, 0, "");
@@ -18252,7 +18260,7 @@ pub const Gen = struct {
             }
             // RT2: a route file's handlers with the root's `Ctx`.
             if (mainArms(g.acts_with.items) > 0) {
-                try o.ln(a, 0, try g.print("boink_on_with = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_on_with = |boink_step, boink_props, {s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             try g.srViewHelpers(&o, sr_views);
@@ -18290,7 +18298,7 @@ pub const Gen = struct {
             }
             if (mainArms(g.acts_with.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_on_with : {s}Str, U16, U64 -> Attr({s})", .{ cs, g.model }));
-                try o.ln(a, 0, try g.print("boink_on_with = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
+                try o.ln(a, 0, try g.print("boink_on_with = |{s}boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, {s}boink_m, boink_env, boink_d, boink_ev, boink_ctx)))", .{ cnp, cnp }));
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {

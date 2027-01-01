@@ -186,6 +186,9 @@ boink_acts_with! = |boink_i, _boink_step, boink_props, boink_m, boink_env, boink
 		_ => crash "boink: no handler ${boink_i.to_str()} in RoutesPostsIdPage.boink"
 	}
 
+boink_acts_box : Box((_, _, { likes : { get : _, List(U64), U64 -> I64, over : _, List(U64), U64, (I64 -> I64) -> _, modes : _ }, draft : { get : _, List(U64), U64 -> Str, over : _, List(U64), U64, (Str -> Str) -> _, modes : _ }, root : { get : _, List(U64), U64 -> RoutesLayout.Model, over : _, List(U64), U64, (RoutesLayout.Model -> RoutesLayout.Model) -> _, modes : _ }, posts : { get : _, List(U64), U64 -> RoutesPostsLayout.Model, over : _, List(U64), U64, (RoutesPostsLayout.Model -> RoutesPostsLayout.Model) -> _, modes : _ }, params : _, List(U64), U64 -> { id : U64 }, route : _, List(U64), U64 -> Route, nav : _, List(U64), U64 -> Router.Nav, .. }, _, _, _, Str, Ctx(_) => _))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- {#await} (docs/BOINK_TASK_WRITES.md 4.2) ----
 # The start of an await's task, as `View.await`: when the host starts it (the key is new),
 # the task binds the names it reads from the model and the env of the call (the items
@@ -252,7 +255,7 @@ boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink
 
 boink_on = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 # A label scope (AW14b): relative labels, which the engine joins to the use's write
 # base; `/@part` for a node that reads only part values.

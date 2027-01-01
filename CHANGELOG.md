@@ -1,3 +1,8 @@
+## Unreleased
+
+- `boink check`, `boink build` and `boink dev` are much faster on an app with many tasks (`ctx.run!`, `ctx.at(...)`, `<boink:effect run>`) in its pages, components or one file. `boink check` of an app with 20 pages and 48 tasks takes 4 s in place of 65 s.
+- A page in check mode gives no false "model capture" line after the first items of a list were dropped.
+
 ## 0.0.10 (2027-01-01)
 
 ### Games

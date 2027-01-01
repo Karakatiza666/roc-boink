@@ -138,12 +138,15 @@ boink_acts_with! = |boink_i, boink_step, boink_props, boink_m, boink_env, boink_
 		_ => crash "boink: no handler ${boink_i.to_str()} in RoutesPage.boink"
 	}
 
+boink_acts_box : Box((_, _, { rows : { get : _, List(U64), U64 -> List(Row), over : _, List(U64), U64, (List(Row) -> List(Row)) -> _, modes : _ }, others : { get : _, List(U64), U64 -> List(Row), over : _, List(U64), U64, (List(Row) -> List(Row)) -> _, modes : _ }, last : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. }, _, _, _, Str, Ctx(_) => _))
+boink_acts_box = Box.box(boink_acts_with!)
+
 # ---- tree ----
 boink_t = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
 boink_k = |boink_step, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d)
 
-boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| boink_acts_with!(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
+boink_on_with = |boink_step, boink_props, boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, boink_ctx| (Box.unbox(boink_acts_box))(boink_i, boink_step, boink_props, boink_m, boink_env, boink_d, boink_ev, boink_ctx)))
 
 boink_view : _, { rows : { get : _, List(U64), U64 -> List(Row), over : _, List(U64), U64, (List(Row) -> List(Row)) -> _, modes : _ }, others : { get : _, List(U64), U64 -> List(Row), over : _, List(U64), U64, (List(Row) -> List(Row)) -> _, modes : _ }, last : { get : _, List(U64), U64 -> U64, over : _, List(U64), U64, (U64 -> U64) -> _, modes : _ }, route : _, List(U64), U64 -> _, nav : _, List(U64), U64 -> _, .. } -> _
 boink_view = |boink_step, boink_props|
