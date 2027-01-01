@@ -1,5 +1,6 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
+# note: 0.0.10 (2027-01-01, user decision): budgets raised to the measurement + 1 %, rounded up to 64 B: web/size/todomvc_l3.wasm 140672→142400, web/size/storage_l3.wasm 171000→174912, web/size/shared_l3.wasm 120384→122880, web/size/outer.wasm 95296→97024, web/size/widgets_l3.wasm 263168→268928, web/size/todomvc.wasm 119680→123200, web/size/contacts.wasm 113280→116096, web/size/tree.wasm 111168→113280, web/size/tree.wasm.br 42112→42880, web/runtime.js.raw 89088→96256, web/runtime.js.br 25856→27904, web/js.js.raw 4096→4288, web/js.js.br 1344→1536, web/packs.heights.wasm.raw 12224→14592, web/packs.heights.wasm.br 4544→4992.
 # note: 0.0.8 sizes re-recorded on 2026-12-23 (by hand, no systemd-run, same builds and flags): LD4 +28 to +41 B on six apps (stress_l3, api_l3, form, storage_l3, shared_l3, routes), EF3b +87 B (counter_l3, todomvc, contacts; the other web rows differ from the old record by -56 to +258 B), EF4d and LD8 0 B; budgets kept.
 # note: MPOLD (2026-12-23, by hand): storage_l3 +902 B (MsgPack.parse reads the 0.0.7 record form: a second read and the 0.0.7 writer to check it); its budget is the measurement + 1 %, rounded up to 64 B. Other rows 0 B; accepted by the user 2026-12-23.
 # note: GPUTX (2026-12-23, by hand): web/gpu.js +3029 B raw, +960 B Brotli for the stage 1 texture! and sampler! fields (formats, dimensions, mips, the generated mips, the Unsupported rules); the budgets are the measurement + 1 %, rounded up to 64 B, accepted by the user 2026-12-23. The web counter does not load gpu.js and does not change.
@@ -38,83 +39,81 @@
 # note: web/packs.js, web/blocks.js, web/packs.decode.wasm and web/packs.heights.wasm (raw and .br, by hand on 522494480, no systemd-run, 2026-12-30): new rows for the files that load asset packs, measured + 1 %, rounded up to 64 B. The budgets wait for the user's acceptance.
 # note: tool/boink.x86_64-linux 5033224 (by hand on 522494480, no systemd-run, 2026-12-30; before 6748680): no std.mem.sort (-266752) and one function for the holes of messages and generated lines (-1448704). The budget is kept.
 # note: tool/boink.x86_64-linux 6488576 (by hand on boink-fixes, no systemd-run, 2027-01-01; record 6488552, before 6416104; master 6b4ada29d measures 6479592): indented scripts with the error INDENTATION (about 7.8 KB), the kept model of `boink dev` (about 1 KB), `/` in `class:` names. They did not fit in the 728 B that were left. The budget is the record rounded up to 64 B, approved by the user on 2027-01-01. The other rows were not recorded again.
-# commit: 1fb3279d3 with the budgets of this commit
-# date: 2026-12-29T00:05:32Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 47.25 67.29 75.48
+# commit: 4053c1a67 dirty
+# date: 2027-01-01T11:31:56Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-48-generic, governor performance, load 10.53 12.33 13.92
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
-# tools: roc nightly-2026-12-16-0107675, zig 0.17.0, node v26.15.1, boink 0.0.9
+# tools: roc nightly-2026-12-28-23ebd0a, zig 0.17.0, node v26.15.1, boink 0.0.9
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter_l3.wasm	95484	96320
-web/size/jsbench_l3.wasm	119715	120832
-web/size/todomvc_l3.wasm	139381	140672
-web/size/stress_l3.wasm	183911	185664
-web/size/api_l3.wasm	521056	522688
-web/size/form.wasm	269912	272512
-web/size/storage_l3.wasm	168621	171000
-web/size/shared_l3.wasm	119275	120384
-web/size/outer.wasm	94457	95296
-web/size/widgets_l3.wasm	260625	263168
-web/size/jsbench.wasm	111824	112832
-web/size/todomvc.wasm	118606	119680
-web/size/contacts.wasm	112263	113280
-web/size/routes.wasm	316953	320000
-web/speed/jsbench.wasm	129668	130816
-web/size/parts.wasm	123761	-
-web/size/slots_nested.wasm	124503	-
-web/size/render_value.wasm	108498	-
-web/size/tree.wasm	110196	111168
-web/size/tree.wasm.br	41716	42112
-web/runtime.js.raw	88158	89088
-web/runtime.js.br	25566	25856
+web/size/counter_l3.wasm	95220	96320
+web/size/jsbench_l3.wasm	119704	120832
+web/size/todomvc_l3.wasm	140929	142400
+web/size/stress_l3.wasm	180789	185664
+web/size/api_l3.wasm	488196	522688
+web/size/form.wasm	240787	272512
+web/size/storage_l3.wasm	173118	174912
+web/size/shared_l3.wasm	121647	122880
+web/size/outer.wasm	96039	97024
+web/size/widgets_l3.wasm	266256	268928
+web/size/jsbench.wasm	112046	112832
+web/size/todomvc.wasm	121959	123200
+web/size/contacts.wasm	114904	116096
+web/size/routes.wasm	289685	320000
+web/speed/jsbench.wasm	129629	130816
+web/size/parts.wasm	124124	-
+web/size/slots_nested.wasm	123852	-
+web/size/render_value.wasm	109170	-
+web/size/tree.wasm	112136	113280
+web/size/tree.wasm.br	42444	42880
+web/runtime.js.raw	95242	96256
+web/runtime.js.br	27625	27904
 web/router.js.raw	8258	9088
 web/router.js.br	2767	2880
-web/stream.js.raw	4079	4800
-web/stream.js.br	1588	1664
+web/stream.js.raw	4190	4800
+web/stream.js.br	1643	1664
 web/pointer.js.raw	3152	3500
 web/pointer.js.br	1146	1210
 web/locks.js.raw	779	960
 web/locks.js.br	408	448
-web/gpu.js.raw	19303	19520
-web/gpu.js.br	6377	6464
-web/game.js.raw	27416	27712
-web/game.js.br	8467	8576
+web/gpu.js.raw	19511	19520
+web/gpu.js.br	6442	6464
+web/game.js.raw	27617	27712
+web/game.js.br	8503	8576
 web/send.js.raw	1626	1664
 web/send.js.br	812	832
 web/render.js.raw	14325	14528
 web/render.js.br	4625	4672
-web/controls.js.raw	3198	3264
-web/controls.js.br	1323	1344
-web/devices.js.raw	16381	16576
-web/devices.js.br	5491	5568
-web/assets.js.raw	11440	-
-web/assets.js.br	3749	-
+web/controls.js.raw	3217	3264
+web/controls.js.br	1332	1344
+web/devices.js.raw	16510	16576
+web/devices.js.br	5511	5568
+web/assets.js.raw	13036	-
+web/assets.js.br	4150	-
 web/pictures.js.raw	5027	-
 web/pictures.js.br	1836	-
-web/packs.js.raw	3380	3456
-web/packs.js.br	1290	1344
+web/packs.js.raw	3441	3456
+web/packs.js.br	1337	1344
 web/blocks.js.raw	35814	36224
 web/blocks.js.br	10664	10816
 web/text.js.raw	7469	7552
 web/text.js.br	2617	2688
-web/audio.js.raw	16709	16896
-web/audio.js.br	5090	5184
+web/audio.js.raw	12093	16896
+web/audio.js.br	3867	5184
 web/saves.js.raw	3142	3200
 web/saves.js.br	1178	1216
-web/js.js.raw	3431	4096
-web/js.js.br	1265	1344
-web/audio.mixer.wasm.raw	58630	59264
-web/audio.mixer.wasm.br	21944	22208
-web/audio.decode.wasm.raw	134491	135872
-web/audio.decode.wasm.br	57139	57728
-web/packs.decode.wasm.raw	151534	153088
-web/packs.decode.wasm.br	39318	39744
-web/packs.heights.wasm.raw	12057	12224
-web/packs.heights.wasm.br	4485	4544
-tool/boink.x86_64-linux	5033224	6488576
-bundle/roc-boink-plugin.tar.zst	490383	-
-bundle/roc-boink-web.tar.zst	904547	-
+web/js.js.raw	4203	4288
+web/js.js.br	1485	1536
+web/audio.mixer.wasm.raw	59190	59264
+web/audio.mixer.wasm.br	22126	22208
+web/audio.decode.wasm.raw	135251	135872
+web/audio.decode.wasm.br	57523	57728
+web/packs.decode.wasm.raw	151239	153088
+web/packs.decode.wasm.br	39621	39744
+web/packs.heights.wasm.raw	14400	14592
+web/packs.heights.wasm.br	4927	4992
+tool/boink.x86_64-linux	6385384	6488576
 dvui/headless/libhost.a	4315504	-
 dvui/window/libhost.a	9872858	-
 dvui/arm64glibc/headless/libhost.a	3829712	-
@@ -126,3 +125,5 @@ dvui/counter	12758736	-
 dvui/todos	12873424	-
 blitz/libhost-release.a	195465772	-
 blitz/libhost-dist.a	51918794	-
+bundle/roc-boink-plugin.tar.zst	490383	-
+bundle/roc-boink-web.tar.zst	904547	-
