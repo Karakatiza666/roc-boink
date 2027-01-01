@@ -3233,6 +3233,18 @@ The port is 8788 unless you give `--port=N`.
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |
 
+The model is saved as JSON. Each type in it needs an `encoder_for` and a `parser_for` method. Records, tag unions, lists and numbers have them. A nominal type of yours declares both:
+
+```roc
+Theme := [Light, System, Dark].{
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+```
+
+With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page.
+
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 
 The server listens on `127.0.0.1` only, so no other computer reaches it. It answers a request only when the `Host` header names `127.0.0.1`, `localhost` or `[::1]`. The port in the header is not checked, so a forwarded port (a devcontainer, `ssh -L`) works. A request of the page that keeps the model also checks `Origin`: the same names, with the `http` scheme. A request with another name gets 403. This stops a web page on another site from reading the dev server through DNS rebinding.

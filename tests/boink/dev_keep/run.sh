@@ -15,6 +15,8 @@
 # |      |                                      | `App.{ ... }` and the generated `keep`          |
 # | 6    | a Blitz app whose `main` is no       | `off`, the reason; the copy is the app          |
 # |      | `App.{ ... }` literal                |                                                 |
+# | 7    | routed/ (each form of route) with a  | `off`, the reason; then, with the codec in the  |
+# |      | `Theme` of a package in the model    | package, `on main`; `load` keeps the address    |
 # Both platforms take `main : App(Model)` (FL1): there is no keep flavor; the web check
 # platform reads `main.?keep`.
 # Cases 1 and 2 also read the `reload` message (dev_sse.py logs it): `nokeep` is "" for
@@ -58,15 +60,15 @@ fi
 # 2. jsbench: Random.Seed has no codec: built without keep, one line, once.
 if dev "$work/jsbench/jsbench.roc" "$work/jsbench.log"; then
 	n=$(grep -c 'Random\.Seed' "$work/jsbench.log")
-	[ "$n" = 1 ] && grep -q '^boink dev: the model is not kept over a build: no JSON codec for `Random.Seed`' "$work/jsbench.log" \
+	[ "$n" = 1 ] && grep -q '^boink dev: the model is not kept over a build: no JSON codec for `Random.Seed` (it has no `parser_for`)' "$work/jsbench.log" \
 		&& ok "2 jsbench: one line names Random.Seed" || { bad "2 jsbench: $n lines name Random.Seed"; cat "$work/jsbench.log"; }
 	copy=$work/jsbench/.boink/jsbench/jsbench.roc
 	! grep -qE '^keep|, keep \}|Added by boink dev' "$copy" && ok "2 jsbench: the copy has no keep" || bad "2 jsbench: keep left in the copy"
-	grep -q '^off [0-9a-f]* no JSON codec for `Random.Seed`$' "$work/jsbench/.boink/jsbench.keep" && ok "2 jsbench: keep state off" || bad "2 jsbench: keep state $(cat "$work/jsbench/.boink/jsbench.keep" 2>&1)"
+	grep -q '^off [0-9a-f]* no JSON codec for `Random.Seed` (it has no `parser_for`)$' "$work/jsbench/.boink/jsbench.keep" && ok "2 jsbench: keep state off" || bad "2 jsbench: keep state $(cat "$work/jsbench/.boink/jsbench.keep" 2>&1)"
 	s=$(save "$work/jsbench/.boink/jsbench/web/app.wasm")
 	[ "$s" = "0 no keep" ] && ok "2 jsbench: no keep" || bad "2 jsbench: keep_save gave: $s"
 	m=$(head -1 "$work/jsbench.messages" 2>/dev/null)
-	[ "$m" = '{"type":"reload","build":1,"nokeep":"no JSON codec for `Random.Seed`"}' ] && ok "2 jsbench: the reload message has nokeep naming Random.Seed" || bad "2 jsbench: the reload message: $m"
+	[ "$m" = '{"type":"reload","build":1,"nokeep":"no JSON codec for `Random.Seed` (it has no `parser_for`)"}' ] && ok "2 jsbench: the reload message has nokeep naming Random.Seed" || bad "2 jsbench: the reload message: $m"
 	if dev "$work/jsbench/jsbench.roc" "$work/jsbench2.log"; then
 		! grep -q 'Random\.Seed' "$work/jsbench2.log" && ok "2 jsbench: no line for the same types" || bad "2 jsbench: the line again for the same types"
 	fi
@@ -106,4 +108,15 @@ check "$work/blitz_nolit/todos.roc" "$work/blitz_nolit.log"
 grep -q '^off 0 `main` is not an `App.{ ... }` literal$' "$work/blitz_nolit/.boink/todos.keep" && grep -q 'is not an `App.{ ... }` literal: the build has no dev mode' "$work/blitz_nolit.log" \
 	&& ok "6 Blitz main not a literal: off, said" || { bad "6 Blitz main not a literal: $(cat "$work/blitz_nolit/.boink/todos.keep" 2>&1)"; tail -20 "$work/blitz_nolit.log"; }
 grep -q 'dev: {}' "$work/blitz_nolit/.boink/todos/todos.roc" && bad "6 Blitz main not a literal: the copy has dev" || ok "6 Blitz main not a literal: the copy has no dev"
+# 7. A routed app: `Route` has a codec, and a codec that the user adds in a package is seen.
+mkdir -p "$work/routed"
+cp -r "$here/routed/." "$work/routed/"
+theme=$work/routed/shared/Theme.roc
+sed -i '/_for : _$/d' "$theme"
+check "$work/routed/app.roc" "$work/routed.log"
+grep -q 'no JSON codec for `Theme` (it has no `[a-z_]*_for`)' "$work/routed.log" && ok "7 routed: no codec, the line names Theme" || { bad "7 routed: no line"; tail -20 "$work/routed.log"; }
+sed -i 's/^\tis_eq : _$/&\n\tencoder_for : _\n\tparser_for : _/' "$theme"
+check "$work/routed/app.roc" "$work/routed.log"
+grep -qx "on main" "$work/routed/.boink/app.keep" && ok "7 routed: kept with the codec in the package" || { bad "7 routed: keep state $(cat "$work/routed/.boink/app.keep" 2>&1)"; tail -20 "$work/routed.log"; }
+grep -q '^boink_at = |m, fresh|' "$work/routed/.boink/app/app.roc" && ok "7 routed: load keeps the address" || bad "7 routed: no boink_at"
 exit $fail
