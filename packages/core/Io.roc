@@ -499,7 +499,7 @@ Io(s) :: {
 	## `Net`; 10, 11, 15 `Stdio`; 30 to 39, 80 to 89, 166 (the waveform of a file), 190 to 198
 	## (folders) and 220 to 226 (SQLite) `Files`; 70 to 79 `Storage`; 40 to 47, 160 to 179
 	## (media, but 168, the permission state) and 180 to 188 `Desktop`; 50 to 59 `Processes`;
-	## 230 to 239 `Js`; every other kind `Free`.
+	## 230 to 239 `Js`; every other kind `Free`. The last kind in use is 240, the next free one is 241.
 	kind_group : U32 -> Io.Group
 	kind_group = |kind|
 		if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) or (kind >= 210 and kind <= 213) {

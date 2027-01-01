@@ -343,6 +343,8 @@ if [ $code -ne 0 ]; then
 elif ! cmp -s "$DIR/fsprobe.out" "$HERE/fsprobe.expected"; then
 	bad "fsprobe: standard output differs"
 	diff "$HERE/fsprobe.expected" "$DIR/fsprobe.out"
+elif ! grep -q "a waiting notification was not shown" "$DIR/state/fsprobe/log"; then
+	bad "fsprobe: the log file does not name the waiting notification that failed"
 else
 	echo "[real] fsprobe --run: output equals the golden, exit 0, $ms ms"
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'

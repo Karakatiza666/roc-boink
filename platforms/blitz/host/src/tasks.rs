@@ -305,6 +305,17 @@ const TAG_GPU: u64 = 1 << 58;
 /// The watch of changed assets of a scope (kind 146, `media.rs`).
 const TAG_MEDIA: u64 = 1 << 56;
 const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_XFER | TAG_LOCK | TAG_GPU | TAG_MEDIA;
+// Each bit, and each owner of completions below `u64::MAX`, is used once.
+const _: () = {
+    assert!((TAG_MASK | crate::gpu_compute::SENT).count_ones() == 7);
+    let owners = [crate::store::PICK_TASK, crate::store::WRITE_TASK, crate::store::WATCH_TASK, crate::jobs::JOB_TASK, crate::game::TASK, crate::media::GPU_TASK];
+    let (mut i, mut seen) = (0, 0u64);
+    while i < owners.len() {
+        seen |= 1 << (u64::MAX - owners[i]);
+        i += 1;
+    }
+    assert!(seen.count_ones() as usize == owners.len());
+};
 
 /// The counters of the run (cumulative).
 #[derive(Default, Clone, Copy)]

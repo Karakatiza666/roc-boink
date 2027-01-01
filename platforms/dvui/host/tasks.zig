@@ -4627,8 +4627,11 @@ const TAG_PROC: u64 = 1 << 61;
 /// An exclusive section's hold (`io.exclusive!`, `hostlib/locks.zig`).
 const TAG_LOCK: u64 = 1 << 59;
 /// An open database (`sqliteCall`).
-const TAG_DB: u64 = 1 << 58;
+const TAG_DB: u64 = 1 << 57;
 const TAG_MASK: u64 = TAG_WATCH | TAG_PROC | TAG_LOCK | TAG_DB;
+comptime {
+    if (@popCount(TAG_MASK | TAG_MEDIA) != 5) @compileError("two tags of a scope's resources have the same bit");
+}
 
 var res_next: u64 = 1;
 var pool: ?*jobs_mod.Pool = null;
@@ -6010,7 +6013,11 @@ fn argvJob(argv: []const []const u8) *jobs_mod.Job {
 var notifications: notify.Schedule = .{};
 
 /// The completions of the notification tools that no task waits for.
-const NOTIFY_TASK: u64 = std.math.maxInt(u64) - 18;
+const NOTIFY_TASK: u64 = std.math.maxInt(u64) - 19;
+comptime {
+    const owners = [_]u64{ STDIN_WAITER.task, STORE_TASK, JOB_TASK, GPU_TASK, MEDIA_TASK, PICK_TASK, WATCH_TASK, NOTIFY_TASK };
+    for (owners, 0..) |x, n| for (owners[n + 1 ..]) |y| if (x == y) @compileError("two owners of completions have the same id");
+}
 
 /// Kinds 180 (post), 181 (cancel: only a waiting post can go) and 182 (permission: a desktop
 /// notification needs none).

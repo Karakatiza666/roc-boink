@@ -339,6 +339,8 @@ notifications! = |io| {
 	second = said(Notify.post!(io, { id: "later", title: "Later", at: soon }))
 	gone = said(Notify.post!(io, { id: "gone", title: "Gone", at: soon }))
 	Notify.cancel!(io, "gone")
+	# No task waits for this one: run.sh reads its failure in the log file.
+	_ = said(Notify.post!(io, { id: "lost", title: "fail", at: soon }))
 	io.print!("waiting ${first} ${second} ${gone}: ${shown!()}")
 	io.sleep!(2500)?
 	io.print!("waited: ${shown!()}")

@@ -77,6 +77,12 @@ const FOCUS = 9;
 const SOCKET = 10;
 const CLIPBOARD_READ = 11;
 const CLIPBOARD_WRITE = 12;
+comptime {
+    const kinds = [_]u6{ HTTP_START, HTTP_CANCEL, STORAGE_WRITE, STORAGE_REMOVE, SAVE, POINTER, AUDIO_OPEN, RUMBLE, FOCUS, SOCKET, CLIPBOARD_READ, CLIPBOARD_WRITE };
+    var seen: u64 = 0;
+    for (kinds) |k| seen |= 1 << k;
+    if (@popCount(seen) != kinds.len) @compileError("two effect kinds have the same number");
+}
 
 fn dup(p: ?[*]const u8, n: usize) []u8 {
     if (n == 0) return &.{};
