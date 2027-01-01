@@ -1,4 +1,4 @@
-//! The last words of a roc that crashed, in one short line that a person can paste in a report.
+//! A roc that crashed runs again (`again`), and its last words come in one short line that a person can paste in a report.
 //!
 //! | roc wrote | In the line |
 //! | --- | --- |
@@ -8,6 +8,8 @@
 //! | a path | the name of the file only |
 const std = @import("std");
 const textm = @import("text.zig");
+const limitm = @import("limit.zig");
+const RunResult = std.process.RunResult;
 
 /// What the crash handler of roc writes.
 pub const in_roc = "in the Roc compiler";
@@ -15,6 +17,48 @@ const panic = "panic: ";
 const work = "Work in progress on thread ";
 /// In bytes.
 const longest = 160;
+
+pub const one_job = "--jobs=1";
+/// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
+pub const repeat = "boink: roc crashed, so boink runs it again with ";
+/// Between the option and the last words of roc, to the end of the line.
+pub const last_words = ". The crash: ";
+
+/// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
+/// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
+/// the jobs of a build race on constants (#14541), and one job is several times slower. `at`: the place
+/// of the options, because `argv` can have the arguments of the app. `--specialize=no` is no further try:
+/// it can build a wrong program with no message (examples/dots of rocconstein, nightly-2026-12-28).
+pub fn again(a: std.mem.Allocator, io: std.Io, about: limitm.About, argv: *std.ArrayList([]const u8), at: usize) !RunResult {
+    var res = try limitm.run(a, io, about, .{ .argv = argv.items });
+    for ([_][]const u8{ "--no-cache", one_job }) |option| {
+        if (!hasCrashed(res)) return res;
+        const has = for (argv.items) |x| {
+            if (std.mem.eql(u8, x, option)) break true;
+        } else false;
+        if (has) continue;
+        try argv.insert(a, at, option);
+        try std.Io.File.stderr().writeStreamingAll(io, try textm.print(a, repeat ++ "{s}" ++ last_words ++ "{s}\n", .{ option, try wordsOf(a, res) }));
+        res = try limitm.run(a, io, about, .{ .argv = argv.items });
+    }
+    return res;
+}
+
+/// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
+pub fn hasCrashed(res: RunResult) bool {
+    return !(res.term == .exited and res.term.exited <= 2) or
+        std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
+}
+
+/// What roc wrote at its crash. With no text of roc: the signal or the exit code.
+fn wordsOf(a: std.mem.Allocator, res: RunResult) ![]const u8 {
+    if (try words(a, res.stderr) orelse try words(a, res.stdout)) |said| return said;
+    return switch (res.term) {
+        .signal => |s| std.fmt.allocPrint(a, "signal {d} (SIG{s})", .{ @backingInt(s), std.enums.tagName(std.posix.SIG, s) orelse "?" }),
+        .exited => |code| textm.print(a, "exit {d}", .{code}),
+        else => "roc wrote no text",
+    };
+}
 
 /// Null: `said` has no words of a crash.
 pub fn words(a: std.mem.Allocator, said: []const u8) !?[]const u8 {

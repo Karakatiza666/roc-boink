@@ -2844,7 +2844,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         // `{todo.title + 1}`; the retry stays for a crash.)
         const report = try std.mem.concat(ctx.a, u8, &.{ res.stdout, res.stderr });
         var v = try keepm.verdict(ctx.a, report, st.cwd, p.app_abs, p.first);
-        if (v == .none and rocCrashed(res)) v = .mixed;
+        if (v == .none and crashm.hasCrashed(res)) v = .mixed;
         if (v != .none) {
             try writeIfChanged(ctx, p.app_abs, p.plain);
             p.on = false;
@@ -2976,8 +2976,6 @@ const OneJob = struct {
     }
 };
 
-const one_job_option = "--jobs=1";
-
 /// `roc build`, with one job when `OneJob` says so. A `--jobs` of the author decides alone.
 fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
     const one_job = ctx.one_job orelse return spawnAgain(ctx, argv, at);
@@ -2985,39 +2983,29 @@ fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.proc
     const left = one_job.buildsLeft(ctx);
     if (left > 0) {
         try one_job.write(ctx, left - 1);
-        try argv.insert(ctx.a, at, one_job_option);
+        try argv.insert(ctx.a, at, crashm.one_job);
         return spawnAgain(ctx, argv, at);
     }
     const res = try spawnAgain(ctx, argv, at) orelse return null;
-    // The last repeat puts the option there (`spawnAgain`).
-    const needs_one_job = std.mem.eql(u8, argv.items[at], one_job_option) and !rocCrashed(res);
+    // The last repeat puts the option there (`crash.again`).
+    const needs_one_job = std.mem.eql(u8, argv.items[at], crashm.one_job) and !crashm.hasCrashed(res);
     if (needs_one_job) try one_job.write(ctx, OneJob.builds_until_try);
     return res;
 }
 
-/// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
-pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
-/// Between the option and the last words of roc, to the end of the line.
-pub const crash_words = ". The crash: ";
+fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
+    return limitm.run(ctx.a, ctx.io, try aboutRoc(ctx, argv), .{ .argv = argv }) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
+        return null;
+    };
+}
 
-/// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
-/// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
-/// the jobs of a build race on constants (#14541), and one job is several times slower. `at`: the place
-/// of the options, because `argv` can have the arguments of the app. `--specialize=no` is no further try:
-/// it can build a wrong program with no message (examples/dots of rocconstein, nightly-2026-12-28).
+/// `crash.again` for a run of the app.
 fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.process.RunResult {
-    var res = try spawnRoc(ctx, argv.items) orelse return null;
-    for ([_][]const u8{ "--no-cache", one_job_option }) |option| {
-        if (!rocCrashed(res)) return res;
-        const has = for (argv.items) |x| {
-            if (std.mem.eql(u8, x, option)) break true;
-        } else false;
-        if (has) continue;
-        try argv.insert(ctx.a, at, option);
-        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}" ++ crash_words ++ "{s}\n", .{ option, try crashWords(ctx, res) }));
-        res = try spawnRoc(ctx, argv.items) orelse return null;
-    }
-    return res;
+    return crashm.again(ctx.a, ctx.io, try aboutRoc(ctx, argv.items), argv, at) catch |e| {
+        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv.items[0], @errorName(e) });
+        return null;
+    };
 }
 
 /// A crash names a line and no file. When there are several modules of plugins and one has an item at such
@@ -3104,29 +3092,6 @@ fn aboutRoc(ctx: *Ctx, argv: []const []const u8) !limitm.About {
         .name = if (argv[1][0] == '-') "roc" else try std.fmt.allocPrint(ctx.a, "`roc {s}`", .{argv[1]}),
         .file = ctx.app,
         .hint = "A constant or an `expect` can have a loop with no end.",
-    };
-}
-
-fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
-    return limitm.run(ctx.a, ctx.io, try aboutRoc(ctx, argv), .{ .argv = argv }) catch |e| {
-        try ctx.err.print(ctx.a, "boink: cannot run {s}: {s}\n", .{ argv[0], @errorName(e) });
-        return null;
-    };
-}
-
-/// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
-fn rocCrashed(res: std.process.RunResult) bool {
-    return !(res.term == .exited and res.term.exited <= 2) or
-        std.mem.indexOf(u8, res.stdout, crashm.in_roc) != null or std.mem.indexOf(u8, res.stderr, crashm.in_roc) != null;
-}
-
-/// What roc wrote at its crash. With no text of roc: the signal or the exit code.
-fn crashWords(ctx: *Ctx, res: std.process.RunResult) ![]const u8 {
-    if (try crashm.words(ctx.a, res.stderr) orelse try crashm.words(ctx.a, res.stdout)) |words| return words;
-    return switch (res.term) {
-        .signal => |s| std.fmt.allocPrint(ctx.a, "signal {d} (SIG{s})", .{ @backingInt(s), std.enums.tagName(std.posix.SIG, s) orelse "?" }),
-        .exited => |code| textm.print(ctx.a, "exit {d}", .{code}),
-        else => "roc wrote no text",
     };
 }
 
