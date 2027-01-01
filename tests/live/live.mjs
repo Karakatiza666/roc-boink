@@ -17,7 +17,8 @@
 // | the page loads again after a change with no build | the level is the newest |
 // | Shed.rocl, which the game draws and does not take while it runs | a build. While it is the same, the rows above need none |
 // | the kind of the level gets a tag | a build, and a line says why |
-// | Place.roc uses `Yard.built` twice | a changed value needs a build, and a line says why |
+// | Place.roc uses `Yard.built` in an `expect` too | a changed value needs no build |
+// | Place.roc uses `Yard.built` twice | a changed value needs a build, and a line names the two places |
 // | an entity gets another type | the game starts again, and a line says why |
 // | the game crashes at a step | `boink dev` says the message, once for the page |
 //
@@ -167,10 +168,19 @@ try {
   level('Kind := [Crate]', 'Kind := [Crate, Lamp]');
   check((await until(() => builds() === old + 1, 300000)) && log.includes('a build, because a type of Yard.rocl changed'), 'a new tag of the kind needs a build, and a line says so');
 
+  old = builds();
+  place('world : Level.Built(Yard.Kind)', 'expect Yard.built.len() > 0\n\nworld : Level.Built(Yard.Kind)');
+  check((await until(() => builds() === old + 1, 300000)) && (await until(async () => (await seen()).state === 'ready', 60000)), 'a new `expect` with the value is a build');
+  await mark();
+  saved = level('at(2, 6, 0)', 'at(2.5, 6, 0)');
+  await values('a value that an `expect` reads too', saved, (s) => s.crates.some(([x]) => x === 25));
+
+  old = builds();
   place('level.add_plain(sim).0', '(if (level.len() == 99) Yard.built else level).add_plain(sim).0');
-  check(await until(() => builds() === old + 2, 300000), 'the change of Place.roc builds');
-  level('at(2, 6, 0)', 'at(1.5, 6, 0)');
-  check((await until(() => builds() === old + 3, 300000)) && log.includes('a build, because the app has `Yard.built` at 2 places'), 'a second use of Yard.built needs a build, and a line says so');
+  check(await until(() => builds() === old + 1, 300000), 'the change of Place.roc builds');
+  level('at(2.5, 6, 0)', 'at(1.5, 6, 0)');
+  const uses = readFileSync(path.join(app, 'Place.roc'), 'utf8').split('\n').flatMap((l, i) => (l.includes('Yard.built') && !l.startsWith('expect') ? [`Place.roc:${i + 1}`] : []));
+  check((await until(() => builds() === old + 2, 300000)) && log.includes(`a build, because the app has \`Yard.built\` at 2 places: ${uses.join(', ')}\n`), `a second use of Yard.built needs a build, and a line names ${uses.join(' and ')}`);
 
   await until(async () => (await seen()).steps > 60, 60000);
   const lines = log.length;
