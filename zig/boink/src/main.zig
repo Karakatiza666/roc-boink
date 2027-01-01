@@ -35,6 +35,7 @@ const app_pathm = @import("app_path.zig");
 const roc_targetm = @import("roc_target.zig");
 const Io = std.Io;
 const limitm = @import("limit.zig");
+const crashm = @import("crash.zig");
 const FileHash = @import("file_hash.zig").FileHash;
 const gen = @import("gen.zig");
 const near = @import("near.zig");
@@ -2977,6 +2978,8 @@ fn spawnBuild(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.proc
 
 /// The start of the line that tells a repeat after a crash of roc. `boink dev` counts it.
 pub const crash_repeat = "boink: roc crashed, so boink runs it again with ";
+/// Between the option and the last words of roc, to the end of the line.
+pub const crash_words = ". The crash: ";
 
 /// Runs roc, and after a crash again: first with no cache, because a check with the cache can crash
 /// where one without it reports the error of the author (roc-lang/roc #15281). Then also with one job:
@@ -2992,7 +2995,7 @@ fn spawnAgain(ctx: *Ctx, argv: *std.ArrayList([]const u8), at: usize) !?std.proc
         } else false;
         if (has) continue;
         try argv.insert(ctx.a, at, option);
-        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}\n", .{option}));
+        try Io.File.stderr().writeStreamingAll(ctx.io, try textm.print(ctx.a, crash_repeat ++ "{s}" ++ crash_words ++ "{s}\n", .{ option, try crashWords(ctx, res) }));
         res = try spawnRoc(ctx, argv.items) orelse return null;
     }
     return res;
@@ -3095,7 +3098,17 @@ fn spawnRoc(ctx: *Ctx, argv: []const []const u8) !?std.process.RunResult {
 /// roc ended without a report of its own: a signal, an exit code of a signal, or a panic.
 fn rocCrashed(res: std.process.RunResult) bool {
     return !(res.term == .exited and res.term.exited <= 2) or
-        std.mem.indexOf(u8, res.stdout, in_roc) != null or std.mem.indexOf(u8, res.stderr, in_roc) != null;
+        std.mem.indexOf(u8, res.stdout, crashm.in_roc) != null or std.mem.indexOf(u8, res.stderr, crashm.in_roc) != null;
+}
+
+/// What roc wrote at its crash. With no text of roc: the signal or the exit code.
+fn crashWords(ctx: *Ctx, res: std.process.RunResult) ![]const u8 {
+    if (try crashm.words(ctx.a, res.stderr) orelse try crashm.words(ctx.a, res.stdout)) |words| return words;
+    return switch (res.term) {
+        .signal => |s| std.fmt.allocPrint(ctx.a, "signal {d} (SIG{s})", .{ @backingInt(s), std.enums.tagName(std.posix.SIG, s) orelse "?" }),
+        .exited => |code| textm.print(ctx.a, "exit {d}", .{code}),
+        else => "roc wrote no text",
+    };
 }
 
 /// roc ended before the last line of `sub`, for example with too little memory. Its exit code can be 0 then.
@@ -3136,9 +3149,6 @@ test "rocStopped: the last line of roc, or an error with no place" {
         try std.testing.expectEqual(c.has_stopped, rocStopped(c.sub, res));
     }
 }
-
-/// What the crash handler of roc writes.
-const in_roc = "in the Roc compiler";
 
 /// Writes what is left of the output of roc, `out` and `err_out`, and gives the exit code of boink: 0
 /// when every warning of roc was a `moduleAlias`, and 1 when roc stopped before its end with 0. `sub_run` is
@@ -5713,6 +5723,7 @@ test {
     _ = made_report;
     _ = roc_targetm;
     _ = @import("devserve.zig");
+    _ = @import("crash.zig");
     _ = @import("near.zig");
     _ = @import("text.zig");
     _ = @import("new.zig");

@@ -1125,12 +1125,13 @@ const Dev = struct {
         return std.fmt.allocPrint(a, "{s}\n\nChanged since the last good build: {s}\n", .{ std.mem.trimEnd(u8, report, "\n"), try std.mem.join(a, ", ", files) });
     }
 
-    /// Say how often roc crashed in this session, when `report` tells a repeat.
+    /// Say how often roc crashed in this session, and the last words of roc, when `report` tells a repeat.
     fn countCrash(d: *Dev, report: []const u8) !void {
         const n = std.mem.count(u8, report, mainm.crash_repeat);
         if (n == 0) return;
         d.roc_crashes += @intCast(n);
-        try say(d.io, "boink dev: roc crashed and ran again, {d} times in this session\n", .{d.roc_crashes});
+        const last = if (std.mem.lastIndexOf(u8, report, mainm.crash_words)) |at| std.mem.sliceTo(report[at..], '\n') else "";
+        try say(d.io, "boink dev: roc crashed and ran again, {d} times in this session{s}\n", .{ d.roc_crashes, last });
     }
 
     /// The report of a good build. A clean one says nothing; one with warnings goes to the terminal.

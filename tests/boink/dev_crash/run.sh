@@ -14,7 +14,7 @@
 # | silent | exit 0, no text, an output | (not run) | the line that roc stopped         | build       |
 # | jobs  | SIGSEGV, passes with one job | (not run) | (not read)                    | see below   |
 # A roc that crashes runs again with --no-cache, then also with --jobs=1 (main.zig `spawnAgain`).
-# `boink dev` counts the repeats of its builds.
+# `boink dev` counts the repeats of its builds, and tells the last words of roc with no directory (crash.zig).
 # Mode `jobs`: after a build that only one job passed, the next 20 builds start with one job, but not with
 # another roc or with the author's own `-j` (main.zig `OneJob`).
 set -u
@@ -37,7 +37,10 @@ for mode in crash handler both error silent; do
 	crash | handler)
 		case $m in *'"type":"fail"'*'canned check error'*'boink: roc was killed by signal 11 (SIGSEGV)'*) ok "$mode: the check report, then the crash line" ;;
 		*) bad "$mode: the fail message: $m" ;; esac
-		[ "$calls" = "$again_build check " ] && ok "$mode: three times roc build, then roc check" || bad "$mode: roc calls: $calls" ;;
+		[ "$calls" = "$again_build check " ] && ok "$mode: three times roc build, then roc check" || bad "$mode: roc calls: $calls"
+		said="signal 11 (SIGSEGV)"
+		[ $mode = handler ] && said="Segmentation fault (SIGSEGV) in the Roc compiler, at post-check monotype app.roc"
+		grep -qF "roc crashed and ran again, 2 times in this session. The crash: $said" "$work/$mode.log" && ok "$mode: the last words of roc" || bad "$mode: not the words: $said" ;;
 	both)
 		case $m in *'"type":"fail"'*'boink: roc was killed by signal 11 (SIGSEGV)'*) ok "both: the crash line" ;; *) bad "both: the fail message: $m" ;; esac
 		case $m in *canned*) bad "both: a check report" ;; esac
@@ -68,6 +71,7 @@ one_job() { # NAME WANTED_CALLS ROC [OPTION]
 	[ "$calls" = "$2 " ] && ok "jobs: $1" || { bad "jobs: $1: roc calls: $calls"; cat "$work/jobs.log"; }
 }
 one_job "the first build finds that one job passes" "$again_build" "$work/roc_a.sh"
+grep -qF -- "again with --no-cache. The crash: signal 11 (SIGSEGV)" "$work/jobs.log" && ok "jobs: boink build tells the crash" || bad "jobs: no crash in the log"
 one_job "-j4 of the author decides" "$again_build" "$work/roc_a.sh" -j4
 one_job "the next build starts with one job" "build --jobs=1" "$work/roc_a.sh"
 one_job "another roc gets its parallel jobs" "$again_build" "$work/roc_b.sh"
