@@ -138,7 +138,7 @@ In its own file, each block and the markup use the names of the other block with
 | A load (`user = users.at(id).from(get_user!)`) in `<script public>` | The error LOAD EXPORT: a load is private to its file. Move it to the `<script>` |
 | Another file, also a `.roc` file, names a load | The error LOAD EXPORT. Read the cache of the load with `.at(..)`, declare a load on it there, or export a function of its state from `<script public>`: `user_state = \|m\| user(m)` |
 
-A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-28, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
+A function with a `!` in the `<script>` can be called from another file today (Roc nightly 12-31, [roc#14323](https://github.com/roc-lang/roc/issues/14323)). Do not rely on it: a later Roc may refuse it. Put an effect that another file uses in `<script public>`.
 
 ### Private types
 

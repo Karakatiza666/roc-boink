@@ -1519,7 +1519,7 @@ test "headerLocations: the platform and the packages of an app header" {
     try std.testing.expect(isUrl(got[2]));
     try std.testing.expectEqual(@as(usize, 0), (try headerLocations(a, "x = 1\n")).len);
     // A compiler pin is no location (B5).
-    try std.testing.expectEqual(@as(usize, 1), (try headerLocations(a, "app [main] { roc: \"nightly-2026-12-28-23ebd0a\", pf: platform \"p.roc\" }\n")).len);
+    try std.testing.expectEqual(@as(usize, 1), (try headerLocations(a, "app [main] { roc: \"nightly-2026-12-31-c54e76d\", pf: platform \"p.roc\" }\n")).len);
 }
 
 test "pinSites: the path and the sha256 place of each Exe entry" {

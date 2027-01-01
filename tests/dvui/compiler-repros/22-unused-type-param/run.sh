@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: ./run.sh path/to/roc [builds]   Exit 0: each build at --opt=speed is right; 1: a build fails.
 # roc-lang/roc issue 14731. The host gets a value with a type `Id(User)` that does not use its parameter,
-# and a function on it. Nightly 12-16 crashes in the build (5 of 5), 12-28 does not (45 of 45).
+# and a function on it. Nightly 12-16 crashes in the build (5 of 5), 12-31 does not (45 of 45).
 # main.roc is the repro of the issue; kept.roc has core `Js.Handle` and `DevMode.Part` in that shape.
 R=$(realpath "$1"); N=${2:-3}; cd "$(dirname "$0")" || exit 2
 W=$(mktemp -d "${TMPDIR:-/tmp}/repro22.XXXXXX") || exit 2

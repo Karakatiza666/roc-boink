@@ -5854,9 +5854,9 @@ test "deepen: a package header's paths get ../../ too (GM1, a local package's co
 
 test "deepen: a roc pin stays as it is, in an app header and in a package header (B5)" {
     const a = std.testing.allocator;
-    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"0.1.0\",\n}\n");
+    const app = try deepen(a, "app [main!] {\n\tpf: platform \"../p/main.roc\",\n\troc: \"nightly-2026-12-31-c54e76d\",\n\trc: \"0.1.0\",\n}\n");
     defer a.free(app);
-    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-28-23ebd0a\",\n\trc: \"../../0.1.0\",\n}\n", app);
+    try std.testing.expectEqualStrings("app [main!] {\n\tpf: platform \"../../../p/main.roc\",\n\troc: \"nightly-2026-12-31-c54e76d\",\n\trc: \"../../0.1.0\",\n}\n", app);
     const pkg = try deepenBy(a, "package [A] { core: \"../c/main.roc\", roc:\"0.1.0\" }\n", "../../");
     defer a.free(pkg);
     try std.testing.expectEqualStrings("package [A] { core: \"../../../c/main.roc\", roc:\"0.1.0\" }\n", pkg);

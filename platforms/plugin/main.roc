@@ -6,7 +6,7 @@ platform ""
 	packages {
 		# The plugin API (`BoinkPlugin`); `Build.roc` and each plugin package name it too.
 		plugin: "../../packages/plugin/main.roc",
-		roc: "nightly-2026-12-28-23ebd0a",
+		roc: "nightly-2026-12-31-c54e76d",
 	}
 	provides {
 		"roc_plugin_main": main_for_host!,

@@ -6,7 +6,7 @@ platform ""
 	packages {
 		# The same core as the app (one nominal `View` and `Ctx`).
 		core: "../../packages/core/main.roc",
-		roc: "nightly-2026-12-28-23ebd0a",
+		roc: "nightly-2026-12-31-c54e76d",
 		# The spec language and the native runner (`Native.run!`).
 		spec: "../../packages/spec/main.roc",
 		# roc-websocket, for `WebSocket`'s types (the web platform's URL).

@@ -8,5 +8,5 @@ package
 	[Dom, Emit, Native, React, Scm, Step]
 	{
 		core: "../core/main.roc",
-		roc: "nightly-2026-12-28-23ebd0a",
+		roc: "nightly-2026-12-31-c54e76d",
 	}

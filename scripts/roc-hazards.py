@@ -37,7 +37,7 @@ HOST_HANDLES = {
 }
 
 # Types that stay as they are for roc-lang/roc#14731: the repro of the issue crashes Roc 12-16 (5 of 5
-# builds) and not the pinned 12-28 (45 of 45). tests/dvui/compiler-repros/22-unused-type-param builds
+# builds) and not the pinned 12-31 (45 of 45). tests/dvui/compiler-repros/22-unused-type-param builds
 # both types in the shape of the issue, each at two parameters, with --opt=speed. The ci step
 # roc-repros runs it, so it shows a later pin that crashes again.
 EXCEPTIONS = {

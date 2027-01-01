@@ -4,7 +4,7 @@ platform ""
 	}
 	exposes [Host]
 	packages {
-		roc: "nightly-2026-12-28-23ebd0a",
+		roc: "nightly-2026-12-31-c54e76d",
 	}
 	provides {
 		"roc_spec_main": main_for_host!,

@@ -45,7 +45,7 @@
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (a template app gives `ops` in its `main`), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --specialize=yes --target=wasm32 --wasm-stack-size=1048576; runtime.js: the release one, comments stripped (scripts/strip-js-comments.mjs); runtime.js.br: Brotli quality 11, Node zlib
-# tools: roc nightly-2026-12-28-23ebd0a, zig 0.17.0, node v26.15.1, boink 0.0.9
+# tools: roc nightly-2026-12-31-c54e76d, zig 0.17.0, node v26.15.1, boink 0.0.9
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
 web/size/counter_l3.wasm	95220	96320
 web/size/jsbench_l3.wasm	119704	120832
