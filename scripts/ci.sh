@@ -1280,7 +1280,8 @@ fi
 capped mobile-check "${Z[@]}" mobile-check
 capped anim-test "${Z[@]}" anim-test
 capped hostlib-sqlite-test "${Z[@]}" hostlib-sqlite-test hostlib-tcp-test
-capped gpu-zig-test "${Z[@]}" -Dgpu gpu-zig-test
+# Two jobs, each with half of the mutants: one job of all needs more than 600 s.
+capped_jobs gpu-zig-test "env BOINK_GPU_MUTANTS=0:92 ${Z[*]} -Dgpu gpu-zig-test" "env BOINK_GPU_MUTANTS=92: ${Z[*]} -Dgpu gpu-zig-test"
 # The DVUI GPU host's presents: Linux x64 with Xvfb.
 x11_gpu() { [ "$(uname -m)" = x86_64 ] && command -v Xvfb > /dev/null; }
 if x11_gpu; then
