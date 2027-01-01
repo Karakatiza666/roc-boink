@@ -336,8 +336,11 @@ test "present: the gate keeps the order of the queue: a kind behind a gated list
     const r1 = try f.record(0);
     try quad(r1, .{ .canvas = .{ .handle = cv.handle } }, .over, 0, 0, W, H, white, null);
     const s1 = try f.p.hand(r1);
+    // The latch: G has the list and the kind in its first round, so a kind that goes first has its answer before the gate counts.
+    f.s.testCloseLatch();
     try cv.send(f.p, 2, .{ 0, 0, 200, 255 });
     const t = try f.s.submit(137, 0, "", "", 0);
+    f.s.testOpenLatch();
     try until(f.s, struct {
         fn c(s: *gpu.Service) bool {
             return s.pipeStats().gate_waits >= 1;
