@@ -3252,7 +3252,7 @@ With a type that has none, the app starts fresh after each build. boink names th
 | `Remote`, `Loaded`, `Motion`, `Timeline`, `Controls`, GPU handles of core | They have no codec methods, so the app starts fresh |
 | A password or another secret | Saved like other text, in the `sessionStorage` of the tab, in dev mode only |
 
-With `Routes.Model` inside a record of your own, the page of the kept route shows for a moment before the page of the address.
+With `Routes.Model` inside a record of your own, the page of the kept route mounts for a moment before the page of the address. Its effects and loads start, and a `Router.push!` of that page leaves one more history entry.
 
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 

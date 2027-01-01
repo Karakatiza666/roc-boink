@@ -129,7 +129,8 @@ if (address.pathname.length > 1) address.pathname = address.pathname.replace(/\/
 // takes the address (keep.zig `keepAddress`). For any other model, such as a record with
 // `Routes.Model` in it, the router hears of the address of this load here, as of a Back or Forward:
 // the address wins, and the page state stays only for the same route. Such a model mounts the page of
-// the kept route for a moment, and this function undoes what that page writes to the address.
+// the kept route for a moment. This function undoes what that page writes to the address, but not a
+// history entry that it adds.
 async function arrive() {
   let file;
   for (let k = 0; k < 200 && !file; k++) {

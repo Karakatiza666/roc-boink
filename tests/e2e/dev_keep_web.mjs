@@ -71,6 +71,7 @@ check(await shows('#post', 'Post 7'), 'a load at another address shows its page'
 check(await until(outer), 'and keeps the state outside the page');
 await page.waitForTimeout(500);
 check(new URL(page.url()).pathname === '/posts/7' && (await text('#post')) === 'Post 7', 'the address stays');
+check((await page.title()) !== 'New', 'and nothing of the kept page: not its title');
 
 edit(`${dir}/shared/Theme.roc`, '\tencoder_for : _\n\tparser_for : _\n', '');
 const notKept = /boink dev: not kept: no JSON codec for `Theme`/;

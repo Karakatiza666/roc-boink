@@ -1,5 +1,6 @@
 <script lang="roc">
 import core.Form
+import core.Router
 
 # A `Form` in a page state: the kept model has it (tests/e2e/dev_keep_web.mjs).
 Code : [Required, Server(Str)]
@@ -22,6 +23,9 @@ init = |_| { form: Form.new({ title: "" }) }
 </script>
 
 <section>
+	<boink:title>New</boink:title>
+	<!-- A page that writes the address when it mounts: a kept one must not win over the load's. -->
+	<boink:effect key={"mount"} do={|ctx| Router.replace!(ctx, "/new")} />
 	<input id="title" aria-label="Title" bind:value={form.draft.title} />
 	<button id="touch" onclick={|_| form = form.touch("title")}>Touch</button>
 	<span id="issues">{form.issues("").len().to_str()}</span>
