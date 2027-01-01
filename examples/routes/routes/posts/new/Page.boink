@@ -16,6 +16,9 @@ Draft := { title : Str }.{
 		{ output: if (issues.is_empty()) Ok({ title: d.title }) else Err(issues), hints: [] }
 	}
 	is_eq : _
+	# The codec of the kept model of `boink dev`, which keeps the form over a build.
+	encoder_for : _
+	parser_for : _
 }
 
 spec : Form.Spec(Draft, { title : Str }, Code)

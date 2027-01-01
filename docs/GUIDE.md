@@ -3244,7 +3244,13 @@ Theme := [Light, System, Dark].{
 }
 ```
 
-With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page.
+With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page. The page state stays only for the same route.
+
+| In the model | After a build |
+|---|---|
+| A `Form` | Kept when its draft and issue code types have the two methods: values, visited fields, issues and the state. A submit or a check that ran is over, so the state is `Editing` |
+| `Remote`, `Loaded`, `Motion`, `Timeline`, `Controls`, GPU handles of core | They have no codec methods, so the app starts fresh |
+| A password or another secret | Saved like other text, in the `sessionStorage` of the tab, in dev mode only |
 
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 

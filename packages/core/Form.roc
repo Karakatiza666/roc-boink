@@ -34,6 +34,14 @@ Form(i, c) := {
 	## What a submit does with a checked value, and the effectful checks.
 	Spec(i, o, c) : { send! : o, Io({}) => Try({}, Http.Error), later : List(Form.Later(i, c)) }
 
+	## The codec of a kept model (dev mode, `Ctx.Keep`). A form that is read back has no task: it
+	## is not sending and checks nothing, and `focus` 0 moves no focus.
+	encoder_for : _
+	parser_for = |format| {
+		parse = Saved.parser_for(format)
+		|input| parse(input).map_ok(|r| { value: read_back(r.value), rest: r.rest })
+	}
+
 	new : i -> Form(i, c)
 	new = |d| { draft: d, initial: d, touched: [], found: [], checking: [], since: [], submits: 0, focus: 0, state: Editing }
 
@@ -196,6 +204,30 @@ Form(i, c) := {
 		}
 }
 
+# The fields of a saved `Form`, which its `parser_for` reads.
+Saved(i, c) := {
+	draft : i,
+	initial : i,
+	touched : List(Str),
+	found : List({ path : Str, code : c }),
+	checking : List(Str),
+	since : List(Str),
+	submits : U64,
+	focus : U64,
+	state : [Editing, Sending, Sent, Failed(Http.Problem)],
+}.{
+	parser_for : _
+}
+
+read_back : Saved(i, c) -> Form(i, c)
+read_back = |f| {
+	state = match f.state {
+		Sending => Editing
+		other => other
+	}
+	Form.{ draft: f.draft, initial: f.initial, touched: f.touched, found: f.found, checking: [], since: [], submits: f.submits, focus: 0, state }
+}
+
 # `prefix` covers `path`: the whole form, the path itself, or a group above it.
 covers : Str, Str -> Bool
 covers = |prefix, path| prefix == "" or path == prefix or path.starts_with("${prefix}.")
@@ -223,6 +255,9 @@ expect pointer_path("#/items/0/name") == "items.0.name"
 expect covers("address", "address.city") and !covers("address", "addressee") and covers("", "x")
 
 Probe := { name : Str, rows : List({ id : Str, label : Str }) }.{
+	encoder_for : _
+	parser_for : _
+
 	check : Probe -> Form.Report({ name : Str }, [Required, Server(Str)])
 	check = |p| {
 		row_issues = p.rows.keep_if(|r| r.label.is_empty()).map(|r| { path: "rows.${r.id}.label", code: Required })
@@ -254,4 +289,17 @@ expect {
 	f3 = Form.sent(f2, f1.draft, f1.draft.check().hints, Err(HttpErr(Status(res))))
 	# `name` was edited while the send was in flight: its 422 issue is dropped.
 	again and f3.issues("").map(|x| x.path) == ["rows.k7.label"] and f3.state == Editing and f3.focus == 1
+}
+
+# A form read back from a kept model: nothing is under way.
+expect {
+	f0 : Form(Probe, [Required, Server(Str)])
+	f0 = Form.new({ name: "", rows: [{ id: "k7", label: "" }] })
+	sending = { ..Form.begin(f0.touch("name")) ?? f0, checking: ["name"], since: ["name"], focus: 2, found: [{ path: "name", code: Server("taken") }] }
+	kept : Try(Form(Probe, [Required, Server(Str)]), _)
+	kept = Json.parse(Json.to_str(sending))
+	match kept {
+		Ok(f) => f.state == Editing and f.checking.is_empty() and f.since.is_empty() and f.focus == 0 and f.submits == 1 and f.touched == ["name", ""] and f.draft == f0.draft and f.found.len() == 1
+		Err(_) => Bool.False
+	}
 }
