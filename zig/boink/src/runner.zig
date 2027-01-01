@@ -46,6 +46,7 @@ const roc_targetm = @import("roc_target.zig");
 const plugin_pathm = @import("plugin_path.zig");
 const stagem = @import("stage.zig");
 const npmm = @import("npm.zig");
+const crashm = @import("crash.zig");
 const limitm = @import("limit.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
@@ -1278,7 +1279,9 @@ fn buildRunner(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), o: Options
     if (Io.Dir.cwd().access(io, exe, .{})) |_| return exe else |_| {}
     // With the suffix of the target: roc then writes the file with this name on each system.
     const tmp = try std.fs.path.join(a, &.{ dir, try std.mem.concat(a, u8, &.{ "runner-part", target.exe_suffix }) });
-    const res = limitm.run(a, io, .{ .name = "`roc build` of the plugin runner", .kind = .roc, .file = build_path, .hint = try loopHint(a, build_src) }, .{ .argv = &.{ o.roc, "build", "--specialize=yes", runnerOpt(got.urls), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) } }) catch |e| {
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(a, &.{ o.roc, "build", "--specialize=yes", runnerOpt(got.urls), try roc_targetm.targetArg(a, target), try std.fmt.allocPrint(a, "--output={s}", .{try rocPath(a, tmp)}), try rocPath(a, build_path) });
+    const res = crashm.again(a, io, .{ .name = "`roc build` of the plugin runner", .kind = .roc, .file = build_path, .hint = try loopHint(a, build_src) }, &argv, 2) catch |e| {
         try err.print(a, "boink: cannot run {s}: {s}\n", .{ o.roc, @errorName(e) });
         return null;
     };

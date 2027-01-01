@@ -14,7 +14,7 @@
 # | dep     | upper imports a package; a change there | the same tree reuses the runner; the change gives a second runner and the new output |
 # | stale   | a stored output with `<script module>`  | the same boink uses it (SCRIPT); another boink build makes a new runner and a new output |
 # | exe-boink | as exe, checked by another boink build | a second stored transform of the Exe plugin    |
-# | dead    | a stand-in roc that dies, or prints nothing, in `version` or in the build of the runner | an error that says it; no runner |
+# | dead    | a stand-in roc that dies, or prints nothing, in `version` or in the build of the runner | an error that says it; no runner. When only the first build dies, the next one gives the runner |
 # | noplug  | `boink check --no-plugins`             | Page.up fails: claimed, and no plugin runs     |
 # | verify  | `boink check --verify-plugins`         | passes (Upper is deterministic)                |
 # | roc     | `{n + "x"}` in Page.up                 | roc's error at Page.up:13                     |
@@ -821,6 +821,15 @@ for c in "version:kill -KILL \$\$:version\` gave no version (terminated with sig
 	expect dead $? "${c#*:}"
 	[ "$(runners dead)" = 0 ] || bad "dead: a runner after a dead $sub" dead
 done
+# Only the first build of the runner crashes.
+printf '#!/bin/sh\nif [ "$1" = build ] && mkdir "%s" 2>/dev/null; then kill -SEGV $$; fi\nexec "%s" "$@"\n' "$(realpath "$out")/dead-once" "$(realpath "$roc")" > "$out/dead_roc.sh"
+timeout 300 "$boink" check --roc="$out/dead_roc.sh" "$out/dead/app.roc" > "$out/dead.log" 2>&1
+code=$?
+if [ $code != 0 ] || [ "$(runners dead)" != 1 ] || ! grep -qF "boink: roc crashed, so boink runs it again with --no-cache. The crash: signal 11 (SIGSEGV)" "$out/dead.log"; then
+	bad "dead: no second build of the runner after a crash (exit $code)" dead
+else
+	say "dead ok (the build of the runner runs again after a crash)"
+fi
 
 # golden: the map composed through each plugin, and boink check's report of roc's error
 # through each map (the check_map case of tests/boink, through a plugin).

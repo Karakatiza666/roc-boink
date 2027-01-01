@@ -13,7 +13,7 @@
 # | error | exit 1, report | (not run)      | the build report                       | build       |
 # | silent | exit 0, no text, an output | (not run) | the line that roc stopped         | build       |
 # | jobs  | SIGSEGV, passes with one job | (not run) | (not read)                    | see below   |
-# A roc that crashes runs again with --no-cache, then also with --jobs=1 (main.zig `spawnAgain`).
+# A roc that crashes runs again with --no-cache, then also with --jobs=1 (crash.zig `again`).
 # `boink dev` counts the repeats of its builds, and tells the last words of roc with no directory (crash.zig).
 # Mode `jobs`: after a build that only one job passed, the next 20 builds start with one job, but not with
 # another roc or with the author's own `-j` (main.zig `OneJob`).

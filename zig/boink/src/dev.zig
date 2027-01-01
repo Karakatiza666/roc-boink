@@ -108,6 +108,7 @@ const runnerm = @import("runner.zig");
 const sortm = @import("sort.zig");
 const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
+const crashm = @import("crash.zig");
 const mainm = @import("main.zig");
 const bundlem = @import("bundle.zig");
 const npmm = @import("npm.zig");
@@ -1160,10 +1161,10 @@ const Dev = struct {
 
     /// Say how often roc crashed in this session, and the last words of roc, when `report` tells a repeat.
     fn countCrash(d: *Dev, report: []const u8) !void {
-        const n = std.mem.count(u8, report, mainm.crash_repeat);
+        const n = std.mem.count(u8, report, crashm.repeat);
         if (n == 0) return;
         d.roc_crashes += @intCast(n);
-        const last = if (std.mem.lastIndexOf(u8, report, mainm.crash_words)) |at| std.mem.sliceTo(report[at..], '\n') else "";
+        const last = if (std.mem.lastIndexOf(u8, report, crashm.last_words)) |at| std.mem.sliceTo(report[at..], '\n') else "";
         try say(d.io, "boink dev: roc crashed and ran again, {d} times in this session{s}\n", .{ d.roc_crashes, last });
     }
 
