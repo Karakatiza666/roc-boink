@@ -2176,6 +2176,7 @@ const Part = struct { span: usize, data: usize, parent: u32, off: u32, depth: u3
 /// the length, the spare capacity can keep the pointer of a dropped item: its block may be
 /// free or another value's now, so it is no part of the model.
 fn liveEnd(ws: []align(1) const usize, k: usize, p: usize, s: usize) usize {
+    if (ws[k] & 3 == 1) return if (k >= 2) sliceLiveEnd(ws[k - 2], p, s) else 0;
     if (k + 2 >= ws.len or ws[k] != p) return 0;
     const len = ws[k + 1];
     const cw = ws[k + 2];
@@ -2185,6 +2186,18 @@ fn liveEnd(ws: []align(1) const usize, k: usize, p: usize, s: usize) usize {
     const end = s + mem.rdUsize(s + 12);
     if (cap == 0 or len > cap or end <= p or (end - p) % cap != 0) return 0;
     return p + len * ((end - p) / cap);
+}
+
+/// The end of the items in the allocation `p` of span `s`, which a seamless slice from
+/// `first` holds; 0 when not known. The slice also keeps the items before it. Roc writes the
+/// item count of the allocation two words before the data (`setAllocationElementCount` of its
+/// list.zig). The item size divides the bytes before the slice and all bytes, so their
+/// divisor is the item size or a multiple of it.
+fn sliceLiveEnd(first: usize, p: usize, s: usize) usize {
+    const end = s + mem.rdUsize(s + 12);
+    if (first <= p or first >= end) return 0;
+    const count: u64 = mem.rdUsize(p - 8);
+    return @intCast(@min(end, p + count * std.math.gcd(first - p, end - p)));
 }
 
 /// Words the deep check reads at most. More: no check (an incomplete count could make a false line).
