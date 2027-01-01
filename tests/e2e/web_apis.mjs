@@ -83,6 +83,8 @@ async function open({ permissions = [], init, release, url } = {}) {
   page.on('pageerror', (e) => errors.push(`page: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(url ?? (release ? releaseOrigin : origin));
+  // `load` can come before the first view, and a key before it reaches no subscription.
+  await page.waitForSelector('#app > *', { state: 'attached' });
   return page;
 }
 
