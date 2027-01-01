@@ -54,7 +54,11 @@ pub const Options = struct {
     any: bool = false,
     /// `--verify-plugins`: each hook runs twice, with no store, and must give the same.
     verify: bool = false,
+    /// A source file with the text of an editor, which is not on the disk.
+    open: ?Open = null,
 };
+
+pub const Open = struct { path: []const u8, bytes: []const u8 };
 
 /// A module that a plugin made.
 pub const Made = struct { name: []const u8, text: []const u8, value: ?pluginm.Value = null, plugin: []const u8 };
@@ -265,6 +269,10 @@ const Bake = struct {
         var out: std.ArrayList(Source) = .empty;
         var trusted: std.ArrayList(Source) = .empty;
         for (paths.items) |p| {
+            if (b.openText(p)) |bytes| {
+                try out.append(b.a, .{ .path = p, .hash = FileHash.hash(0, bytes), .size = bytes.len, .mtime = 0, .ctime = 0, .inode = 0 });
+                continue;
+            }
             const real = try foldersm.shown(b.a, b.o.app_dir, p);
             const st = Io.Dir.cwd().statFile(b.io, real, .{}) catch |x| {
                 try b.o.err.print(b.a, "boink: cannot read {s}: {s}\n", .{ real, @errorName(x) });
@@ -287,7 +295,13 @@ const Bake = struct {
         return out.items;
     }
 
+    fn openText(b: *Bake, path: []const u8) ?[]const u8 {
+        const open = b.o.open orelse return null;
+        return if (std.mem.eql(u8, open.path, path)) open.bytes else null;
+    }
+
     fn readSource(b: *Bake, a: std.mem.Allocator, path: []const u8) !?[]const u8 {
+        if (b.openText(path)) |bytes| return try a.dupe(u8, bytes);
         const real = try foldersm.shown(b.a, b.o.app_dir, path);
         return Io.Dir.cwd().readFileAlloc(b.io, real, a, .limited(1 << 30)) catch |x| switch (x) {
             error.OutOfMemory => return x,

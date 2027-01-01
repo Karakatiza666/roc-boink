@@ -39,6 +39,7 @@
 # | art-clash | ArtYARD.roc, A.roc, assets/packs/yard.pack in the app | an error that names both |
 # | art-tool | the tool tests/plugin/art/up; `boink plugin pin`; then another hash | the asset in upper case; one run for each input; PLUGIN PIN, and the tool does not run |
 # | art-pack | the tool `boink-pack`; the check again; arguments that no encoder has | packed slices; no second run; PLUGIN TOOL |
+# | art-open | check; `emit --assets --stdin` with the text of one file | the new text in `.boink/app-open/`, and no change in the app |
 # | art-encode | check; `emit --assets` as in `boink dev`; that with a changed file; build; `emit --assets` | the runs of the encoder: one for each file, then 0, 1, 1, 0. `boink dev` takes the output of a check or a release, and a release takes none of `boink dev` |
 # | art-noplug | `boink check --no-plugins` of art    | the directory art is told |
 # | golden  | the ok, exe, roc, exe-roc, md, md-roc, md-cell, md-boink and md-folder-report cases | each map and report equals its golden in tests/plugin/golden/ (UPDATE_GOLDEN=1 writes them) |
@@ -382,6 +383,24 @@ if [ "$kinds" != " dev dev release release" ]; then
 	bad "art-dev: the packs are of the builds$kinds" art-dev
 else
 	say "art-dev ok"
+fi
+
+# art-open: the text of an editor in place of a file. The app of the last build stays as it is.
+art_copy art-open
+d=$out/art-open
+yard() { cat "$d/.boink/$1/assets/packs/yard.pack"; }
+check art-open
+before=$(yard app; cat "$d/.boink/app/plugins/art/emit/sources")
+if ! printf 'THREE' | timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets --stdin art/yard/2.raw > "$out/art-open.log" 2>&1; then
+	bad "art-open: emit failed" art-open
+elif [ "$(yard app-open)" != "$(yard app | sed 's/two/THREE/')" ]; then
+	bad "art-open: the pack is $(yard app-open)" art-open
+elif [ "$before" != "$(yard app; cat "$d/.boink/app/plugins/art/emit/sources")" ] || [ "$(cat "$d/art/yard/2.raw")" != two ]; then
+	bad "art-open: a file of the app changed" art-open
+elif ! printf 'two' | timeout 300 "$boink" emit --app="$d/app.roc" --roc="$roc" --assets --stdin art/yard/2.raw > "$out/art-open.log" 2>&1 || [ "$(yard app-open)" != "$(yard app)" ]; then
+	bad "art-open: the second text is not there" art-open
+else
+	say "art-open ok"
 fi
 
 # art-same: the title of a stored warning is changed. A batch that runs again writes its record
