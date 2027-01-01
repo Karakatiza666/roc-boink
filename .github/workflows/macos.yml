@@ -1,7 +1,7 @@
 # All macOS and iOS work of the CI, in ONE job on ONE macOS runner (docs/BOINK_MACOS_HANDOVER.md 1.3a): GitHub's
 # macOS runners are scarce, and a run that needs one runner waits for one runner only. Runs on a push to macos-ci,
 # macos-ci-* or ios-ci-*, or by hand (workflow_dispatch), never on master, tags or pull requests. A commit message with
-# [skip mac] skips the run; a docs-only push does not start it. ci/macos-jobs of the commit chooses the steps.
+# [skip mac] skips the run, and a docs-only push does not start it. ci/macos-jobs of the commit chooses the steps.
 #   select               (Linux) reads ci/macos-jobs into outputs, one for each kind of line.
 #   boink-macos-archive  (Linux) the aarch64-macos boink archive, with the `release-bundle` line.
 #   plugin-pages         (Linux) the reference pages of the plugin steps, with the `plugin` line.
@@ -12,9 +12,10 @@
 # The order of the sections keeps the tree clean for the release steps (the iOS sections copy apps into examples/),
 # and groups the steps by the Xcode and by the build of libhost.a that they need:
 #   Xcode 16.4:  release-bundle, macrepro, dvui-mac, dvui-bundle, gpu-surface, outside
-#   Xcode 26.3:  typecheck, engine, host, check, safari, probe; the test host: lives, apps, specs, stubprobe,
-#                gpu, media, boink-test; timings; the release host: releases, axprobe, keysprobe, devmode;
-#                plugin, boinktool; iOS: ios-replay, ios-live, ios-dev, ios-game, ios-tone, ios-wgpu, ios-nav-probe
+#   Xcode 26.3:  typecheck, engine, host, check, safari, probe.
+#                The test host: lives, apps, specs, stubprobe, gpu, media, boink-test. Then timings.
+#                The release host: releases, axprobe, keysprobe, devmode. Then plugin and boinktool.
+#                iOS: ios-replay, ios-live, ios-dev, ios-game, ios-tone, ios-wgpu, ios-nav-probe.
 # The runner image is macos-15, or another one that an `os NAME` line or the input `os` names (the input wins).
 name: macos
 on:
@@ -99,7 +100,7 @@ jobs:
           # list WORD: the rest of each line `WORD ...`; lines WORD...: those lines whole.
           list() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = sys.argv[1] + " "; print(json.dumps([l[len(p):].strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$1"; }
           lines() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = tuple(a + " " for a in sys.argv[1:]); print(json.dumps([l.strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$@"; }
-          # one WORD [DEFAULT]: the rest of the one line `WORD ...`, else DEFAULT (or empty: `none`); two such lines fail.
+          # one WORD [DEFAULT]: the rest of the one line `WORD ...`, else DEFAULT (or empty: `none`). Two such lines fail.
           one() { VALUES=$(list "$1") python3 -I -c 'import json, os, sys; v = json.loads(os.environ["VALUES"]); sys.exit("::error::ci/macos-jobs has %d lines %r" % (len(v), sys.argv[1])) if len(v) > 1 else print(v[0] if v else sys.argv[2])' "$1" "${2:-none}"; }
           os_name() { if [ -n "$INPUT_OS" ]; then echo "$INPUT_OS"; else one os macos-15; fi; }
           # The value first, so that a command that fails fails the step (`echo "x=$(false)"` does not).
@@ -217,7 +218,7 @@ jobs:
     needs: [select, boink-macos-archive, plugin-pages]
     if: ${{ !cancelled() && needs.select.result == 'success' }}
     runs-on: ${{ needs.select.outputs.os }}
-    # The limit of a job on a hosted runner. The steps have the limits of their parts; the sum of them is longer,
+    # The limit of a job on a hosted runner. Each step has the limit of its part. The sum of those limits is longer,
     # so a run of every line can end at this limit: then split ci/macos-jobs over two pushes.
     timeout-minutes: 360
     defaults:
