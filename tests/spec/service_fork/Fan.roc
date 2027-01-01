@@ -42,7 +42,8 @@ Fan := [].{
 			[],
 			[
 				button("fork", fork!),
-				button("close", close!),
+				button("close", |io| close!(io, 250)),
+				button("close-one", |io| close!(io, 50)),
 				button("lanes", lanes!),
 				View.el(line, [Static("id", "log")], [View.text_of(|m| Str.join_with(m.log, ", "))]),
 			],
@@ -265,15 +266,17 @@ fork! = |io|
 
 # A close while a long fork runs (or before it starts): its answer is refused either way. A
 # fork on another port runs meanwhile; after the close a new port forks with the right bytes.
-# A fork that ends before the close gives its answer. So it has 250 slow chunks, about 2 s on the
-# 16 lanes of a page: with 40 it ended first now and then on a loaded machine.
-close! : Io(Fan.Model) => Try({}, [Canceled])
-close! = |io|
+# A fork that ends before the close gives its answer, so the long fork has `n` slow chunks.
+# `#close` uses 250, about 2 s on the 16 lanes of a page: with 40 it ended first now and then on a
+# loaded machine. `#close-one` uses 50, for a pool of one lane, where 250 take longer than
+# `await-work` waits.
+close! : Io(Fan.Model), U8 => Try({}, [Canceled])
+close! = |io, n|
 	match (Worker.open!(io, Fan.service, []), Worker.open!(io, Fan.service, [])) {
 		(Ok(a), Ok(b)) => {
 			io.run!(
 				|io2| {
-					r = shown(call!(io2, a, [253, 250]))
+					r = shown(call!(io2, a, [253, n]))
 					io2.write!(|m| { ..m, note: r })
 					Ok({})
 				},
