@@ -116,7 +116,19 @@ const cases = {
   async 'not-here'() {
     const page = await open({ url: await listen(process.env.NOT_HERE, Number(port) + 2) });
     await page.click('button');
-    await is('each kind with no service answers 3', text(page, '#answers'), '189:3 179:3 245:3 39:3');
+    await is('each kind with no service answers 3', text(page, '#answers'), '189:3 179:3 245:3 39:3 241:3');
+  },
+
+  // tests/spec/tape_media.roc: no add-on takes the kinds of another one. The recorder of core `Tape`
+  // leaves `Media.finish!` to media.js, and the kinds of TCP and SQLite answer 3 with region.js loaded.
+  async kinds() {
+    const page = await open({ url: await listen(process.env.KINDS, Number(port) + 3), permissions: ['camera', 'microphone'] });
+    await page.click('#record');
+    await is('a page with the recorder finishes a recording', text(page, '#clip-out'), 'a clip with bytes');
+    await page.click('#tape');
+    await is('and takes its tape', text(page, '#tape-out'), 'a tape');
+    await page.click('#others');
+    await is('TCP and SQLite are not here, with the add-on region loaded', text(page, '#others-out'), '2:30 PM, 3 not on the web, 3 not on the web');
   },
 
   async print() {

@@ -94,12 +94,12 @@ Tape :: { bytes : List(U8), refers : Bool, body : U64, holds : U64, flags : { st
 
 	## The tape of this game up to now. The recording goes on.
 	take! : Io(s) => Try(List(U8), [Canceled, NoRecorder])
-	take! = |io| taken(io.op!(163, 0, mark, []))
+	take! = |io| taken(io.op!(241, 0, mark, []))
 
 	## The tape of the game before it stopped with an error and started again in the same page.
 	## `NoRecorder` also when it did not.
 	take_crashed! : Io(s) => Try(List(U8), [Canceled, NoRecorder])
-	take_crashed! = |io| taken(io.op!(163, 1, mark, []))
+	take_crashed! = |io| taken(io.op!(241, 1, mark, []))
 
 	## The turns in order: the input of the turn and the hash of its command list. `CutTurn` and
 	## `BadRecord` have the number of whole turns before a tape that is cut or damaged.

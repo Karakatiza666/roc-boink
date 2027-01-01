@@ -77,8 +77,14 @@ if [ "$case" = not-here ] || [ "$case" = all ]; then
 	must_build .tmp/web-apis-not-here/app.roc
 	export NOT_HERE="$root/.tmp/web-apis-not-here/dist"
 fi
+if [ "$case" = kinds ] || [ "$case" = all ]; then
+	rm -rf .tmp/web-apis-kinds && mkdir -p .tmp/web-apis-kinds
+	cp tests/spec/tape_media.roc .tmp/web-apis-kinds/app.roc
+	must_build .tmp/web-apis-kinds/app.roc
+	export KINDS="$root/.tmp/web-apis-kinds/dist"
+fi
 # The check host has the render law.
 must_build examples/web_apis/app.roc --check
-port=$(scripts/free-port.sh 3 8900) || exit 1
+port=$(scripts/free-port.sh 4 8900) || exit 1
 timeout 300 node tests/e2e/web_apis.mjs "$case" examples/web_apis/dist "$port" ${release:+"$release"} || failed=1
 exit "$failed"

@@ -19,7 +19,7 @@
   // or with that of the tape and no call.
   const [OWN, BOTH, TAPED] = [0, 1, 2];
   const HOLDS = { keys: 1, texts: 2, answers: 4 };
-  const TAKE = 163;
+  const TAKE = 241;
   const PAGE_PORT = 0x80000003;
 
   const range = (first, last) => Array.from({ length: last - first + 1 }, (_, i) => first + i);

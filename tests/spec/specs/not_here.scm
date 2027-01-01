@@ -10,5 +10,5 @@
     (seed 1))
   (steps
     (click (role button :name "Call"))
-    (expect-text (css "#answers") "189:3 179:3 245:3 39:3")
+    (expect-text (css "#answers") "189:3 179:3 245:3 39:3 241:3")
     (expect-law)))

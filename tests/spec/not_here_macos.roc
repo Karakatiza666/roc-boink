@@ -17,12 +17,12 @@ main = App.{ init!, view, ops }
 init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { answers: "" }
 
-# A desktop (189), a media (179) and a last (245) kind that no host has, and a file kind (39)
-# inside the range of the file kinds.
+# A desktop (189), a media (179) and a last (245) kind that no host has, a file kind (39) inside the
+# range of the file kinds, and the tape (241), which only a page with the recorder has.
 call! : Io(Model) => Try({}, [Canceled])
 call! = |io| {
 	var $answers = []
-	for kind in [189, 179, 245, 39] {
+	for kind in [189, 179, 245, 39, 241] {
 		$answers = $answers.append("${kind.to_str()}:${io.op!(kind, 0, "", []).status.to_str()}")
 	}
 	answers = $answers
