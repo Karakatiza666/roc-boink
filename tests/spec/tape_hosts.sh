@@ -38,8 +38,8 @@ check() { # FIRST-STEP
 	replay "$work/web.tape" "$1" && grep -q '^ok' "$work/$part.log" ||
 		{ tail -n 20 "$work/$part.log" | cut -c1-600 >&2; echo "tape hosts: FAIL: $part does not play the tape of the browser" >&2; exit 1; }
 	echo "tape hosts: PASS: $part, the hashes of $turns turns are equal"
-	# Before the end record (131, and the count 600 in 2 bytes) is the hash of the last turn.
-	python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); assert b[-3] == 131; b[-4] ^= 1; open(sys.argv[2], "wb").write(b)' "$work/web.tape" "$work/bad.tape"
+	# The end: the hash of the last turn, the record 130 (a handler of the page ran), then 131 with the count 600 in 2 bytes.
+	python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); assert b[-4:] == bytes([130, 131, 216, 4]); b[-5] ^= 1; open(sys.argv[2], "wb").write(b)' "$work/web.tape" "$work/bad.tape"
 	if replay "$work/bad.tape" "$1"; then
 		echo "tape hosts: FAIL: $part took a tape with a changed hash" >&2
 		exit 1
@@ -68,7 +68,7 @@ dvui)
 	;;
 blitz)
 	scripts/blitz.sh spec-host > "$work/blitz-host.log" 2>&1 || { tail -n 30 "$work/blitz-host.log" >&2; exit 1; }
-	build tests/spec/tape.roc --target=x64glibc --output="$work/tape-blitz" --replace-dep ../../platforms/web/main.roc ../../platforms/blitz/spec.roc
+	build tests/spec/tape.roc --target=x64glibc --output="$work/tape-blitz" --replace-dep ./platforms/web/main.roc ./platforms/blitz/spec.roc
 	check "wait 1"
 	;;
 *) echo "tape hosts: no part $part" >&2; exit 2 ;;

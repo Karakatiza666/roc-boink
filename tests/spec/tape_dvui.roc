@@ -10,7 +10,7 @@ import core.Ctx
 import core.Frame
 import core.Lens
 import core.View
-import html.Html exposing [attr, el, text_of]
+import html.Html exposing [attr, el]
 
 # The loop of tape.roc in a window: tests/spec/tape_hosts.sh plays the tape of the browser on it.
 Model : { game : TapeStep.World }
@@ -27,6 +27,5 @@ view =
 		[attr("title", "Tape"), attr("size", "300 200")],
 		[
 			el("canvas", [attr("data-gpu", "board"), attr("id", "board"), attr("css", "width: 200px; height: 100px")], []),
-			el("label", [attr("id", "shown")], [text_of(|m| "turns ${m.game.turns.to_str()} taps ${m.game.taps.to_str()}")]),
 		],
 	)
