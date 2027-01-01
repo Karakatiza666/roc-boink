@@ -32,7 +32,10 @@ Model : Phone.Model
 loop : Frame.Loop(Model)
 loop = Kit.loop(Place.spec, "kit", Phone.kit_of)
 
-main = App.{ init!, view, ops, game: loop }
+keep : Ctx.Keep(Model)
+keep = Kit.keep(Place.spec, Phone.kit_of)
+
+main = App.{ init!, view, ops, game: loop, keep }
 
 init! : Str, Ctx(Model) => Model
 init! = |args, ctx| Phone.init!(args, ctx)

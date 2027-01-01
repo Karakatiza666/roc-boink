@@ -3,7 +3,8 @@
 # scripts/dev-android.sh (tests/android/fake_adb.py) or the fake simulator of scripts/dev-ios.sh
 # (tests/ios/fake_simctl.py, fake_ios.sh). The app is made in .tmp/dev-ANDROID_OR_IOS-assets/app/ with the
 # plugin tests/plugin/art, which makes packs/yard.pack from art/yard/. The app shows the text of
-# that file, and reads it again when a task of it gets the changed paths.
+# that file, and reads it again when a task of it gets the changed paths. The plugin tests/plugin/value makes the
+# module `Depth` from Depth.val, and the app shows its value too.
 #
 # Each good source has 8 bytes: the module of the plugin has the length, and another one is a build.
 #
@@ -17,9 +18,12 @@
 # |      | away again                        |                                                           |
 # | 6    | the text `ask pack`, with no index | the app says which pack file is not on the device         |
 # | 7    | Android: a write that fails       | the terminal and the app say so; the next save sends all  |
-# | 8    | boink ends, a source changes, and | only the changed file goes                                |
+# | 8    | the text of Depth.val             | no build and no start: the app shows the new value        |
+# |      | a value with a fault              | no build: the app shows the file and the line, and keeps the value |
+# |      | a good value                      | no build: the report goes, and the app shows the value    |
+# | 9    | boink ends, a source changes, and | only the changed file and the empty Depth.rows go: the build has the value |
 # |      | boink starts again                |                                                           |
-# | 9    | an app with no such task          | after a save the app starts again, with no build          |
+# | 10   | an app with no such task          | after a save the app starts again, with no build. A changed value is a build |
 #
 # Usage: scripts/dev-mobile-assets.sh android|ios ROC HOST.a. Run after `zig build boink plugin-host
 # media-libs`. BOINK: another boink. Exit 0 when each check holds.
@@ -40,19 +44,22 @@ rm -rf "$w"
 mkdir -p "$app/art/yard" "$app/assets" "$dev/data" "$dev/bin"
 printf 'yard one' >"$raw"
 echo note >"$app/assets/first.txt"
+echo 'sand one' >"$app/Depth.val"
 cat >"$app/Build.roc" <<'R'
 app [build] {
 	pf: platform "../../../platforms/plugin/main.roc",
 	plugin: "../../../packages/plugin/main.roc",
 	art: "../../../tests/plugin/art/main.roc",
+	value: "../../../tests/plugin/value/main.roc",
 }
 
 import plugin.BoinkPlugin
 import plugin.Build
 import art.Art
+import value.Value
 
 build : Build
-build = Build.{ plugins: [BoinkPlugin.use(Art.plugin, { prefix: "Art" })] }
+build = Build.{ plugins: [BoinkPlugin.use(Art.plugin, { prefix: "Art" }), BoinkPlugin.use(Value.plugin, {})] }
 R
 sed 's/Counter/Page/g' "examples/$mode/counter/app.roc" >"$app/app.roc"
 cat >"$app/Page.boink" <<'R'
@@ -60,13 +67,14 @@ cat >"$app/Page.boink" <<'R'
 import core.Asset
 import core.Ctx
 import core.Io
+import Depth
 
-Model : { text : Str }
+Model : { text : Str, depth : Str }
 
 init! : Str, Ctx(Model) => Model
 init! = |_args, ctx| {
 	ctx.latest!("files", watch!)
-	{ text: "none" }
+	{ text: "none", depth: Depth.built }
 }
 
 read! : Io(Model), Str => Str
@@ -89,7 +97,8 @@ watch! = |io| {
 	if text == "ask pack" {
 		_ = read!(io, "packs.index")
 	}
-	io.write!(|m| { ..m, text })
+	depth = read!(io, "Depth.rows")
+	io.write!(|m| { text, depth: if (depth == "") m.depth else depth })
 	match Asset.changed!(io) {
 		Ok(_) => watch!(io)
 		Err(Canceled) => Err(Canceled)
@@ -100,6 +109,7 @@ watch! = |io| {
 
 <column>
 	<text>{text}</text>
+	<text>{depth}</text>
 </column>
 R
 printf 'host-parts\nstart\ndev 400000\n' >"$w/steps.txt"
@@ -141,8 +151,9 @@ a1=$dev/app-1.log a2=$dev/app-2.log a4=$dev/app-4.log
 
 start
 lines 500 1 "$log" 'started build 1' "1: build 1 starts"
-check "1: two files went first" 'grep -q "boink dev: 2 files of assets/" "$log"'
+check "1: three files went first" 'grep -q "boink dev: 3 files of assets/" "$log"'
 lines 30 1 "$a1" '"yard one"' "1: the app reads the pack"
+lines 30 1 "$a1" '"sand one"' "1: the app has the value of the build"
 sleep 1.5
 
 printf 'yard two' >"$raw"
@@ -180,28 +191,44 @@ if [ "$mode" = android ]; then
 	lines 60 1 "$log" 'cannot write the files of assets/ on .*: tar: write error' "7: the terminal says that the write failed"
 	lines 20 1 "$a1" '^dev error \[The files of assets/ are not on this device' "7: the app says it too"
 	printf 'yard new' >"$raw"
-	lines 60 1 "$log" ' 2 files of assets/ .*; the app has them' "7: the next save sends all files"
+	lines 60 1 "$log" ' 3 files of assets/ .*; the app has them' "7: the next save sends all files"
 	lines 20 1 "$a1" '"yard new"' "7: the app shows the new file"
 	lines 20 3 "$a1" '^dev error \[\]' "7: the report goes"
 fi
-check "2 to 7: no build and no start" '! grep -q "build 2" "$log" && [ ! -e "$a2" ]'
+
+gone=$(grep -c '^dev error \[\]' "$a1")
+echo 'sand two' >"$app/Depth.val"
+lines 60 1 "$log" 'values with no build in' "8: a changed value needs no build"
+lines 20 1 "$a1" '"sand two"' "8: the app shows the new value"
+echo 'bad sand' >"$app/Depth.val"
+lines 60 1 "$log" '^Depth.val:1: the text \(line 1\) is bad' "8: a value with a fault is told with its file and line"
+lines 20 1 "$a1" '^(dev error \[)?Depth.val:1: the text ' "8: the app shows the report"
+check "8: the old value stays" '[ "$(cat "$(files)/dev-files/Depth.rows")" = "sand two" ] && ! grep -q "bad sand" "$a1"'
+echo 'sand six' >"$app/Depth.val"
+lines 60 1 "$a1" '"sand six"' "8: the app shows the good value"
+lines 20 $((gone + 1)) "$a1" '^dev error \[\]' "8: the report goes"
+check "2 to 8: no build and no start" '! grep -q "build 2" "$log" && [ ! -e "$a2" ]'
 
 stop
 printf 'yard end' >"$raw"
 log=$w/dev2.log
 start
-lines 500 1 "$a2" '"yard end"' "8: the app of a new session reads the new file"
-check "8: only that file went" 'grep -q "boink dev: 1 file of assets/" "$log"'
+lines 500 1 "$a2" '"yard end"' "9: the app of a new session reads the new file"
+lines 20 1 "$a2" '"sand six"' "9: and the value"
+check "9: only the changed files went" 'grep -q "boink dev: 2 files of assets/" "$log"'
 sleep 1.5
 
 sed -i '/ctx.latest!/d; s/_args, ctx/_args, _ctx/' "$app/Page.boink"
-lines 300 1 "$log" 'started build 2' "9: build 2 starts"
+lines 300 1 "$log" 'started build 2' "10: build 2 starts"
 sleep 1.5
 printf 'yard fin' >"$raw"
-lines 60 1 "$log" 'no task of the app takes changed assets; the app starts again' "9: no task takes the file"
-lines 60 1 "$a4" '^> dev' "9: the app starts again"
-check "9: no build 3" '! grep -q "build 3" "$log"'
-check "9: the file on the device is the new one" '[ "$(cat "$(files)/dev-files/packs/yard.pack")" = "yard fin" ]'
+lines 60 1 "$log" 'no task of the app takes changed assets; the app starts again' "10: no task takes the file"
+lines 60 1 "$a4" '^> dev' "10: the app starts again"
+check "10: no build 3" '! grep -q "build 3" "$log"'
+check "10: the file on the device is the new one" '[ "$(cat "$(files)/dev-files/packs/yard.pack")" = "yard fin" ]'
+echo 'sand end' >"$app/Depth.val"
+lines 60 1 "$log" 'no task of the app takes the changed values: a build' "10: no task takes the value"
+lines 300 1 "$log" 'started build 3' "10: and it is a build"
 stop
 check "no refused and no unknown call" '[ ! -f "$dev/violations" ] || { cat "$dev/violations"; false; }'
 [ $fails -eq 0 ] && echo "dev-$mode-assets: pass" || { echo "dev-$mode-assets: $fails failed (files in $w)"; exit 1; }

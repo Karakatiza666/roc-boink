@@ -39,7 +39,7 @@
 //! goes on with the old files, and the next good save needs no build either. A desktop app that does
 //! not take the files starts again. On macOS, a changed source is a build. A changed value of a module
 //! (`plugin.Value`) is a file of the app too, so it needs no build; stdout has the reason when it does.
-//! Web and DVUI, values (`plugin.Data`): a change of only a value of a claimed file runs no build. The app
+//! Web, DVUI, Android and iOS, values (`plugin.Data`): a change of only a value of a claimed file runs no build. The app
 //! gets the file of the value (`boink emit --app= --live`). A value with a fault is a report with its
 //! line, the app goes on with the last good one, and the next good save needs no build.
 //! Packs (packlook.zig): when the running game cannot take a changed pack in place (its images,
@@ -161,6 +161,11 @@ const Host = enum {
     /// A desktop app that takes changed files of `assets/` while it runs (`dev-assets`).
     fn takesAssets(h: Host) bool {
         return h == .dvui or h == .blitz;
+    }
+
+    /// The running app takes a changed value of a claimed file (`liveOnly`).
+    fn takesValues(h: Host) bool {
+        return h == .web or h == .dvui or h.remote();
     }
 };
 
@@ -730,8 +735,7 @@ const Dev = struct {
             d.assets_failed = false;
             if (!d.live_failed) try d.post(.mended);
         }
-        const refused = if (d.rem) |r| r.took == .no else sources and d.assets_seq != last and d.desk.child != null and !d.assetsTaken();
-        if (refused) {
+        if ((sources or d.rem != null) and d.refused(last)) {
             try say(io, "boink dev: no task of the app takes changed assets; the app starts again\n", .{});
             try d.post(.{ .reload = .{ .build = d.good, .nokeep = d.nokeep() } });
         }
@@ -792,6 +796,13 @@ const Dev = struct {
         }
     }
 
+    /// Whether no task of the app took the `assets` after number `last`. A device that gives no answer reads the
+    /// files when the app runs again.
+    fn refused(d: *Dev, last: u32) bool {
+        if (d.rem) |r| return r.took == .no;
+        return d.assets_seq != last and d.desk.child != null and !d.assetsTaken();
+    }
+
     /// Whether a task of the desktop app took the last `assets`. The answer of a host with a slow frame can
     /// take a while.
     fn assetsTaken(d: *Dev) bool {
@@ -819,10 +830,10 @@ const Dev = struct {
         return d.assets_failed or d.live_failed;
     }
 
-    /// Web, DVUI: when only values of plugins' modules changed that the running app takes as files
+    /// Web, DVUI, a device: when only values of plugins' modules changed that the running app takes as files
     /// (main.zig `emitLive`), give it those, with no build. False: a build is needed.
     fn liveOnly(d: *Dev) !bool {
-        if ((d.host != .web and d.host != .dvui) or d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
+        if (!d.host.takesValues() or d.good == 0 or (d.failed and !d.runsNewest()) or d.exported) return false;
         var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena_state.deinit();
         const a = arena_state.allocator();
@@ -853,7 +864,7 @@ const Dev = struct {
             if (!d.assets_failed) try d.post(.mended);
         }
         // The state goes over a new start, but its files are those of the build.
-        if (d.assets_seq != last and d.desk.child != null and !d.assetsTaken()) {
+        if (d.refused(last)) {
             try say(d.io, "boink dev: no task of the app takes the changed values: a build\n", .{});
             return false;
         }

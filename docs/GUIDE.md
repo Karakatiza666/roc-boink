@@ -3303,6 +3303,7 @@ boink dev --host=ios app.roc        # the iOS simulator, on a Mac with Xcode
 |---|---|
 | Start the command | boink picks the device, installs the debug host when it is missing or changed, builds the app and starts it |
 | Change the markup | The app shows the new markup. No build runs |
+| Change a value of a `.rocl` file that the game takes with `live` | The running game has the new value. No build runs. A wrong value shows its line in the banner, and the game keeps the last good one |
 | Change the code | boink builds the app. The app restarts and keeps its model |
 | Make a compile error | The report shows in a banner at the bottom of the screen. The app keeps running its last good build |
 | Fix the error | The next good build removes the banner |

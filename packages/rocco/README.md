@@ -135,6 +135,8 @@ A cue that finds no room is dropped, so give `cues.room` of the `Game.Spec` the 
 | a type in `Yard.rocl`, or code | a build. The game goes on |
 | a second use of `Yard.built`, or a use of another value of `Yard` | each change of a value is a build, because this code has the old value. A line of `boink dev` says so |
 
+This works on the web, DVUI and Android. The iOS simulator uses the same way, which was not tried with a game there or on a device. On Blitz and macOS a changed value is a build.
+
 A game with `open!` starts again after a build, because `open!` makes its world. Without a build it goes on.
 
 The heights of a land from files (`Kit.land`) go to the running game with `land: Live.land({ ground, sim, changed })` beside `tables`: the picture, the colliders, and with `changed` the ways ([terrain](https://github.com/Karakatiza666/rocconstein/tree/main/packages/terrain)).
