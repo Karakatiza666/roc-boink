@@ -6,7 +6,7 @@
 Each upload path (a literal or a glob) must end in a file name with a literal extension of ALLOWED,
 so it cannot match an .app, .a, .o, .tar.gz or .tbd, a program (no extension) or a whole directory.
 A negated path (`!...`) only takes files away. The first exception: the two release artifacts of the
-release-bundle job, each in a step whose `if` needs the job's upload line and which keeps it 7 days, with
+release-bundle section of the job mac, each in a step whose `if` needs the upload line and which keeps it 7 days, with
 their files by their names and nothing else. release-macos: the Roc bundles roc-boink-macos (the platform,
 with libhost.a and the generated .tbd stubs inside), roc-boink-core and roc-boink-appkit, manifest-macos.json,
 stubs.txt (the generator's summary: install names, sizes, counts, sha256), and dvui-arm64mac/, the arm64mac
@@ -15,7 +15,10 @@ with its license texts, .tbd stubs, link lines and summaries), which the release
 manifest-ios.json and header-ios.roc. So a .tbd stub leaves the runner only in release-macos. The second
 exception: the artifact boink-macos of the Linux job boink-macos-archive, the boink archive of a release for
 aarch64-macos (the same file users download) and its .sha256, for release-bundle to test on the Mac; kept
-1 day. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
+1 day. The third exception: the directories of DIRECTORIES, uploaded whole, each by its one artifact. They hold
+what the test scripts of the simulator and of the DVUI smoke write (consoles, logs, screenshots, traces and
+result bundles); the apps that those sections build are in .tmp/ios and .tmp/smoke/apps, never there.
+A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
 """
 import re
 import sys
@@ -28,7 +31,7 @@ except ImportError:
 ALLOWED = {"ax", "err", "json", "log", "md", "out", "png", "txt", "verdict"}
 # The files live in directories, never inside a bundle.
 BUNDLE = re.compile(r"\.(app|framework|xctest|dSYM)(/|$)")
-EXCEPTION_JOB = "release-bundle"
+EXCEPTION_JOB = "mac"
 EXCEPTION_IF = "needs.select.outputs.release_bundle_upload == 'true'"
 # A release artifact: (the files that leave the runner in it only, its other files).
 EXCEPTIONS = {
@@ -47,6 +50,15 @@ EXCEPTIONS = {
 BOINK_JOB = "boink-macos-archive"
 BOINK_NAME = "boink-macos"
 BOINK_PATHS = {"dist/boink/boink-X-aarch64-macos.tar.gz", "dist/boink/boink-X-aarch64-macos.tar.gz.sha256"}
+# Artifact -> the one directory that it uploads whole (job mac).
+DIRECTORIES = {
+    "ios-replay": "out",
+    "ios-live": "out",
+    "ios-game": "out",
+    "ios-tone": "out",
+    "ios-nav-probe": ".tmp/nav/*/out",
+    "log-arm64mac": ".tmp/smoke/log/",
+}
 
 
 def why_not(path, job, cond, name, days):
@@ -73,6 +85,8 @@ def why_not(path, job, cond, name, days):
         if set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", given)) != {"env.VERSION"}:
             return "another expression than env.VERSION in the name of the boink archive"
         return None if days == 1 else "the boink archive is not kept 1 day"
+    if name in DIRECTORIES and path == DIRECTORIES[name]:
+        return None if job == EXCEPTION_JOB else "the directory %s leaves only from the job %s" % (path, EXCEPTION_JOB)
     if "**" in path:
         return "`**` matches whole directories"
     if BUNDLE.search(path):

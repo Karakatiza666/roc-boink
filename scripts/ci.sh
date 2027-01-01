@@ -97,9 +97,6 @@
 #                      match a program, a bundle or a library (PyYAML; without it the step fails)
 #                      and scripts/macos-counters-check.py: the expect-appkit counters of
 #                      Steps.swift equal those of packages/spec/Step.roc, with a built-in mutant,
-#                      and scripts/macos-summary.py --self-test: the verdicts of the run's summary table
-#                      on crafted jobs (a selected job that was skipped, a capacity cancel, a null conclusion
-#                      are failures; an unselected skipped job is not), and the summary job's needs
 #                      and scripts/macos-overlay-check.sh --self-test and --source: no geometry type
 #                      (CGFloat, NSPoint, NSRect, ...) in a Swift collection of the host (handover 1.6)
 #                      and scripts/macos.sh info-plist-check: the goldens of the bundle's Info.plist, plain and
@@ -1011,7 +1008,7 @@ capped boink-lsp-2 "${Z[@]}" boink-lsp-test-2
 capped boink-lsp-3 "${Z[@]}" boink-lsp-test-3
 for s in boink-test-1 boink-test-2 boink-test-3 boink-test-4 boink-test-5 boink-test-6 boink-test-7 boink-test-8 boink-test-9; do capped "$s" "${Z[@]}" "$s"; done
 capped macos-upstream scripts/macos-upstream-check.sh
-capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && python3 -I scripts/macos-summary.py --self-test && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check && scripts/macos.sh src-check && scripts/macos.sh gpu-check'
+capped macos-artifacts sh -c 'python3 -I scripts/macos-artifacts-check.py && python3 -I scripts/macos-counters-check.py && scripts/macos-overlay-check.sh --self-test && scripts/macos-overlay-check.sh --source && scripts/macos.sh info-plist-check && scripts/macos.sh src-check && scripts/macos.sh gpu-check'
 capped macos-engine "${Z[@]}" macos-engine-test
 capped_jobs macos-linux "${Z[*]} macos-linux-test" "${Z[*]} macos-linux boink plugin-host" "bash tests/boink/macos_bundle/run.sh $ROOT/zig-out/bin/boink $ROC .tmp/macos-bundle-test" "scripts/dev-macos.sh linux $ROC zig-out/macos-linux/libhost.a" "scripts/macos-misplaced-mutant.sh $ZIG $ROC" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 1/3" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 2/3" "python3 -I tests/macos/frame_write_mutants.py $ZIG $ROC 3/3" "env ROC=$ROC ZIG=$ZIG scripts/release-macos.sh self-test" "env ZIG=$ZIG scripts/release-macos.sh boink-archive-self-test" "python3 -I scripts/macos-repro.py --self-test" "python3 -I scripts/macos-swift-names.py --self-test" "python3 -I scripts/macos-swift-names.py"
 capped macos-linux-spec "${Z[@]}" macos-linux-spec

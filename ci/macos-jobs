@@ -1,5 +1,7 @@
-# Jobs the macOS workflow runs on a push to macos-ci. One name per line; # starts a comment.
-# Edit this file in the same push to choose the jobs. Known names:
+# The steps of the one macOS job (job mac of .github/workflows/macos.yml) on a push to macos-ci, macos-ci-* or
+# ios-ci-*, or a run by hand. One name per line; # starts a comment. Edit this file in the same push to choose
+# the steps. Each name selects one section of the job; the sections run one after the other on one runner, so
+# the time of a run is the sum of the selected sections (at most the 6 hours of a hosted runner). Known names:
 #   engine     zig build macos-engine and macos-engine-test (native aarch64-macos)
 #   check      boink check of each examples/macos/*/app.roc (not the *_l3 ones)
 #   typecheck  swiftc -typecheck of the Swift host and its test build (scripts/macos.sh typecheck)
@@ -11,66 +13,67 @@
 #              present); then tln-arm64mac (sha256 checked) installs boink through the fake GitHub API
 #              (scripts/boink-tool-mac.sh ci); the summary and logs in log-boinktool
 #   plugin     real Build.roc builds for arm64mac, x64mac under Rosetta if present (scripts/plugin-smoke.sh);
-#              also selects the Linux job plugin-pages, whose pages of examples/docs_md must be equal. Then
+#              also selects the Linux job plugin-pages, whose pages of examples/docs_md must be equal (the Mac job
+#              starts after it). Then
 #              `npm` of Build.roc with npm, pnpm, Yarn and bun (scripts/npm-field.sh, ci/npm-tools)
 #   devmode    D3: boink dev on a copy of counter with the release host in a window (scripts/dev-macos.sh mac):
 #              a markup swap, a handler edit with the model kept, a swap against build 2; the log in log-devmode
 #   host       libhost.a (scripts/macos.sh host), counter linked, its symbol check
-#   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
+#   app NAME   the apps section: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME>.steps (scripts/macos.sh app NAME);
 #              one line per app
-#   bundle APP  the specs job, after the specs (step M8): the test host, APP built and put in NAME.app
+#   bundle APP  the specs section, after the specs (step M8): the test host, APP built and put in NAME.app
 #              (scripts/macos.sh bundle APP), file-checked, its specs run on the bundle's program
-#   live APP   the lives job (step M12): the test host, APP built and run in the step mode with
+#   live APP   the lives section (step M12): the test host, APP built and run in the step mode with
 #              real HTTP requests to a python3 http.server on 127.0.0.1 (scripts/macos.sh live)
-#   spec APP NAME   the specs job (step M3): the test host, APP built, then
+#   spec APP NAME   the specs section (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
 #              (an APP with no examples/macos folder: the app of app_src in scripts/macos.sh and
 #              tests/spec/specs/NAME.scm, the specs that the other runners share)
-#   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP>.steps,
+#   edit APP   (apps section) the Edit menu on the test host: tests/macos/edit-<APP>.steps,
 #              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
-#   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
-#   menus APP  (apps job) the standard menu bar on the test host: tests/macos/menus-<APP>.steps,
+#   edit-mutant APP  (apps section) the test host without its Edit menu: the edit steps must fail
+#   menus APP  (apps section) the standard menu bar on the test host: tests/macos/menus-<APP>.steps,
 #              its dump of titles, keys and enabled items against menus-<NAME>.out (scripts/macos.sh menus)
-#   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
+#   ax APP     (apps section) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
-#   ax-mutant APP  (apps job) the host that names a control and not its cell: the tree and the app's
+#   ax-mutant APP  (apps section) the host that names a control and not its cell: the tree and the app's
 #              specs must fail (scripts/macos.sh ax-mutant)
-#   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
-#   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
-#   tab APP    (apps job) the Tab order from launch, after a change of the page, plain and with full keyboard
+#   shot APP   (apps section, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases section, below)
+#   window APP (apps section) resize and close, gated; the key view loop and full screen, reported
+#   tab APP    (apps section) the Tab order from launch, after a change of the page, plain and with full keyboard
 #              access: tests/macos/tab-<APP>.steps against .out (scripts/macos.sh tab); todos, gallery
-#   tab-mutant APP  (apps job) the host without its key view loop: the Tab order must fail
-#   pin-mutant APP  (apps job) the host whose list hears focus changes on the main queue:
+#   tab-mutant APP  (apps section) the host without its key view loop: the Tab order must fail
+#   pin-mutant APP  (apps section) the host whose list hears focus changes on the main queue:
 #              specs/pin.scm must fail at expect-focused (scripts/macos.sh pin-mutant); focus
-#   fade-in-mutant APP  (apps job) the host whose row inserts never animate: specs/fade-rows.scm must fail at
+#   fade-in-mutant APP  (apps section) the host whose row inserts never animate: specs/fade-rows.scm must fail at
 #              its first expect-appkit insertAnimated (scripts/macos.sh fade-in-mutant); fade_rows
-#   reduce-motion-mutant APP  (apps job) the host whose row slides stay slides under Reduce Motion:
+#   reduce-motion-mutant APP  (apps section) the host whose row slides stay slides under Reduce Motion:
 #              specs/row-effects.scm must fail at expect-appkit insertFade 4 4 (scripts/macos.sh
 #              reduce-motion-mutant); row_effects
-#   swap-reduce-mutant APP  (apps job) the host whose swaps stay pushes, move-ins and reveals under Reduce
+#   swap-reduce-mutant APP  (apps section) the host whose swaps stay pushes, move-ins and reveals under Reduce
 #              Motion: specs/swap.scm must fail at expect-appkit transitionFade 5 5 (scripts/macos.sh
 #              swap-reduce-mutant); swap
-#   swap-edge-mutant APP  (apps job) the host that passes top and bottom unswapped in a y-up layer:
+#   swap-edge-mutant APP  (apps section) the host that passes top and bottom unswapped in a y-up layer:
 #              specs/swap.scm must fail at expect-appkit transitionFromBottom 2 2 (scripts/macos.sh
 #              swap-edge-mutant); swap
-#   disclose-layout-mutant APP  (apps job) the host whose disclosure does not lay the stack out in its
+#   disclose-layout-mutant APP  (apps section) the host whose disclosure does not lay the stack out in its
 #              animation group: specs/disclose.scm must fail at expect-appkit discloseNeighbours 2 2
 #              (scripts/macos.sh disclose-layout-mutant); disclose
-#   spring-mutant APP  (apps job) the host whose CASpringAnimation keeps the default damping:
+#   spring-mutant APP  (apps section) the host whose CASpringAnimation keeps the default damping:
 #              specs/spring.scm must fail at its first expect-anim inside the settling
 #              (scripts/macos.sh spring-mutant); spring
-#   play-reduce-mutant APP  (apps job) the host whose `play:` starts under Reduce Motion:
+#   play-reduce-mutant APP  (apps section) the host whose `play:` starts under Reduce Motion:
 #              specs/pulse.scm must fail at expect-appkit playStart 0 0 (scripts/macos.sh
 #              play-reduce-mutant); pulse
-#   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP>.steps
+#   keys APP   (apps section, reported) probes of undo and of the key view loop: tests/macos/keys-<APP>.steps
 #              (scripts/macos.sh keys APP); todos, gallery
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows and bench_grid
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
-#   release APP  the releases job (QA item 4): the RELEASE host (no test hooks), APP built, bundled (an icon
-#              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The job also
+#   release APP  the releases section (QA item 4): the RELEASE host (no test hooks), APP built, bundled (an icon
+#              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The section also
 #              runs the Stopwatch's UserDefaults across two launches, App Transport
 #              Security of http_fetch, a quarantine flag on About.app (spctl, open). So list stopwatch,
 #              http_fetch and about for those. `release about` also runs `boink bundle` (bundle-cli): About.app, and
@@ -78,31 +81,34 @@
 #              smoke, the UserDefaults check and the quarantine check gate (an app not listed is missing), the rest warns.
 #              sync also runs the checks of ST9 (another process's write of UserDefaults) and ST10 (flock files);
 #              any list with a release line runs the deep link check (RT13, Nav.app with a URL scheme, built by the check); both warn
-#   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
-#   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
+#   shot APP   the same section: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
+#   outside    the outside-user section (QA item 6): the release host built with Xcode, then only what a user would
 #              get copied outside the checkout, counter and stopwatch built there with the Command Line
 #              Tools selected, with the stubs and sysroot copied from the CLT SDK (a) and with no Apple tools (b, measured
 #              only). The stage is a stand-in from the checkout, not the platform bundle (release-bundle builds from that)
 #   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
 #              and the two apps built on the runner, the specs run by scripts/safari-spec.py, the verdict lines
 #              compared with the goldens; the summary shows the Safari version and the JSPI check (no flag)
-#   os macos-26 a second runner version: the apps, specs (with the bundles) and releases jobs run on macos-15 and on
-#              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
-#              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
-#   release-bundle  (also selects the Linux job boink-macos-archive: the aarch64-macos boink archive as the release
-#              makes it, tested here by scripts/release-macos.sh boink-archive: sha256, codesign -v, its unsigned
-#              mutant, boink check and build of counter from the bundle URLs)
-#              the macOS platform bundle (scripts/release-macos.sh, VERSION in the job's env): the
+#   os IMAGE   the runner image of the job (default macos-15; at most one such line), e.g. `os macos-26` (arm64,
+#              Xcode 26.3 present) for a run that checks that version; the input `os` of a run by hand wins. The
+#              sections of Xcode 16.4 fail on an image without it (select-xcode).
+#              The names of the artifacts apps-IMAGE, shots-IMAGE, specs-IMAGE and releases-IMAGE carry it
+#   release-bundle  (also selects the Linux job boink-macos-archive, which the Mac job waits for: the aarch64-macos
+#              boink archive as the release makes it, tested here by scripts/release-macos.sh boink-archive: sha256,
+#              codesign -v, its unsigned mutant, boink check and build of counter from the bundle URLs)
+#              the macOS platform bundle (scripts/release-macos.sh, VERSION of build.zig.zon): the
 #              test host and the control of the test code check, the release host and host-check, then
 #              `bundle` (core and appkit, the .tbd stubs generated from libhost.a into the stage, the
 #              overlay and layout checks, roc bundle of roc-boink-macos, manifest-macos.json) and
 #              `check` (counter and todos built from the bundle URLs with no SDK: env -i, DEVELOPER_DIR=
 #              /nonexistent, PATH=/usr/bin:/bin; otool -L, 0 SDK paths, a launch); then the DVUI half for arm64mac
 #              (scripts/release-dvui.sh mac-targets and mac-check: hosts, SDL3, AccessKit, stubs; apps built from them,
-#              headless runs and a window counter; artifact release-macos, dvui-arm64mac/); no bundle upload. It needs only
-#              the selection, so it starts at once; Xcode 16.4 (the stubs' SDK and the Swift runtime of macOS 15)
-#   release-bundle-upload  with release-bundle: upload the bundles, manifest-macos.json and stubs.txt too
-#              (artifact release-macos, 7 days)
+#              headless runs and a window counter), and the iOS half (scripts/release-ios.sh build, bundle and check); no
+#              bundle upload. The first section of the job; Xcode 16.4 (the stubs' SDK and the Swift runtime of macOS 15)
+#   release-bundle-upload  with release-bundle: upload the bundles, manifest-macos.json, stubs.txt and dvui-arm64mac/
+#              (artifact release-macos) and the iOS bundles, manifest-ios.json and header-ios.roc (artifact release-ios),
+#              7 days; only when no step of the job failed before the upload. A release needs them only for its Mac
+#              half (docs/RELEASING.md): a release without them has no macOS and no iOS platform
 #   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   gpu        GPU15: the GPU kinds on the runner's Metal device (scripts/macos.sh gpu): tests/macos/gpu on the
@@ -113,11 +119,29 @@
 #              library, beside the program and in a Frameworks folder; a sound on the real device is a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
 #              TextEdit as the control; undo and redo gate (TextEdit wrong: "harness", red), the Tabs are a report
-#   macrepro   RB1: on one runner, the release host and the platform bundle built twice at ONE path (build
+#   macrepro   RB1: the release host and the platform bundle built twice at ONE path (build
 #              A saved, the copy removed, a fresh copy, cold Zig caches): same path => same bytes; the bundles and a path scan
 #              compared (scripts/macos-repro.py); red on a difference or a path hit; logs in log-macrepro (1 day)
 #   boink-test  `boink test --host=macos` on a new macOS project, on the Swift test host
-# The full list; at most 3 Mac runners at once (the waves of the workflow).
+#   dvui-mac   the DVUI host on arm64mac from the source: zig build dvui-test-fiber dvui-test-sched spec-dvui
+#              (-Ddvui-target=aarch64-macos.15.0, GNU coreutils from Homebrew); the logs in log-arm64mac
+#   dvui-bundle URL  the smoke of a release's DVUI bundle on arm64mac (scripts/dvui-target-smoke.sh): URL is the
+#              release URL of roc-boink-dvui-platform, whose urls.txt, SHA256SUMS and aarch64-macos boink are read
+#              beside it; at most one such line
+#   gpu-surface  spike S3: a wgpu-native surface on an SDL window on Metal (zig build dvui-gpu-surface)
+#   ios-replay the iOS replay app in the simulator, the oldest and the newest runtime, then the mutants of the
+#              player (scripts/ios.sh; docs/MOBILE_ANIMATION_DESIGN.md 9); artifact ios-replay
+#   ios-live   the live host for the simulator and devices, counter linked and launched with the probe, the stack
+#              apps, remote images, loads, a template app with loads and a WebSocket in the simulator; artifact ios-live
+#   ios-dev    `boink dev --host=ios` with the real xcrun (scripts/dev-ios.sh mac, MI5); artifact ios-dev
+#   ios-game   the devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py), the
+#              libraries of each app; artifact ios-game
+#   ios-tone   the sound of the game app reaches the library of the test (game_check.py tone); artifact ios-tone
+#   ios-wgpu   the pinned static wgpu-native for iOS: tests/ios/wgpu/triangle.m linked for each slice and drawn in
+#              the simulator
+#   ios-nav-probe RUNTIME PART  the navigation probe (experiments/ios-nav-probe/run.sh RUNTIME PART; RUNTIME oldest
+#              or newest, PART uikit, swiftui or mutants), one line per run; artifact ios-nav-probe
+# The list of a release's Mac run (docs/RELEASING.md). A push of iOS work lists the ios-* names it needs.
 engine
 check
 typecheck

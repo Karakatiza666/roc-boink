@@ -1,26 +1,34 @@
-# macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 1.3a). Runs only on a push to
-# macos-ci or macos-ci-* (one branch per step), never on master, tags or pull requests. ci/macos-jobs lists the jobs.
-# A commit message with [skip mac] skips the run; a docs-only push does not start it.
-# The jobs run in waves chained by needs (each job of a wave needs the wave before it, and runs even when a
-# job there failed), at most 3 macOS runners at once in the waves:
-#   wave 1: host, engine, typecheck
-#   wave 2: check, lives, safari, release-bundle (lives caches the test host for wave 3; release-bundle needs
-#           host only, the longest job of wave 1, and runs when host is not selected too; and the Linux job
-#           boink-macos-archive, which makes the archived boink it tests)
-#   wave 3: apps, specs (with the bundles), timings
-#   wave 4: releases, outside, axprobe
-#   wave 5: keysprobe, probe, boink-test
-# stubprobe (MSP1), boinktool (TL1), macrepro (RB1), gpu (GPU15) and media need only select: each starts at once, on its own runner.
-# plugin needs select and the Linux job plugin-pages (its reference pages).
-# A job whose needs are all skipped starts at once, so a list of wave 5 jobs alone has no waves.
-# A `os macos-26` line adds one runner to each of apps and specs in wave 3 (5) and to releases in wave 4 (4).
+# All macOS and iOS work of the CI, in ONE job on ONE macOS runner (docs/BOINK_MACOS_HANDOVER.md 1.3a): GitHub's
+# macOS runners are scarce, and a run that needs one runner waits for one runner only. Runs on a push to macos-ci,
+# macos-ci-* or ios-ci-*, or by hand (workflow_dispatch), never on master, tags or pull requests. A commit message with
+# [skip mac] skips the run; a docs-only push does not start it. ci/macos-jobs of the commit chooses the steps.
+#   select               (Linux) reads ci/macos-jobs into outputs, one for each kind of line.
+#   boink-macos-archive  (Linux) the aarch64-macos boink archive, with the `release-bundle` line.
+#   plugin-pages         (Linux) the reference pages of the plugin steps, with the `plugin` line.
+#   mac                  (macOS) every selected step, one section after the other (the order is below). Each step
+#                        has the time limit of its part, and the job has the 6 hours of a hosted runner.
+# A section runs when its line is selected, also after a failed step of another section (`!cancelled()`): the job is
+# red at the end when a step that gates failed. A step that only reports has continue-on-error.
+# The order of the sections keeps the tree clean for the release steps (the iOS sections copy apps into examples/),
+# and groups the steps by the Xcode and by the build of libhost.a that they need:
+#   Xcode 16.4:  release-bundle, macrepro, dvui-mac, dvui-bundle, gpu-surface, outside
+#   Xcode 26.3:  typecheck, engine, host, check, safari, probe; the test host: lives, apps, specs, stubprobe,
+#                gpu, media, boink-test; timings; the release host: releases, axprobe, keysprobe, devmode;
+#                plugin, boinktool; iOS: ios-replay, ios-live, ios-dev, ios-game, ios-tone, ios-wgpu, ios-nav-probe
+# The runner image is macos-15, or another one that an `os NAME` line or the input `os` names (the input wins).
 name: macos
 on:
   push:
-    branches: [macos-ci, 'macos-ci-*']
+    branches: [macos-ci, 'macos-ci-*', 'ios-ci-*']
     paths-ignore:
       - 'docs/**'
       - '**.md'
+  workflow_dispatch:
+    inputs:
+      os:
+        description: 'The macOS runner image. Empty: the `os` line of ci/macos-jobs, else macos-15.'
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -37,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
+      os: ${{ steps.pick.outputs.os }}
       engine: ${{ steps.pick.outputs.engine }}
       check: ${{ steps.pick.outputs.check }}
       typecheck: ${{ steps.pick.outputs.typecheck }}
@@ -53,7 +62,6 @@ jobs:
       bundles: ${{ steps.pick.outputs.bundles }}
       lives: ${{ steps.pick.outputs.lives }}
       timings: ${{ steps.pick.outputs.timings }}
-      oses: ${{ steps.pick.outputs.oses }}
       releases: ${{ steps.pick.outputs.releases }}
       shots: ${{ steps.pick.outputs.shots }}
       outside: ${{ steps.pick.outputs.outside }}
@@ -65,10 +73,22 @@ jobs:
       macrepro: ${{ steps.pick.outputs.macrepro }}
       gpu: ${{ steps.pick.outputs.gpu }}
       media: ${{ steps.pick.outputs.media }}
+      dvui_mac: ${{ steps.pick.outputs.dvui_mac }}
+      dvui_bundle: ${{ steps.pick.outputs.dvui_bundle }}
+      gpu_surface: ${{ steps.pick.outputs.gpu_surface }}
+      ios_replay: ${{ steps.pick.outputs.ios_replay }}
+      ios_live: ${{ steps.pick.outputs.ios_live }}
+      ios_dev: ${{ steps.pick.outputs.ios_dev }}
+      ios_game: ${{ steps.pick.outputs.ios_game }}
+      ios_tone: ${{ steps.pick.outputs.ios_tone }}
+      ios_wgpu: ${{ steps.pick.outputs.ios_wgpu }}
+      ios_nav_probe: ${{ steps.pick.outputs.ios_nav_probe }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
         shell: bash
+        env:
+          INPUT_OS: ${{ inputs.os }}
         run: |
           set -euo pipefail
           jobs=$(sed 's/#.*//; s/[[:space:]]*$//; /^$/d' ci/macos-jobs)
@@ -79,10 +99,13 @@ jobs:
           # list WORD: the rest of each line `WORD ...`; lines WORD...: those lines whole.
           list() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = sys.argv[1] + " "; print(json.dumps([l[len(p):].strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$1"; }
           lines() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = tuple(a + " " for a in sys.argv[1:]); print(json.dumps([l.strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$@"; }
-          oses() { OSES=$(list os) python3 -I -c 'import json, os; print(json.dumps(["macos-15"] + [o for o in json.loads(os.environ["OSES"]) if o != "macos-15"]))'; }
+          # one WORD [DEFAULT]: the rest of the one line `WORD ...`, else DEFAULT (or empty: `none`); two such lines fail.
+          one() { VALUES=$(list "$1") python3 -I -c 'import json, os, sys; v = json.loads(os.environ["VALUES"]); sys.exit("::error::ci/macos-jobs has %d lines %r" % (len(v), sys.argv[1])) if len(v) > 1 else print(v[0] if v else sys.argv[2])' "$1" "${2:-none}"; }
+          os_name() { if [ -n "$INPUT_OS" ]; then echo "$INPUT_OS"; else one os macos-15; fi; }
           # The value first, so that a command that fails fails the step (`echo "x=$(false)"` does not).
           out() { local v; v=$("${@:2}"); [ -n "$v" ] || { echo "::error::no value of $1"; exit 1; }; echo "$1=$v"; }
           {
+            out os os_name
             out engine has engine
             out check has check
             out typecheck has typecheck
@@ -99,7 +122,6 @@ jobs:
             out bundles list bundle
             out lives list live
             out timings has timings
-            # macos-15 always; `os macos-26` lines add a runner version to the core jobs (apps, specs with the bundles, releases).
             out releases list release
             out shots list shot
             out outside has outside
@@ -107,614 +129,25 @@ jobs:
             out axprobe has axprobe
             out keysprobe has keysprobe
             out release_bundle has release-bundle
-            out oses oses
             out release_bundle_upload has release-bundle-upload
             out macrepro has macrepro
             out gpu has gpu
             out media has media
+            out dvui_mac has dvui-mac
+            out dvui_bundle one dvui-bundle
+            out gpu_surface has gpu-surface
+            out ios_replay has ios-replay
+            out ios_live has ios-live
+            out ios_dev has ios-dev
+            out ios_game has ios-game
+            out ios_tone has ios-tone
+            out ios_wgpu has ios-wgpu
+            out ios_nav_probe list ios-nav-probe
           } >> "$GITHUB_OUTPUT"
-      # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
-      # <name>` lines: the specs job runs each spec of an app (step M3).
-
-  engine:
-    needs: select
-    if: needs.select.outputs.engine == 'true'
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - name: macos-engine
-        shell: bash
-        run: tools/zig/zig build macos-engine 2>&1 | tee engine-build.log
-      - name: macos-engine-test
-        shell: bash
-        run: tools/zig/zig build macos-engine-test 2>&1 | tee engine-test.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-engine
-          path: '*.log'
-          retention-days: 7
-
-  check:
-    needs: [select, host, engine, typecheck]
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.check == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      # plugin-host: boink check runs the Build.roc of voice_memo and visualizer.
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
-      - name: boink check
-        env:
-          ROC: ${{ github.workspace }}/tools/roc/roc
-        shell: bash
-        run: |
-          for f in examples/macos/*/app.roc; do
-            case $f in *_l3/app.roc) continue ;; esac
-            echo "== $f"
-            zig-out/bin/boink check "$f"
-          done 2>&1 | tee boink-check.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-check
-          path: '*.log'
-          retention-days: 7
-
-  # swiftc -typecheck of the Swift host (platforms/macos/host/*.swift) with the engine's
-  # module map: the cheap loop for Swift errors (no Zig, no Roc, no link).
-  typecheck:
-    needs: select
-    if: needs.select.outputs.typecheck == 'true'
-    runs-on: macos-15
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/select-xcode
-      - name: typecheck
-        shell: bash
-        run: scripts/macos.sh typecheck 2>&1 | tee typecheck.log
-      # RT13: the scheme URL mapping (Deeplink.swift) on the vectors the Blitz host's test reads.
-      - name: deeplink
-        shell: bash
-        run: scripts/macos.sh deeplink 2>&1 | tee deeplink.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-typecheck
-          path: '*.log'
-          retention-days: 7
-
-  # The host: libhost.a (the Zig engine adapter and the Swift host, cached on the hash of
-  # its inputs), its Swift symbol check against the stubs (scripts/macos-overlay-check.sh), then counter
-  # linked against it, then the symbol check of the app.
-  # The app is not started (the apps job starts the test build's).
-  host:
-    needs: select
-    if: needs.select.outputs.host == 'true'
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      # Each Swift symbol libhost.a leaves undefined is exported by a .tbd stub of the link
-      # inputs, which `scripts/macos.sh host` copies next to it (docs/BOINK_MACOS_HANDOVER.md 1.6).
-      - name: overlay check
-        shell: bash
-        run: scripts/macos-overlay-check.sh platforms/macos/targets/arm64mac/libhost.a platforms/macos/targets/arm64mac 2>&1 | tee overlay-check.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: build counter
-        shell: bash
-        run: scripts/macos.sh build counter 2>&1 | tee app-build.log
-      - name: nm
-        shell: bash
-        run: scripts/macos.sh nm .tmp/macos/counter 2>&1 | tee nm.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-host
-          path: |
-            *.log
-            .tmp/macos/*.txt
-          retention-days: 7
-
-  # The apps of the `app <name>` lines, one after the other on one test host: the test
-  # build of libhost.a (scripts/macos.sh host test: the engine's test entries and the step
-  # mode, cached apart from the release build), each app built and run on
-  # tests/macos/<name>.steps, its transcript diffed against the Linux test host's
-  # golden. The transcripts and one screenshot per app are artifacts (not compared).
-  apps:
-    needs: [select, host, engine, typecheck, check, lives, safari]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]') }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # 45: about 17 min with 10 apps and 33 apps in `ax all`; the list now has more of each.
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host test
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee host.log
-      # plugin-host: the checks run the Build.roc of voice_memo and visualizer.
-      - name: build boink and the plugin host
-        shell: bash
-        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
-      - name: apps
-        env:
-          APPS: ${{ needs.select.outputs.apps }}
-        shell: bash
-        run: |
-          set -o pipefail
-          fails=0
-          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["APPS"])))')
-          for app in $apps; do
-            echo "== $app"
-            { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
-          done
-          exit $fails
-      # The check lines of ci/macos-jobs (scripts/macos.sh checks): the gated kinds, then the
-      # reported ones, which do not fail the job.
-      - name: checks
-        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
-        env:
-          CHECKS: ${{ needs.select.outputs.checks }}
-        shell: bash
-        run: |
-          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["CHECKS"])))' > check-list.txt
-          scripts/macos.sh checks gated check-list.txt
-      - name: reports
-        id: reports
-        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
-        continue-on-error: true
-        shell: bash
-        run: scripts/macos.sh checks report check-list.txt 2>&1 | tee checks-report.log
-      - name: warnings of the reports
-        if: ${{ always() && needs.select.outputs.checks != '[]' }}
-        shell: bash
-        run: scripts/macos-outcomes.sh warn "shot, window and keys reports=${{ steps.reports.outcome }}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: apps-${{ matrix.os }}
-          path: |
-            *.log
-            .tmp/macos/*.out
-            .tmp/macos/*.err
-            .tmp/macos/*.png
-            .tmp/macos/ax/*.ax
-          include-hidden-files: true
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
-        with:
-          name: shots-${{ matrix.os }}
-          path: .tmp/macos/shots/*.png
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # The specs of the `spec <app> <name>` lines (step M3), then the bundles of the `bundle <app>` lines (step M8:
-  # each app put in NAME.app, file-checked, its specs run on the bundle's own executable with no ROC_ASSETS; the bundles are not artifacts
-  # (scripts/macos-artifacts-check.py): the log has their files, Info.plist and signature): the test build of libhost.a, each
-  # app built once, each spec examples/macos/<app>/specs/<name>.scm turned into canonical step
-  # lines by the Roc emitter (tests/spec/emit.roc, host macos) and run in the spec mode of the
-  # test host; its verdict lines must equal the .verdict golden of the Linux test host.
-  specs:
-    needs: [select, host, engine, typecheck, check, lives, safari]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]') }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # 40: about 10 min with 65 specs; the list now has about twice as many specs and apps.
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host test
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee host.log
-      # plugin-host: the specs and bundles of voice_memo and visualizer run their Build.roc.
-      - name: build boink and the plugin host
-        shell: bash
-        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
-      - name: specs
-        if: ${{ needs.select.outputs.specs != '[]' }}
-        env:
-          SPECS: ${{ needs.select.outputs.specs }}
-        shell: bash
-        run: |
-          set -o pipefail
-          fails=0
-          built=" "
-          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["SPECS"])))' > spec-list.txt
-          while read -r app name; do
-            echo "== $app $name"
-            case $built in *" $app "*) ;; *)
-              scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "spec-build-$app.log" || fails=$((fails + 1))
-              built="$built$app "
-            esac
-            scripts/macos.sh spec "$app" "$name" < /dev/null 2>&1 | tee "spec-$app-$name.log" || fails=$((fails + 1))
-          done < spec-list.txt
-          exit $fails
-      - name: bundles
-        if: ${{ !cancelled() && needs.select.outputs.bundles != '[]' }}
-        env:
-          BUNDLES: ${{ needs.select.outputs.bundles }}
-        shell: bash
-        run: |
-          set -o pipefail
-          fails=0
-          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["BUNDLES"])))')
-          for app in $apps; do
-            echo "== $app"
-            name=$(echo "$app" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
-            { scripts/macos.sh build "$app" && scripts/macos.sh bundle "$app"; } < /dev/null 2>&1 | tee "bundle-$app.log" || fails=$((fails + 1))
-            # Every spec of the app, on the bundle's executable (it finds its assets in the bundle).
-            for scm in examples/macos/$app/specs/*.scm; do
-              spec=$(basename "$scm" .scm)
-              BOINK_EXE="$PWD/.tmp/macos/$name.app/Contents/MacOS/$name" scripts/macos.sh spec "$app" "$spec" < /dev/null 2>&1 | tee "bundle-$app-$spec.log" || fails=$((fails + 1))
-            done
-          done
-          exit $fails
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: specs-${{ matrix.os }}
-          path: |
-            *.log
-            .tmp/macos/*.verdict
-            .tmp/macos/*.err
-            .tmp/macos/*.png
-          include-hidden-files: true
-          retention-days: 7
-
-  # `boink test --host=macos` on a Mac (zig/boink/src/spectest.zig): boink builds the Swift test host
-  # itself (scripts/macos.sh host test), then runs the spec of a new macOS project on it.
-  boink-test:
-    needs: [select, releases, outside, axprobe]
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.boink_test == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: boink test --host=macos
-        env:
-          ROC: ${{ github.workspace }}/tools/roc/roc
-        shell: bash
-        run: |
-          set -o pipefail
-          printf '{"files": [{"name": "roc-boink-macos", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-appkit", "url": "%s"}]}\n' \
-            ../../../platforms/macos/main.roc ../../../packages/core/main.roc ../../../packages/macos/main.roc > local.json
-          zig-out/bin/boink new .tmp/fresh --platform=macos --urls=local.json
-          cd .tmp/fresh
-          "$GITHUB_WORKSPACE/zig-out/bin/boink" test --roc="$ROC" --host=macos 2>&1 | tee "$GITHUB_WORKSPACE/boink-test.log"
-          grep -F 'specs (macos): 1 of 1 passed' "$GITHUB_WORKSPACE/boink-test.log"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-boink-test
-          path: '*.log'
-          retention-days: 7
-
-  # The benchmark's times (tests/macos/bench.md): the two bench apps launched with their
-  # mount flag and BOINK_TIMING=1 (`scripts/macos.sh timing`), three times each, on the
-  # release build of the host and then on its test build (no probe: the counters are off),
-  # then the two bench specs three times each on the test build (the counters on, the
-  # convention check's time apart). Times are noted, not judged; one job, so they compare.
-  timings:
-    needs: [select, host, engine, typecheck, check, lives, safari]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.timings == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: release host, timed launches
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/macos.sh host 2>&1 | tee host-release.log
-          for app in bench_rows bench_grid; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-release-$app.log"; done
-          for i in 1 2 3; do
-            scripts/macos.sh timing bench_rows create < /dev/null 2>&1 | tee -a timing-release.log
-            scripts/macos.sh timing bench_grid build < /dev/null 2>&1 | tee -a timing-release.log
-          done
-      - name: test host, timed launches and the bench specs
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/macos.sh host test 2>&1 | tee host-test.log
-          for app in bench_rows bench_grid; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-test-$app.log"; done
-          for i in 1 2 3; do
-            scripts/macos.sh timing bench_rows create < /dev/null 2>&1 | tee -a timing-test.log
-            scripts/macos.sh timing bench_grid build < /dev/null 2>&1 | tee -a timing-test.log
-          done
-          fails=0
-          for i in 1 2 3; do
-            for spec in "bench_rows rows" "bench_grid grid"; do
-              set -- $spec
-              scripts/macos.sh spec "$1" "$2" < /dev/null > "spec-$1-$2-$i.log" 2>&1 || fails=$((fails + 1))
-              echo "== $1 $2 pass $i: $(grep -m1 '^macos: spec' "spec-$1-$2-$i.log")" | tee -a timing-specs.log
-              grep 'boink-macos: appkit' ".tmp/macos/$1.$2.err" | tee -a timing-specs.log
-            done
-          done
-          exit $fails
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: timings
-          path: '*.log'
-          retention-days: 7
-
-  # Live HTTP of the `live <app>` lines (step M12): the test build of libhost.a, each app built,
-  # then run in the step mode with its requests going out for real, to a `python3 -m http.server`
-  # on the runner's 127.0.0.1 (never the internet): scripts/macos.sh live. The dumps of the tree
-  # are checked for the status badge, the size line, the body, the ping and a refused connection.
-  lives:
-    needs: [select, host, engine, typecheck]
-    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.lives != '[]' }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host test
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee host.log
-      # plugin-host: a `live` line can name an app with a Build.roc.
-      - name: build boink and the plugin host
-        shell: bash
-        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
-      - name: lives
-        env:
-          LIVES: ${{ needs.select.outputs.lives }}
-        shell: bash
-        run: |
-          set -o pipefail
-          fails=0
-          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["LIVES"])))')
-          for app in $apps; do
-            echo "== $app"
-            { scripts/macos.sh build "$app" && scripts/macos.sh live "$app"; } < /dev/null 2>&1 | tee "live-$app.log" || fails=$((fails + 1))
-          done
-          exit $fails
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: lives
-          path: |
-            *.log
-            .tmp/macos/*.live.out
-            .tmp/macos/*.live.err
-            .tmp/macos/live-server.log
-          include-hidden-files: true
-          retention-days: 7
-
-  # The RELEASE bundles, read from outside (design: .tmp/design/mac-runner-qa.md, item 4; scripts/macos-release.sh).
-  # The release host (no test hooks), each `release APP` line built and bundled (an icon stand-in for an app with
-  # no assets/icon.png) and opened with BOINK_TIMING=1 (it quits after turn 1: a launch smoke); then the Stopwatch's
-  # UserDefaults across two launches, App Transport Security of http_fetch, a quarantine flag on About.app
-  # (spctl, open), and window captures of the `shot APP` lines. The apps' builds, the launch smoke and the UserDefaults
-  # check gate the job; ATS, quarantine and the captures warn. All run with continue-on-error, so that each runs,
-  # and the last steps read their outcomes (scripts/macos-outcomes.sh; a timeout is a failure). What they saw is
-  # in the job summary. The artifact holds logs and screenshots only.
-  releases:
-    needs: [select, apps, specs, timings]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.releases != '[]' || needs.select.outputs.shots != '[]') }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # The sum of the checks' own limits is 40 minutes.
-    timeout-minutes: 45
-    env:
-      RELEASES: ${{ needs.select.outputs.releases }}
-      SHOTS: ${{ needs.select.outputs.shots }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host (release)
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      # plugin-host: `boink bundle` of bundle-cli runs the Build.roc of two apps.
-      - name: build boink and the plugin host
-        shell: bash
-        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
-      # A failed build or bundle is a real failure, but the checks after it still run: the gate step at the end fails the job.
-      - name: build and bundle the apps
-        id: prep
-        continue-on-error: true
-        timeout-minutes: 6
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p .tmp/release
-          : > .tmp/release/prep-failed.txt
-          python3 -c 'import json,os; a=json.loads(os.environ["RELEASES"]); [a.append(x) for x in json.loads(os.environ["SHOTS"]) if x not in a]; print("\n".join(a))' > .tmp/release/apps.txt
-          while read -r app; do
-            echo "== $app"
-            scripts/macos-release.sh prep "$app" < /dev/null 2>&1 | tee "prep-$app.log" || echo "$app" >> .tmp/release/prep-failed.txt
-          done < .tmp/release/apps.txt
-          test ! -s .tmp/release/prep-failed.txt
-      - name: launch smoke (BOINK_TIMING=1, quits after turn 1)
-        id: smoke
-        if: ${{ !cancelled() && env.RELEASES != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        run: |
-          mkdir -p .tmp/release
-          fails=0
-          { echo "### Launch smoke (release host, ${{ matrix.os }})"; echo; echo "| app | result | open | first timing line |"; echo "|---|---|---|---|"; } | tee -a .tmp/release/summary.md
-          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))')
-          for app in $apps; do
-            scripts/macos-release.sh smoke "$app" < /dev/null || fails=$((fails + 1))
-          done
-          [ $fails = 0 ]
-      - name: Stopwatch UserDefaults across two launches
-        id: stopwatch
-        if: ${{ !cancelled() && env.RELEASES != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        run: scripts/macos-release.sh stopwatch < /dev/null 2>&1 | tee release-stopwatch.log
-      - name: App Transport Security (http_fetch)
-        id: ats
-        if: ${{ !cancelled() && env.RELEASES != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 3
-        shell: bash
-        run: scripts/macos-release.sh ats < /dev/null 2>&1 | tee release-ats.log
-      - name: quarantine flag and Gatekeeper (about)
-        id: quarantine
-        if: ${{ !cancelled() && env.RELEASES != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 7
-        shell: bash
-        run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
-      - name: ST9 and ST10 (Sync.app, UserDefaults of another process, flock files)
-        id: sync
-        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'sync') }}
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: bash
-        run: scripts/macos-release.sh sync < /dev/null 2>&1 | tee release-sync.log
-      - name: RT13 deep links (Nav.app, a URL scheme)
-        id: deeplink
-        if: ${{ !cancelled() && env.RELEASES != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: bash
-        run: scripts/macos-release.sh deeplink < /dev/null 2>&1 | tee release-deeplink.log
-      - name: boink bundle (About.app made by the CLI)
-        id: bundle-cli
-        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'about') }}
-        continue-on-error: true
-        timeout-minutes: 10
-        shell: bash
-        run: scripts/macos-release.sh bundle-cli < /dev/null 2>&1 | tee release-bundle-cli.log
-      - name: window captures
-        id: shots
-        if: ${{ !cancelled() && env.SHOTS != '[]' }}
-        continue-on-error: true
-        timeout-minutes: 4
-        shell: bash
-        run: |
-          fails=0
-          { echo "### Window captures (${{ matrix.os }})"; echo; echo "| app | capture | ended |"; echo "|---|---|---|"; } | tee -a .tmp/release/summary.md
-          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))')
-          for app in $apps; do
-            scripts/macos-release.sh shot "$app" < /dev/null || fails=$((fails + 1))
-          done
-          [ $fails = 0 ]
-      - name: job summary
-        if: always()
-        shell: bash
-        run: |
-          if [ -f .tmp/release/summary.md ]; then
-            { echo "## releases on ${{ matrix.os }}"; cat .tmp/release/summary.md; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: releases-${{ matrix.os }}
-          path: |
-            *.log
-            .tmp/release/*.md
-            .tmp/release/*.png
-            .tmp/release/*.txt
-            .tmp/release/*.err
-            .tmp/release/*.out
-            .tmp/release/*.log
-          include-hidden-files: true
-          retention-days: 7
-      - name: warnings of the reported checks
-        if: always()
-        shell: bash
-        run: |
-          scripts/macos-outcomes.sh warn \
-            "ATS=${{ env.RELEASES == '[]' && 'not-asked' || steps.ats.outcome }}" \
-            "ST9 and ST10=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'sync')) && 'not-asked' || steps.sync.outcome }}" \
-            "deep links=${{ env.RELEASES == '[]' && 'not-asked' || steps.deeplink.outcome }}" \
-            "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
-      - name: gate (builds, launch smoke, UserDefaults, quarantine, boink bundle)
-        if: always()
-        shell: bash
-        run: |
-          if [ -s .tmp/release/prep-failed.txt ]; then
-            echo "::error::not built or bundled: $(tr '\n' ' ' < .tmp/release/prep-failed.txt)"
-          fi
-          scripts/macos-outcomes.sh gate \
-            "build and bundle=${{ steps.prep.outcome }}" \
-            "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
-            "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
-            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}" \
-            "boink bundle=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'about')) && 'not-asked' || steps.bundle-cli.outcome }}"
 
   # The boink that users download for macOS, made as the release makes it: on Linux, cross-built by the pinned zig
   # (scripts/release-tools.sh build-one, then archive-one: bin/boink signed ad hoc by zig's linker, the licenses), and
-  # handed to release-bundle with its sha256 (artifact boink-macos, 1 day). Selected with the `release-bundle` line.
+  # handed to the release-bundle section with its sha256 (artifact boink-macos, 1 day). Selected with the `release-bundle` line.
   boink-macos-archive:
     needs: select
     if: needs.select.outputs.release_bundle == 'true'
@@ -750,143 +183,223 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The macOS platform bundle of a release (the `release-bundle` line; scripts/release-macos.sh).
-  # First the test build of libhost.a, where each pattern of the test code check must match
-  # (host-control, which then removes that build); then the release build, built fresh with no
-  # cache, and its checks (host-check: 0 B of the test build, minos 15.0, no Swift runtime newer
-  # than macOS 15's). Then `bundle`: roc-boink-core and roc-boink-appkit as scripts/release.sh
-  # makes them, the reexport .tbd stubs generated from libhost.a's undefined symbols straight
-  # into the stage's targets/arm64mac/ (with the licence header; never committed), the overlay
-  # check, the layout check, and `roc bundle --compression 19` of the platform roc-boink-macos;
-  # manifest-macos.json. Then `check` (release step 6 for macOS): counter and todos built from the
-  # bundles' URLs out of an empty Roc cache with no SDK (env -i, DEVELOPER_DIR=/nonexistent, no
-  # SDKROOT, PATH=/usr/bin:/bin), its otool -L, 0 SDK paths, a launch. The logs, stubs.txt and
-  # manifest-macos.json are uploaded; the bundles (and stubs.txt, manifest-macos.json again) only with the line
-  # `release-bundle-upload` (artifact `release-macos`). The stubs leave the runner only inside the platform bundle.
-  release-bundle:
-    # It uses nothing of host; it waits for it only to keep to the waves (host is the longest job of wave 1). A host
-    # that is not selected is skipped, and the job still runs; a host that failed or was cancelled stops it.
-    needs: [select, host, boink-macos-archive]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_bundle == 'true') && (needs.host.result == 'success' || needs.host.result == 'skipped') && needs.boink-macos-archive.result == 'success' }}
-    runs-on: macos-15
-    timeout-minutes: 60
+  # The reference of the plugin section: scripts/plugin-smoke.sh on Linux x64, whose pages of
+  # examples/docs_md the Mac must make byte for byte.
+  plugin-pages:
+    needs: select
+    if: needs.select.outputs.plugin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch tools
+        run: scripts/fetch-tools.sh
+      - name: plugin-smoke
+        shell: bash
+        run: scripts/plugin-smoke.sh 2>&1 | tee plugin-pages.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin-pages
+          path: build/plugin-smoke/pages.txt
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log-plugin-pages
+          path: |
+            *.log
+            build/plugin-smoke/*.log
+          retention-days: 7
+
+  # The one macOS job. Each section ends by moving the logs of the repository root into .tmp/logs/SECTION, so that
+  # the `*.log` of the next section's artifact holds only its own logs.
+  mac:
+    needs: [select, boink-macos-archive, plugin-pages]
+    if: ${{ !cancelled() && needs.select.result == 'success' }}
+    runs-on: ${{ needs.select.outputs.os }}
+    # The limit of a job on a hosted runner. The steps have the limits of their parts; the sum of them is longer,
+    # so a run of every line can end at this limit: then split ci/macos-jobs over two pushes.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
     env:
-      # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5), for this job only: Swift 6.2
-      # and newer call runtime functions (swift_coroFrameAlloc) that macOS 15 does not have, and
-      # apps must run on macOS 15. The stubs are generated from this Xcode's SDK.
-      XCODE: Xcode_16.4.app
-      # The Swift of the iOS host, for the iOS steps only (the live host needs the SDK of iOS 26; ios.yml uses it too).
+      MAC_OS: ${{ needs.select.outputs.os }}
+      RELEASES: ${{ needs.select.outputs.releases }}
+      SHOTS: ${{ needs.select.outputs.shots }}
+      # The Swift of the iOS host, for the iOS steps of release-bundle (the live host needs the SDK of iOS 26).
       IOS_DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Release version (build.zig.zon)
-        shell: bash
         run: echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: test host, the control of the test code check
-        shell: bash
+      # The keys of the libhost.a caches: the release build and the test build with Xcode 26.3, and the release build
+      # with Xcode 16.4 (outside). hashFiles needs the checkout, so the keys are made here.
+      - name: keys of the libhost.a caches
+        id: cache-keys
         run: |
-          set -o pipefail
-          scripts/macos.sh host test 2>&1 | tee host-test.log
-          scripts/release-macos.sh host-control 2>&1 | tee host-control.log
-      - name: release host
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/macos.sh host 2>&1 | tee host.log
-      - name: test code check (0 B), minos, the Swift runtime of macOS 15
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/release-macos.sh host-check 2>&1 | tee host-check.log
-      - name: build boink (for the check's template app)
-        shell: bash
-        run: |
-          set -o pipefail
-          tools/zig/zig build boink 2>&1 | tee boink-build.log
+          {
+            echo "release=libhost-arm64mac-$XCODE-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}"
+            echo "release_16=libhost-arm64mac-Xcode_16.4.app-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}"
+            echo "test=libhost-test-arm64mac-$XCODE-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}"
+          } | tee -a "$GITHUB_OUTPUT"
       - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
-        shell: bash
+        if: ${{ needs.select.outputs.release_bundle == 'true' || needs.select.outputs.macrepro == 'true' || needs.select.outputs.boinktool == 'true' }}
         run: |
           set -euo pipefail
           { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
             rustup component add llvm-tools
             rustc --version
             ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
+
+      # ============================================================ Xcode 16.4
+      # The Swift of macOS 15 (Xcode 16.4, Swift 6.1.2, SDK 15.5): Swift 6.2 and newer call runtime functions
+      # (swift_coroFrameAlloc) that macOS 15 does not have, and apps must run on macOS 15. The stubs come from this SDK.
+      - name: select Xcode 16.4
+        if: ${{ needs.select.outputs.release_bundle == 'true' || needs.select.outputs.macrepro == 'true' || needs.select.outputs.dvui_mac == 'true' || needs.select.outputs.dvui_bundle != 'none' || needs.select.outputs.gpu_surface == 'true' || needs.select.outputs.outside == 'true' }}
+        uses: ./.github/actions/select-xcode
+        env:
+          XCODE: Xcode_16.4.app
+
+      # ------------------------------------------------ release-bundle
+      # The macOS platform bundle of a release (the `release-bundle` line; scripts/release-macos.sh).
+      # First the test build of libhost.a, where each pattern of the test code check must match
+      # (host-control, which then removes that build); then the release build, built fresh with no
+      # cache, and its checks (host-check: 0 B of the test build, minos 15.0, no Swift runtime newer
+      # than macOS 15's). Then `bundle`: roc-boink-core and roc-boink-appkit as scripts/release.sh
+      # makes them, the reexport .tbd stubs generated from libhost.a's undefined symbols straight
+      # into the stage's targets/arm64mac/ (with the licence header; never committed), the overlay
+      # check, the layout check, and `roc bundle --compression 19` of the platform roc-boink-macos;
+      # manifest-macos.json. Then `check` (release step 6 for macOS): counter and todos built from the
+      # bundles' URLs out of an empty Roc cache with no SDK (env -i, DEVELOPER_DIR=/nonexistent, no
+      # SDKROOT, PATH=/usr/bin:/bin), its otool -L, 0 SDK paths, a launch. Then the iOS half and the DVUI half for
+      # arm64mac. The logs, stubs.txt and the manifests are uploaded; the bundles only with the line
+      # `release-bundle-upload` (artifacts release-macos and release-ios), and only when no step of the job failed
+      # before them. The stubs leave the runner only inside the platform bundle and dvui-arm64mac/.
+      # It is the first section: the iOS sections copy apps into examples/, and a release needs a clean tree.
+      - name: 'release-bundle: test host, the control of the test code check'
+        id: rb-control
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          scripts/macos.sh host test 2>&1 | tee host-test.log
+          scripts/release-macos.sh host-control 2>&1 | tee host-control.log
+      - name: 'release-bundle: release host'
+        id: rb-host
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          scripts/macos.sh host 2>&1 | tee host.log
+      - name: 'release-bundle: test code check (0 B), minos, the Swift runtime of macOS 15'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-host.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          scripts/release-macos.sh host-check 2>&1 | tee host-check.log
+      - name: 'release-bundle: build boink (for the check''s template app)'
+        id: rb-boink
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          tools/zig/zig build boink 2>&1 | tee boink-build.log
       # GPUREL: gpu/ of the platform bundle (libboink_gpu.dylib, libwgpu_native.dylib and their license list, with cargo).
-      - name: GPU and media libraries of the bundle (zig build -Dgpu macos-gpu macos-media)
-        shell: bash
+      - name: 'release-bundle: GPU and media libraries of the bundle (zig build -Dgpu macos-gpu macos-media)'
+        id: rb-gpu
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 20
         run: |
           set -o pipefail
           tools/zig/zig build -Dgpu macos-gpu macos-media --summary all 2>&1 | tee gpu-lib.log
           ls -l zig-out/macos-gpu | tee -a gpu-lib.log
-      - name: bundle (stubs, overlay check, layout check, roc bundle)
-        shell: bash
+      - name: 'release-bundle: bundle (stubs, overlay check, layout check, roc bundle)'
+        id: rb-bundle
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-host.outcome == 'success' && steps.rb-gpu.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
           set -o pipefail
           scripts/release-macos.sh bundle "$VERSION" 2>&1 | tee bundle.log
-      - name: check, a user's build from the bundle URLs with no SDK (counter, todos, boink new --platform=macos --urls manifest-macos.json, and a GPU app and an app with files and sounds with their libraries beside them)
-        shell: bash
+      - name: 'release-bundle: check, a user''s build from the bundle URLs with no SDK (counter, todos, boink new --platform=macos --urls manifest-macos.json, and a GPU app and an app with files and sounds with their libraries beside them)'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-bundle.outcome == 'success' && steps.rb-boink.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
           set -o pipefail
           scripts/release-macos.sh check "dist/macos-$VERSION" 2>&1 | tee check.log
       # BN1: boink new --platform macos through macOS's curl, against a local server that serves
       # this run's manifest-macos.json (BOINK_RELEASE_BASE=http://127.0.0.1:PORT/).
-      - name: boink new through curl against a local server with the run's manifest-macos.json
-        shell: bash
+      - name: 'release-bundle: boink new through curl against a local server with the run''s manifest-macos.json'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-bundle.outcome == 'success' && steps.rb-boink.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
           set -o pipefail
           MACOS_MANIFEST="dist/macos-$VERSION/manifest-macos.json" tests/release/boink_new_smoke.sh "$PWD/zig-out/bin/boink" "$VERSION" .tmp/new macos 2>&1 | tee new.log
       # The boink users download (made on Linux by boink-macos-archive): its sha256, its files, codesign -v and the mutant
       # (a copy with the signature removed must fail codesign -v), then boink check and build of counter from the bundle URLs.
       - uses: actions/download-artifact@v8
+        id: rb-archive
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && needs.boink-macos-archive.result == 'success' }}
         with:
           name: boink-macos
           path: boink-archive
-      - name: the archived boink (sha256, codesign -v, its unsigned mutant, check and build counter)
-        shell: bash
+      - name: 'release-bundle: the archived boink (sha256, codesign -v, its unsigned mutant, check and build counter)'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-bundle.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
           set -o pipefail
+          [ "${{ steps.rb-archive.outcome }}" = success ] || { echo "::error::no boink-macos artifact: the Linux job boink-macos-archive did not pass"; exit 1; }
           scripts/release-macos.sh boink-archive boink-archive "dist/macos-$VERSION" 2>&1 | tee boink-archive.log
       # The iOS half (scripts/release-ios.sh): unsigned static libraries, no Apple account.
-      - name: iOS libraries (engine, parser, boink, the Swift host for the simulator and devices)
-        shell: bash
+      - name: 'release-bundle: iOS libraries (engine, parser, boink, the Swift host for the simulator and devices)'
+        id: rb-ios-build
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 25
         run: |
           set -o pipefail
           export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
           scripts/release-ios.sh build 2>&1 | tee ios-build.log
-      - name: iOS bundle (roc-boink-ios, manifest-ios.json, header-ios.roc)
-        shell: bash
+      - name: 'release-bundle: iOS bundle (roc-boink-ios, manifest-ios.json, header-ios.roc)'
+        id: rb-ios-bundle
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-ios-build.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
           set -o pipefail
           export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
           scripts/release-ios.sh bundle "$VERSION" 2>&1 | tee ios-bundle.log
-      - name: iOS check (boink new --platform=ios, build and link from the bundle, launch in the simulator)
-        shell: bash
+      - name: 'release-bundle: iOS check (boink new --platform=ios, build and link from the bundle, launch in the simulator)'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-ios-bundle.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
           set -o pipefail
           export DEVELOPER_DIR=$IOS_DEVELOPER_DIR
           scripts/release-ios.sh check "dist/ios-$VERSION" 2>&1 | tee ios-check.log
       # The DVUI half for arm64mac (scripts/release-dvui.sh): SDL3 needs the SDK, so only the Mac can build the
-      # window host. Stubs from Xcode 16.4's SDK, as the macOS bundle's. After the iOS steps (DEVELOPER_DIR is 16.4 again).
-      - name: DVUI arm64mac targets (hosts, SDL3, AccessKit, stubs)
-        shell: bash
+      # window host. Stubs from Xcode 16.4's SDK, as the macOS bundle's (DEVELOPER_DIR is 16.4 outside the iOS steps).
+      - name: 'release-bundle: DVUI arm64mac targets (hosts, SDL3, AccessKit, stubs)'
+        id: rb-dvui
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' }}
+        timeout-minutes: 30
         run: |
           set -o pipefail
           scripts/release-dvui.sh mac-targets "dist/macos-$VERSION/dvui-arm64mac" 2>&1 | tee dvui-targets.log
-      - name: DVUI check (arm64mac apps from those targets; headless runs and a window counter)
-        shell: bash
+      - name: 'release-bundle: DVUI check (arm64mac apps from those targets; headless runs and a window counter)'
+        if: ${{ !cancelled() && needs.select.outputs.release_bundle == 'true' && steps.rb-dvui.outcome == 'success' }}
+        timeout-minutes: 15
         run: |
           set -o pipefail
           scripts/release-dvui.sh mac-check "dist/macos-$VERSION/dvui-arm64mac" 2>&1 | tee dvui-check.log
-      - name: sizes and hashes
-        if: always()
-        shell: bash
+      - name: 'release-bundle: sizes and hashes'
+        if: ${{ always() && needs.select.outputs.release_bundle == 'true' }}
         run: |
           if [ -d "dist/macos-$VERSION" ]; then
             (cd "dist/macos-$VERSION" && ls -lR && find . -type f -exec shasum -a 256 {} +) 2>&1 | tee release-files.log
           fi
-      # The bundles leave the runner only with the line `release-bundle-upload` in ci/macos-jobs.
+      # The bundles leave the runner only with the line `release-bundle-upload` in ci/macos-jobs, and (the implicit
+      # success() of this `if`) only when no step of the job failed before.
       - uses: actions/upload-artifact@v7
         if: needs.select.outputs.release_bundle_upload == 'true'
         with:
@@ -926,7 +439,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && needs.select.outputs.release_bundle == 'true' }}
         with:
           name: log-release-bundle
           path: |
@@ -939,492 +452,180 @@ jobs:
             .tmp/release-dvui/mac-check/run/counter-window.log
           include-hidden-files: true
           retention-days: 7
+      - name: 'release-bundle: put the logs away'
+        if: ${{ always() && needs.select.outputs.release_bundle == 'true' }}
+        run: mkdir -p .tmp/logs/release-bundle && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/release-bundle/ \;
 
-  # RB1: same path => same bytes (the 0.0.2 criterion; the `macrepro` line; scripts/macos-repro.py). The checkout is
-  # copied to one fixed path ($RUNNER_TEMP/repro/roc-boink) and built there (release host, `bundle`, a cold Zig cache);
-  # its dist/ and libhost.a are saved outside that path and the copy removed; then a fresh copy at the SAME path, a
-  # new cold Zig cache, build B. The bundles decide (red on any difference); the as-built libhost.a is a report; the
-  # path scan runs on both. Needs only select.
-  # Known, for 0.0.3: two DIFFERENT paths still differ (run 48639721679: boink_engine_zcu.o's vmsize +16 and 16 bytes
-  # of Drawing.o), from the zig compile dir and Swift's compile dir in the debug info (-file-compilation-dir,
-  # -debug-prefix-map); that run is the record, and this job no longer builds at two paths.
-  macrepro:
-    needs: select
-    if: needs.select.outputs.macrepro == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      XCODE: Xcode_16.4.app
-    steps:
-      - uses: actions/checkout@v7
-      - name: Release version (build.zig.zon)
-        shell: bash
-        run: echo "VERSION=$(scripts/zon-version.sh)" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
-        shell: bash
-        run: |
-          set -euo pipefail
-          { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
-            rustup component add llvm-tools
-            rustc --version
-            ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
-      - name: build A at the fixed path (release host, bundle; cold Zig cache), saved, the copy removed
-        shell: bash
+      # ------------------------------------------------ macrepro
+      # RB1: same path => same bytes (the 0.0.2 criterion; the `macrepro` line; scripts/macos-repro.py). The checkout is
+      # copied to one fixed path ($RUNNER_TEMP/repro/roc-boink) and built there (release host, `bundle`, a cold Zig cache);
+      # its dist/ and libhost.a are saved outside that path and the copy removed; then a fresh copy at the SAME path, a
+      # new cold Zig cache, build B. The bundles decide (red on any difference); the as-built libhost.a is a report; the
+      # path scan runs on both. The copies leave out what the earlier sections built (.tmp, dist, the host).
+      # Known, for 0.0.3: two DIFFERENT paths still differ (run 48639721679: boink_engine_zcu.o's vmsize +16 and 16 bytes
+      # of Drawing.o), from the zig compile dir and Swift's compile dir in the debug info (-file-compilation-dir,
+      # -debug-prefix-map); that run is the record, and this section builds at one path only.
+      - name: 'macrepro: build A at the fixed path (release host, bundle; cold Zig cache), saved, the copy removed'
+        id: repro-a
+        if: ${{ !cancelled() && needs.select.outputs.macrepro == 'true' }}
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           P=$RUNNER_TEMP/repro/roc-boink
           A=$RUNNER_TEMP/repro-saved-a
           printf 'P=%s\nA=%s\n' "$P" "$A" >> "$GITHUB_ENV"
           mkdir -p "$P"
-          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
+          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out --exclude /.tmp --exclude /dist --exclude /out --exclude /boink-archive --exclude /platforms/macos/targets ./ "$P/"
           (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache tools/zig/zig build -Dgpu macos-gpu macos-media && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-a.log
           mkdir -p "$A/platforms/macos/targets/arm64mac" "$A/dist"
           cp "$P/platforms/macos/targets/arm64mac/libhost.a" "$A/platforms/macos/targets/arm64mac/"
           cp -R "$P/dist/macos-$VERSION" "$A/dist/"
           rm -rf "$P"
-      - name: build B at the same path (a fresh copy, a new cold Zig cache)
-        shell: bash
+      - name: 'macrepro: build B at the same path (a fresh copy, a new cold Zig cache)'
+        id: repro-b
+        if: ${{ !cancelled() && needs.select.outputs.macrepro == 'true' && steps.repro-a.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           [ ! -e "$P" ] || { echo "::error::$P was not removed"; exit 1; }
           mkdir -p "$P"
-          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out ./ "$P/"
+          rsync -a --exclude .zig-global-cache --exclude .zig-cache --exclude zig-out --exclude /.tmp --exclude /dist --exclude /out --exclude /boink-archive --exclude /platforms/macos/targets ./ "$P/"
           (cd "$P" && { ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/macos.sh host && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache tools/zig/zig build -Dgpu macos-gpu macos-media && ZIG_GLOBAL_CACHE_DIR=$P/.zig-global-cache scripts/release-macos.sh bundle "$VERSION"; }) 2>&1 | tee build-b.log
-      - name: compare (bundles decide; the as-built libhost.a a report; path scan)
-        shell: bash
+      - name: 'macrepro: compare (bundles decide; the as-built libhost.a a report; path scan)'
+        if: ${{ !cancelled() && needs.select.outputs.macrepro == 'true' && steps.repro-b.outcome == 'success' }}
+        timeout-minutes: 5
         run: |
           set -o pipefail
           python3 -I scripts/macos-repro.py compare "$A" "$P" "$VERSION" 2>&1 | tee macrepro.log
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && needs.select.outputs.macrepro == 'true' }}
         with:
           name: log-macrepro
           path: |
             *.log
           retention-days: 1
+      - name: 'macrepro: put the logs away and remove the copy'
+        if: ${{ always() && needs.select.outputs.macrepro == 'true' }}
+        run: |
+          mkdir -p .tmp/logs/macrepro && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/macrepro/ \;
+          rm -rf "$RUNNER_TEMP/repro" "$RUNNER_TEMP/repro-saved-a"
 
-  # The accessibility tree of a release app as another process sees it, with Calculator as the control
-  # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
-  axprobe:
-    needs: [select, apps, specs, timings]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.axprobe == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host (release)
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: build and bundle the apps
-        shell: bash
+      # ------------------------------------------------ dvui-mac, dvui-bundle
+      # The DVUI host on arm64mac (docs/DVUI_PARITY_DESIGN.md 8.4): the fiber, scheduler and spec tests from the
+      # source (`dvui-mac`), and with a `dvui-bundle URL` line (the release URL of roc-boink-dvui-platform) the
+      # smoke of that release's bundle (scripts/dvui-target-smoke.sh) with its aarch64-macos boink. The spec driver
+      # and the runners use timeout(1), which macOS has not: these steps put GNU coreutils and bash first in PATH,
+      # and only in their own shell (the iOS steps need the BSD sed of macOS).
+      - name: 'dvui: GNU coreutils and bash'
+        if: ${{ !cancelled() && (needs.select.outputs.dvui_mac == 'true' || needs.select.outputs.dvui_bundle != 'none') }}
         run: |
-          for app in counter stopwatch http_fetch gallery; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
-      - name: the tree from outside
-        id: ax
-        continue-on-error: true
-        # 90 s for the probe's build, then at most 175 s for each of five apps.
-        timeout-minutes: 17
-        shell: bash
-        run: scripts/macos-release.sh axprobe counter stopwatch http_fetch gallery < /dev/null 2>&1 | tee axprobe.log
-      - name: warning of the report
-        if: always()
-        shell: bash
-        run: |
-          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-          scripts/macos-outcomes.sh warn "accessibility from outside=${{ steps.ax.outcome }}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: axprobe
-          path: |
-            *.log
-            .tmp/release/*.log
-            .tmp/release/*.md
-          include-hidden-files: true
-          retention-days: 7
-
-  # Undo, redo and Tab as real keys on the release bundles, with TextEdit as the control
-  # (scripts/macos-release.sh keysprobe). The build, undo and redo gate (the only check of undo and redo:
-  # the in-process edit steps cannot show them); the Tabs are a report.
-  keysprobe:
-    needs: [select, releases, outside, axprobe]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.keysprobe == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host (release)
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: build and bundle the apps
-        shell: bash
-        run: |
-          for app in todos gallery; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
-      - name: the keys from outside
-        id: keys
-        # At most 300 s for each of three apps.
-        timeout-minutes: 16
-        shell: bash
-        run: scripts/macos-release.sh keysprobe < /dev/null 2>&1 | tee keysprobe.log
-      - name: summary
-        if: always()
-        shell: bash
-        run: |
-          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: keysprobe
-          path: |
-            *.log
-            .tmp/release/*.log
-            .tmp/release/*.md
-          include-hidden-files: true
-          retention-days: 7
-
-  # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
-  # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
-  probe:
-    needs: [select, releases, outside, axprobe]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.probe == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: build and run the probe
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p .tmp/probe
-          tools/zig/zig build-lib -target aarch64-macos.15.0 -O ReleaseSafe -lc \
-            --dep fiber -Mroot=platforms/macos/probe/probe.zig -Mfiber=platforms/dvui/host/fiber.zig \
-            -femit-bin=.tmp/probe/libprobe.a
-          swiftc -O -target arm64-apple-macos15.0 -import-objc-header platforms/macos/probe/probe.h \
-            platforms/macos/probe/main.swift .tmp/probe/libprobe.a -o .tmp/probe/probe
-          perl -e 'alarm 60; exec @ARGV' .tmp/probe/probe 2>&1 | tee probe.log
-          test "${PIPESTATUS[0]}" = 0
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-probe
-          path: '*.log'
-          retention-days: 7
-
-  # MSP1, the .tbd stub probe (scripts/macos-stub-probe.sh ci; .tmp/design/macos-stub-probe.md): can the
-  # AppKit platform link and run with only stubs we generate (install names and the names our code
-  # references) and roc's own libSystem.tbd? The test host, the stubs from the runner's SDK (read only),
-  # then counter and swap built on scratch copies of the platform with no Apple tool in the
-  # environment and their specs run, in three variants (flat and reexport stubs in the inputs, a
-  # scratch macos-sysroot). The summary has the criteria. The artifact has the per-stub summaries and
-  # the logs, never the stubs (publishing them needs the user's word).
-  # GPU15: the GPU kinds on the runner's Metal device (scripts/macos.sh gpu). A runner with no
-  # Metal device prints that and passes; the job summary has the line either way.
-  gpu:
-    needs: select
-    if: needs.select.outputs.gpu == 'true'
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: host test
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee gpu-host.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: GPU library (libboink_gpu.dylib, libwgpu_native.dylib)
-        shell: bash
-        run: |
-          tools/zig/zig build -Dgpu macos-gpu --summary all 2>&1 | tee gpu-lib.log
-          ls -l zig-out/macos-gpu | tee -a gpu-lib.log
-      - name: GPU kinds on Metal
-        shell: bash
-        run: |
-          scripts/macos.sh gpu 2>&1 | tee gpu.log
-          grep '^macos: gpu:' gpu.log >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-gpu
-          path: |
-            *.log
-            .tmp/macos/gpu*.out
-            .tmp/macos/gpu*.err
-            .tmp/macos/present.png
-            .tmp/macos/over.png
-            .tmp/macos/frame*.out
-            .tmp/macos/frame*.err
-          include-hidden-files: true
-          retention-days: 7
-
-  # Files, sounds, saves, text and the devices of a game on a Mac (scripts/macos.sh media). Runners of macos-26 start sooner than those of macos-15.
-  media:
-    needs: select
-    if: needs.select.outputs.media == 'true'
-    runs-on: macos-26
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: typecheck
-        shell: bash
-        run: scripts/macos.sh typecheck 2>&1 | tee media-typecheck.log
-      - name: host test
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee media-host.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: media library (libboink_media.dylib)
-        shell: bash
-        run: |
-          tools/zig/zig build macos-media --summary all 2>&1 | tee media-lib.log
-          ls -l zig-out/media/aarch64-macos | tee -a media-lib.log
-      - name: files, sounds, saves, text and devices
-        shell: bash
-        run: |
-          scripts/macos.sh media 2>&1 | tee media.log
-          grep '^macos: media:' media.log >> "$GITHUB_STEP_SUMMARY"
-      - name: symbol check of the app
-        shell: bash
-        run: scripts/macos.sh nm .tmp/macos/devices 2>&1 | tee media-nm.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-media
-          path: |
-            *.log
-            .tmp/macos/media*.out
-            .tmp/macos/media*.err
-          include-hidden-files: true
-          retention-days: 7
-
-  stubprobe:
-    needs: select
-    if: needs.select.outputs.stubprobe == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
-        with:
-          path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host test
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
-        run: scripts/macos.sh host test 2>&1 | tee host.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: stub probe
-        shell: bash
-        run: scripts/macos-stub-probe.sh ci 2>&1 | tee stubprobe.log
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: log-stubprobe
-          path: |
-            *.log
-            .tmp/stubprobe/artifact/*-stubs.txt
-            .tmp/stubprobe/artifact/*.log
-            .tmp/stubprobe/artifact/*.md
-            .tmp/macos/*.verdict
-            .tmp/macos/*.err
-          retention-days: 7
-
-  # The reference of the job `plugin`: scripts/plugin-smoke.sh on Linux x64, whose pages of
-  # examples/docs_md the Mac must make byte for byte.
-  plugin-pages:
-    needs: select
-    if: needs.select.outputs.plugin == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: Fetch tools
-        run: scripts/fetch-tools.sh
-      - name: plugin-smoke
-        shell: bash
-        run: scripts/plugin-smoke.sh 2>&1 | tee plugin-pages.log
-      - uses: actions/upload-artifact@v7
-        with:
-          name: plugin-pages
-          path: build/plugin-smoke/pages.txt
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: log-plugin-pages
-          path: |
-            *.log
-            build/plugin-smoke/*.log
-          retention-days: 7
-
-  # The plugin runner on macOS (docs/design/plugin-hosts-design.md 7.2): real Build.roc builds
-  # for arm64mac (scripts/plugin-smoke.sh builds boink and the hosts here); the x64mac runner
-  # runs under Rosetta when the runner has it, else it only links. Then scripts/npm-field.sh.
-  plugin:
-    needs: [select, plugin-pages]
-    if: needs.select.outputs.plugin == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: actions/download-artifact@v8
-        with:
-          name: plugin-pages
-          path: .tmp/pages-x64musl/
-      - name: plugin-smoke
-        shell: bash
-        env:
-          SMOKE_REF: .tmp/pages-x64musl/pages.txt
-        run: scripts/plugin-smoke.sh 2>&1 | tee plugin-smoke.log
-      - name: The limits of roc and the end of its children (limit.zig)
-        run: tools/zig/zig test -lc zig/boink/src/limit.zig
-      # `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a registry of the test.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: npm-field
-        shell: bash
+          brew list coreutils > /dev/null 2>&1 || brew install coreutils
+          brew list bash > /dev/null 2>&1 || brew install bash
+          mkdir -p .tmp/ci-logs
+      - name: 'dvui-mac: tests from the source (fibers, scheduler, specs)'
+        if: ${{ !cancelled() && needs.select.outputs.dvui_mac == 'true' }}
+        timeout-minutes: 40
         run: |
           set -o pipefail
-          tools/zig/zig build host boink plugin-host 2>&1 | tee npm-build.log
-          (cd site && npm ci --ignore-scripts --no-audit --no-fund)
-          tools_path=$(scripts/npm-tools.sh new "$RUNNER_TEMP/npm-tools")
-          PATH="$tools_path:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun 2>&1 | tee npm-field.log
-          # Without esbuild the script skips a part and passes.
-          ! grep '^SKIP' npm-field.log
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: log-plugin
-          include-hidden-files: true
-          path: |
-            *.log
-            build/plugin-smoke/*.log
-            build/plugin-smoke/pages.txt
-            .tmp/npm-field/*.log
-            .tmp/npm-field/log*.txt
-            .tmp/npm-field/requests.txt
-          retention-days: 7
-
-  # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then
-  # roc build --opt=speed of the stub app for arm64mac with no SDK (roc's lld and libSystem.tbd), otool -L,
-  # codesign -v and its unsigned mutant, boink --version, and boink check of a todomvc copy compared with
-  # the archived boink; x64mac links, and runs under Rosetta when the runner has it. Then the Talon install:
-  # tln-arm64mac of roc-talon/talon (its sha256 checked against the release and scripts/talon-pins.txt), the bundles, the fake GitHub API on 127.0.0.1,
-  # `tln tool install` and the installed boink --version. The artifact has the summary and the logs, never a binary.
-  boinktool:
-    needs: select
-    if: needs.select.outputs.boinktool == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - name: rustup's llvm-tools (llvm-ar, llvm-strip for scripts/release-normalize.py)
-        shell: bash
+          export PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix bash)/bin:$PATH"
+          tools/zig/zig build -Droc=tools/roc/roc dvui-test-fiber dvui-test-sched spec-dvui -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee .tmp/ci-logs/tests.log
+      - name: 'dvui-bundle: urls.txt and boink (aarch64-macos archive, sha256 checked)'
+        id: dvui-boink
+        if: ${{ !cancelled() && needs.select.outputs.dvui_bundle != 'none' }}
+        timeout-minutes: 5
+        env:
+          BUNDLE_URL: ${{ needs.select.outputs.dvui_bundle }}
         run: |
           set -euo pipefail
-          { command -v rustup || { echo "::error::no rustup on the runner: release-normalize.py needs rustup's llvm-tools"; exit 1; }
-            rustup component add llvm-tools
-            rustc --version
-            ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/; } 2>&1 | tee llvm-tools.log
-      - name: boink tool
-        shell: bash
-        run: scripts/boink-tool-mac.sh ci 2>&1 | tee boinktool.log
-      - name: job summary
-        if: always()
-        shell: bash
-        run: cat .tmp/boink-tool-mac/summary.md >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || echo "no summary" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p .tmp/out/boink .tmp/dl-release
+          for f in urls.txt SHA256SUMS; do curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"; done
+          line=$(grep -E "^[0-9a-f]{64} [ *]boink-[^ ]+-aarch64-macos\.tar\.gz$" .tmp/dl-release/SHA256SUMS)
+          want=${line%% *}; f=${line##*[ *]}
+          curl -sSfL -o ".tmp/dl-release/$f" "${BUNDLE_URL%/*}/$f"
+          got=$(shasum -a 256 ".tmp/dl-release/$f")
+          got=${got%% *}
+          [ "$got" = "$want" ] || { echo "FAIL: $f sha256 does not match SHA256SUMS"; exit 1; }
+          tar -xzf ".tmp/dl-release/$f" -C .tmp/out/boink
+          ls -l .tmp/out/boink/bin/boink
+      - name: 'dvui-bundle: smoke of the bundle (headless apps and scripts, the window counter)'
+        if: ${{ !cancelled() && needs.select.outputs.dvui_bundle != 'none' && steps.dvui-boink.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          export PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix bash)/bin:$PATH"
+          BOINK=$PWD/.tmp/out/boink/bin/boink scripts/dvui-target-smoke.sh .tmp/dl-release/urls.txt .tmp/smoke 2>&1 | tee .tmp/ci-logs/smoke.log
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && (needs.select.outputs.dvui_mac == 'true' || needs.select.outputs.dvui_bundle != 'none') }}
         with:
-          name: log-boinktool
-          path: |
-            *.log
-            .tmp/boink-tool-mac/*.md
-            .tmp/boink-tool-mac/*.log
-            .tmp/boink-tool-mac/*.txt
-            .tmp/boink-tool-mac/*.err
+          name: log-arm64mac
           include-hidden-files: true
+          path: |
+            .tmp/ci-logs/*.log
+            .tmp/smoke/log/
+            .tmp/smoke/apps/window/counter.png
           retention-days: 7
 
-  # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with
-  # Xcode (the shape a release would ship), then only what a user would get is copied to a directory outside the
-  # checkout (no .git, tests, .tmp, docs) and counter and stopwatch are built there with the Command Line
-  # Tools selected: (a) with the .tbd stubs and the sysroot copied there from the CLT SDK (a user's own SDK; not the
-  # generated stubs of the platform bundle); (b) with no Apple tools (a clean environment, DEVELOPER_DIR pointing
-  # nowhere) and the stubs and the sysroot taken from the checkout's build, which is measured only. `stage` copies a stand-in from the checkout, not the release's platform bundle (the release-bundle
-  # job builds an app from that, scripts/release-macos.sh check); the differences are listed in the summary.
-  outside:
-    needs: [select, apps, specs, timings]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.outside == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    env:
-      # The Xcode of the release host (as the release builds it): Swift of Xcode 26 refers to
-      # _swift_coroFrameAlloc, which the Command Line Tools' SDK 15.5 does not export. The
-      # libhost cache key holds it; select-xcode fails when the image does not have it.
-      XCODE: Xcode_16.4.app
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v6
-        id: libhost
+      # ------------------------------------------------ gpu-surface
+      # Spike S3 (docs/design/gpu-worker-design.md 10.4): tests/dvui/gpu-surface on Metal (SDL_Metal_CreateView), no
+      # product code. Must print `ok` for `cocoa metal` and `cocoa metal, gpu.zig` (each with its PASS line), then
+      # `[gpu-surface] 2 cases, 0 failed`. The build runs the probe itself (run.sh).
+      - name: 'gpu-surface: surface probe (Metal, SDL_Metal_CreateView)'
+        if: ${{ !cancelled() && needs.select.outputs.gpu_surface == 'true' }}
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          tools/zig/zig build -Droc=tools/roc/roc dvui-gpu-surface -Ddvui -Dgpu -Ddvui-target=aarch64-macos.15.0 --summary all 2>&1 | tee gpu-surface.log
+          grep -qF '[gpu-surface] 2 cases, 0 failed' gpu-surface.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.gpu_surface == 'true' }}
+        with:
+          name: log-gpu-surface-macos
+          path: gpu-surface.log
+          retention-days: 7
+
+      # ------------------------------------------------ outside
+      # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with
+      # Xcode 16.4 (the shape a release would ship: Swift of Xcode 26 refers to _swift_coroFrameAlloc, which the Command
+      # Line Tools' SDK 15.5 does not export), then only what a user would get is copied to a directory outside the
+      # checkout (no .git, tests, .tmp, docs) and counter and stopwatch are built there with the Command Line
+      # Tools selected: (a) with the .tbd stubs and the sysroot copied there from the CLT SDK (a user's own SDK; not the
+      # generated stubs of the platform bundle); (b) with no Apple tools (a clean environment, DEVELOPER_DIR pointing
+      # nowhere) and the stubs and the sysroot taken from the checkout's build, which is measured only. `stage` copies a
+      # stand-in from the checkout, not the release's platform bundle (the release-bundle section builds an app from that,
+      # scripts/release-macos.sh check); the differences are listed in the summary. It is the last section of Xcode 16.4:
+      # it selects the Command Line Tools, and the next step selects Xcode 26.3.
+      - name: 'outside: clear the host directory'
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
+        run: rm -rf platforms/macos/targets/arm64mac
+      - uses: actions/cache/restore@v6
+        id: libhost-outside
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'platforms/dvui/host/os.zig', 'platforms/dvui/host/text_sheet.zig', 'hostlib/io/**', 'hostlib/engine/**', 'hostlib/store.zig', 'hostlib/anim/**', 'hostlib/jobs/**', 'hostlib/frame/**', 'hostlib/media/api.zig', 'hostlib/gpu/api.zig', 'hostlib/gpu/commands.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
-      - name: host (release)
-        if: steps.libhost.outputs.cache-hit != 'true'
-        shell: bash
+          key: ${{ steps.cache-keys.outputs.release_16 }}
+      - name: 'outside: host (release)'
+        id: outside-host
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' && steps.libhost-outside.outputs.cache-hit != 'true' }}
+        timeout-minutes: 15
         run: scripts/macos.sh host 2>&1 | tee host.log
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' && steps.outside-host.outcome == 'success' }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.release_16 }}
       # The cache holds targets/arm64mac only: the sysroot (made by `host`) is made here on a hit.
-      - name: sysroot
-        if: steps.libhost.outputs.cache-hit == 'true'
-        shell: bash
+      - name: 'outside: sysroot'
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' && steps.libhost-outside.outputs.cache-hit == 'true' }}
         run: scripts/macos.sh sysroot
-      - name: build boink
-        shell: bash
+      - name: 'outside: build boink'
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
+        timeout-minutes: 10
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: stage what a user would get, twice, outside the checkout
-        shell: bash
+      - name: 'outside: stage what a user would get, twice, outside the checkout'
+        id: outside-stage
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
+        timeout-minutes: 5
         run: |
           set -o pipefail
           mkdir -p .tmp/outside
@@ -1432,8 +633,8 @@ jobs:
           scripts/macos-outside.sh stage "$RUNNER_TEMP/user/a" 2>&1 | tee outside-stage-a.log
           scripts/macos-outside.sh stage "$RUNNER_TEMP/user/b" 2>&1 | tee outside-stage-b.log
           scripts/macos-outside.sh gaps 2>&1 | tee outside-gaps.log
-      - name: select the Command Line Tools
-        shell: bash
+      - name: 'outside: select the Command Line Tools'
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
         run: |
           set -o pipefail
           sudo xcode-select -s /Library/Developer/CommandLineTools
@@ -1441,14 +642,16 @@ jobs:
           echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
           swift=$(DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc --version 2>&1)
           { echo "- developer dir: $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcode-select -p)"; echo "- swiftc: ${swift%%$'\n'*}"; echo "- SDK $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --sdk macosx --show-sdk-version)"; } | tee -a .tmp/outside/summary.md
-      - name: swiftc -typecheck of the host with the Command Line Tools' Swift
+      - name: 'outside: swiftc -typecheck of the host with the Command Line Tools'' Swift'
         id: clt
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' }}
         continue-on-error: true
-        shell: bash
+        timeout-minutes: 5
         run: scripts/macos.sh typecheck 2>&1 | tee outside-typecheck.log
-      # The gate of the job: both apps must build and run. The steps after it still run.
-      - name: (a) stubs copied from the CLT SDK
-        shell: bash
+      # The gate of the section: both apps must build and run.
+      - name: 'outside: (a) stubs copied from the CLT SDK'
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' && steps.outside-stage.outcome == 'success' }}
+        timeout-minutes: 10
         run: |
           set -o pipefail
           echo "#### (a) stubs from the CLT SDK" | tee -a .tmp/outside/summary.md
@@ -1461,11 +664,11 @@ jobs:
           done
           echo "- **(a): $fails of 4 checks (build and launch of 2 apps) failed**" | tee -a .tmp/outside/summary.md
           [ $fails = 0 ] || { echo "::error::outside (a): $fails of 4 builds and launches failed"; exit 1; }
-      - name: (b) no Apple tools, stubs from the build (measured, not shipped)
+      - name: 'outside: (b) no Apple tools, stubs from the build (measured, not shipped)'
         id: bare
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.select.outputs.outside == 'true' && steps.outside-stage.outcome == 'success' }}
         continue-on-error: true
-        shell: bash
+        timeout-minutes: 10
         run: |
           set -o pipefail
           echo "#### (b) no Apple tools, the checkout's stubs" | tee -a .tmp/outside/summary.md
@@ -1482,17 +685,15 @@ jobs:
           done
           echo "- **(b): $fails of 4 checks (build and launch of 2 apps) failed (a report)**" | tee -a .tmp/outside/summary.md
           [ $fails = 0 ]
-      - name: warnings of the reported checks
-        if: always()
-        shell: bash
+      - name: 'outside: warnings of the reported checks'
+        if: ${{ always() && needs.select.outputs.outside == 'true' }}
         run: scripts/macos-outcomes.sh warn "CLT typecheck=${{ steps.clt.outcome }}" "outside (b)=${{ steps.bare.outcome }}"
-      - name: job summary
-        if: always()
-        shell: bash
+      - name: 'outside: job summary'
+        if: ${{ always() && needs.select.outputs.outside == 'true' }}
         run: |
           if [ -f .tmp/outside/summary.md ]; then cat .tmp/outside/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && needs.select.outputs.outside == 'true' }}
         with:
           name: outside
           path: |
@@ -1501,27 +702,155 @@ jobs:
             .tmp/outside/*.log
           include-hidden-files: true
           retention-days: 7
+      - name: 'outside: put the logs away'
+        if: ${{ always() && needs.select.outputs.outside == 'true' }}
+        run: mkdir -p .tmp/logs/outside && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/outside/ \;
 
-  # The hydrate and await examples in real Safari (QA item 7, row BR1 of docs/BOINK_CONSOLIDATE.md; scripts/safari-spec.sh).
-  # `sudo safaridriver --enable`, the web host and the two apps built on the runner, the specs' canonical step lines
-  # (tests/spec/emit.roc --host web) run through W3C WebDriver (scripts/safari-spec.py, plain urllib), and the verdict
-  # lines compared with the .verdict goldens. The summary shows the Safari version and whether JSPI
-  # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. The driver's start and both
-  # verdicts gate the job; JSPI off or absent is printed (the fallback path's verdicts gate).
-  safari:
-    needs: [select, host, engine, typecheck]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.safari == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - name: hydrate and await in Safari
-        shell: bash
+      # ============================================================ Xcode 26.3
+      - name: select Xcode 26.3
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/select-xcode
+
+      # ------------------------------------------------ typecheck
+      # swiftc -typecheck of the Swift host (platforms/macos/host/*.swift) with the engine's
+      # module map: the cheap loop for Swift errors (no Zig, no Roc, no link).
+      - name: 'typecheck: typecheck'
+        if: ${{ !cancelled() && needs.select.outputs.typecheck == 'true' }}
+        timeout-minutes: 5
+        run: scripts/macos.sh typecheck 2>&1 | tee typecheck.log
+      # RT13: the scheme URL mapping (Deeplink.swift) on the vectors the Blitz host's test reads.
+      - name: 'typecheck: deeplink'
+        if: ${{ !cancelled() && needs.select.outputs.typecheck == 'true' }}
+        timeout-minutes: 5
+        run: scripts/macos.sh deeplink 2>&1 | tee deeplink.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.typecheck == 'true' }}
+        with:
+          name: log-typecheck
+          path: '*.log'
+          retention-days: 7
+      - name: 'typecheck: put the logs away'
+        if: ${{ always() && needs.select.outputs.typecheck == 'true' }}
+        run: mkdir -p .tmp/logs/typecheck && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/typecheck/ \;
+
+      # ------------------------------------------------ engine
+      - name: 'engine: macos-engine'
+        id: engine-build
+        if: ${{ !cancelled() && needs.select.outputs.engine == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build macos-engine 2>&1 | tee engine-build.log
+      - name: 'engine: macos-engine-test'
+        if: ${{ !cancelled() && needs.select.outputs.engine == 'true' && steps.engine-build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build macos-engine-test 2>&1 | tee engine-test.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.engine == 'true' }}
+        with:
+          name: log-engine
+          path: '*.log'
+          retention-days: 7
+      - name: 'engine: put the logs away'
+        if: ${{ always() && needs.select.outputs.engine == 'true' }}
+        run: mkdir -p .tmp/logs/engine && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/engine/ \;
+
+      # ------------------------------------------------ host
+      # The host: libhost.a (the Zig engine adapter and the Swift host, cached on the hash of
+      # its inputs), its Swift symbol check against the stubs (scripts/macos-overlay-check.sh), then counter
+      # linked against it, then the symbol check of the app. The app is not started (the apps section starts the test build's).
+      # A section that needs one build of libhost.a first clears the directory, then restores it from the cache or
+      # builds it, and saves the cache at once (the cache of the end of the job would hold the last build).
+      - name: 'host: clear the host directory'
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' }}
+        run: rm -rf platforms/macos/targets/arm64mac
+      - uses: actions/cache/restore@v6
+        id: libhost-host
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.release }}
+      - name: 'host: host'
+        id: host-build
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' && steps.libhost-host.outputs.cache-hit != 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' && steps.host-build.outcome == 'success' }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.release }}
+      # Each Swift symbol libhost.a leaves undefined is exported by a .tbd stub of the link
+      # inputs, which `scripts/macos.sh host` copies next to it (docs/BOINK_MACOS_HANDOVER.md 1.6).
+      - name: 'host: overlay check'
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' }}
+        timeout-minutes: 5
+        run: scripts/macos-overlay-check.sh platforms/macos/targets/arm64mac/libhost.a platforms/macos/targets/arm64mac 2>&1 | tee overlay-check.log
+      - name: 'host: build boink'
+        id: host-boink
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: 'host: build counter'
+        id: host-counter
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' && steps.host-boink.outcome == 'success' }}
+        timeout-minutes: 5
+        run: scripts/macos.sh build counter 2>&1 | tee app-build.log
+      - name: 'host: nm'
+        if: ${{ !cancelled() && needs.select.outputs.host == 'true' && steps.host-counter.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/macos.sh nm .tmp/macos/counter 2>&1 | tee nm.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.host == 'true' }}
+        with:
+          name: log-host
+          path: |
+            *.log
+            .tmp/macos/*.txt
+          retention-days: 7
+      - name: 'host: put the logs away'
+        if: ${{ always() && needs.select.outputs.host == 'true' }}
+        run: mkdir -p .tmp/logs/host && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/host/ \;
+
+      # ------------------------------------------------ check
+      # plugin-host: boink check runs the Build.roc of voice_memo and visualizer.
+      - name: 'check: build boink'
+        id: check-boink
+        if: ${{ !cancelled() && needs.select.outputs.check == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
+      - name: 'check: boink check'
+        if: ${{ !cancelled() && needs.select.outputs.check == 'true' && steps.check-boink.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          ROC: ${{ github.workspace }}/tools/roc/roc
+        run: |
+          for f in examples/macos/*/app.roc; do
+            case $f in *_l3/app.roc) continue ;; esac
+            echo "== $f"
+            zig-out/bin/boink check "$f"
+          done 2>&1 | tee boink-check.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.check == 'true' }}
+        with:
+          name: log-check
+          path: '*.log'
+          retention-days: 7
+      - name: 'check: put the logs away'
+        if: ${{ always() && needs.select.outputs.check == 'true' }}
+        run: mkdir -p .tmp/logs/check && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/check/ \;
+
+      # ------------------------------------------------ safari
+      # The hydrate and await examples in real Safari (QA item 7, row BR1 of docs/BOINK_CONSOLIDATE.md; scripts/safari-spec.sh).
+      # `sudo safaridriver --enable`, the web host and the two apps built on the runner, the specs' canonical step lines
+      # (tests/spec/emit.roc --host web) run through W3C WebDriver (scripts/safari-spec.py, plain urllib), and the verdict
+      # lines compared with the .verdict goldens. The summary shows the Safari version and whether JSPI
+      # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. The driver's start and both
+      # verdicts gate; JSPI off or absent is printed (the fallback path's verdicts gate).
+      - name: 'safari: hydrate and await in Safari'
+        if: ${{ !cancelled() && needs.select.outputs.safari == 'true' }}
+        timeout-minutes: 15
         run: scripts/safari-spec.sh 2>&1 | tee safari.log
-      - name: job summary
-        if: always()
-        shell: bash
+      - name: 'safari: job summary'
+        if: ${{ always() && needs.select.outputs.safari == 'true' }}
         run: |
           {
             echo "## Safari"
@@ -1536,7 +865,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           grep -q '"JSPI":true' .tmp/safari/feature.json 2> /dev/null || echo "::notice::JSPI is off, absent or not read in this Safari (the verdicts gate)"
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && needs.select.outputs.safari == 'true' }}
         with:
           name: safari
           path: |
@@ -1548,58 +877,1282 @@ jobs:
             .tmp/safari/lines/*.txt
           include-hidden-files: true
           retention-days: 7
+      - name: 'safari: put the logs away'
+        if: ${{ always() && needs.select.outputs.safari == 'true' }}
+        run: mkdir -p .tmp/logs/safari && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/safari/ \;
 
-  # D3, `boink dev` on a macOS app (scripts/dev-macos.sh mac): the release host, a copy of counter in
-  # a window; a markup swap with no build, a handler edit that restarts the app with the model kept, a
-  # second swap against build 2. The artifact has the log.
-  devmode:
-    needs: select
-    if: needs.select.outputs.devmode == 'true'
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup-mac
-      - uses: ./.github/actions/select-xcode
-      - name: host
-        shell: bash
-        run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: build boink
-        shell: bash
+      # ------------------------------------------------ probe
+      # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
+      # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
+      - name: 'probe: build and run the probe'
+        if: ${{ !cancelled() && needs.select.outputs.probe == 'true' }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/probe
+          tools/zig/zig build-lib -target aarch64-macos.15.0 -O ReleaseSafe -lc \
+            --dep fiber -Mroot=platforms/macos/probe/probe.zig -Mfiber=platforms/dvui/host/fiber.zig \
+            -femit-bin=.tmp/probe/libprobe.a
+          swiftc -O -target arm64-apple-macos15.0 -import-objc-header platforms/macos/probe/probe.h \
+            platforms/macos/probe/main.swift .tmp/probe/libprobe.a -o .tmp/probe/probe
+          perl -e 'alarm 60; exec @ARGV' .tmp/probe/probe 2>&1 | tee probe.log
+          test "${PIPESTATUS[0]}" = 0
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.probe == 'true' }}
+        with:
+          name: log-probe
+          path: '*.log'
+          retention-days: 7
+      - name: 'probe: put the logs away'
+        if: ${{ always() && needs.select.outputs.probe == 'true' }}
+        run: mkdir -p .tmp/logs/probe && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/probe/ \;
+
+      # ------------------------------------------------ the test host: lives, apps, specs, stubprobe
+      # The test build of libhost.a (scripts/macos.sh host test: the engine's test entries and the step mode, cached
+      # apart from the release build), restored or built once for the four sections below.
+      - name: 'test host: clear the host directory'
+        if: ${{ !cancelled() && (needs.select.outputs.lives != '[]' || needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]' || needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]' || needs.select.outputs.stubprobe == 'true') }}
+        run: rm -rf platforms/macos/targets/arm64mac
+      - uses: actions/cache/restore@v6
+        id: libhost-test
+        if: ${{ !cancelled() && (needs.select.outputs.lives != '[]' || needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]' || needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]' || needs.select.outputs.stubprobe == 'true') }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.test }}
+      - name: 'test host: host test'
+        id: test-host
+        if: ${{ !cancelled() && steps.libhost-test.outcome == 'success' && steps.libhost-test.outputs.cache-hit != 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host test 2>&1 | tee host.log
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.test-host.outcome == 'success' }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.test }}
+      # plugin-host: the apps, specs, bundles and `live` lines of voice_memo and visualizer run their Build.roc.
+      - name: 'test host: build boink and the plugin host'
+        id: test-boink
+        if: ${{ !cancelled() && steps.libhost-test.outcome == 'success' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
+      - name: 'test host: put the logs away'
+        if: ${{ always() && steps.libhost-test.outcome != 'skipped' }}
+        run: mkdir -p .tmp/logs/test-host && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/test-host/ \;
+
+      # Live HTTP of the `live <app>` lines (step M12): each app built, then run in the step mode with its requests
+      # going out for real, to a `python3 -m http.server` on the runner's 127.0.0.1 (never the internet):
+      # scripts/macos.sh live. The dumps of the tree are checked for the status badge, the size line, the body,
+      # the ping and a refused connection.
+      - name: 'lives: lives'
+        if: ${{ !cancelled() && needs.select.outputs.lives != '[]' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LIVES: ${{ needs.select.outputs.lives }}
+        run: |
+          set -o pipefail
+          fails=0
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["LIVES"])))')
+          for app in $apps; do
+            echo "== $app"
+            { scripts/macos.sh build "$app" && scripts/macos.sh live "$app"; } < /dev/null 2>&1 | tee "live-$app.log" || fails=$((fails + 1))
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.lives != '[]' }}
+        with:
+          name: lives
+          path: |
+            *.log
+            .tmp/logs/test-host/*.log
+            .tmp/macos/*.live.out
+            .tmp/macos/*.live.err
+            .tmp/macos/live-server.log
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'lives: put the logs away'
+        if: ${{ always() && needs.select.outputs.lives != '[]' }}
+        run: mkdir -p .tmp/logs/lives && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/lives/ \;
+
+      # The apps of the `app <name>` lines, one after the other on the test host: each app built and run on
+      # tests/macos/<name>.steps, its transcript diffed against the Linux test host's golden. The transcripts and one
+      # screenshot per app are artifacts (not compared). 45 minutes: about 17 min with 10 apps and 33 apps in `ax all`.
+      - name: 'apps: apps'
+        if: ${{ !cancelled() && needs.select.outputs.apps != '[]' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 25
+        env:
+          APPS: ${{ needs.select.outputs.apps }}
+        run: |
+          set -o pipefail
+          fails=0
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["APPS"])))')
+          for app in $apps; do
+            echo "== $app"
+            { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
+          done
+          exit $fails
+      # The check lines of ci/macos-jobs (scripts/macos.sh checks): the gated kinds, then the
+      # reported ones, which do not fail the job.
+      - name: 'apps: checks'
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          CHECKS: ${{ needs.select.outputs.checks }}
+        run: |
+          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["CHECKS"])))' > check-list.txt
+          scripts/macos.sh checks gated check-list.txt
+      - name: 'apps: reports'
+        id: reports
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' && steps.test-boink.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: scripts/macos.sh checks report check-list.txt 2>&1 | tee checks-report.log
+      - name: 'apps: warnings of the reports'
+        if: ${{ always() && needs.select.outputs.checks != '[]' }}
+        run: scripts/macos-outcomes.sh warn "shot, window and keys reports=${{ steps.reports.outcome }}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && (needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]') }}
+        with:
+          name: apps-${{ env.MAC_OS }}
+          path: |
+            *.log
+            .tmp/logs/test-host/*.log
+            .tmp/macos/*.out
+            .tmp/macos/*.err
+            .tmp/macos/*.png
+            .tmp/macos/ax/*.ax
+          include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
+        with:
+          name: shots-${{ env.MAC_OS }}
+          path: .tmp/macos/shots/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: 'apps: put the logs away'
+        if: ${{ always() && (needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]') }}
+        run: mkdir -p .tmp/logs/apps && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/apps/ \;
+
+      # The specs of the `spec <app> <name>` lines (step M3), then the bundles of the `bundle <app>` lines (step M8:
+      # each app put in NAME.app, file-checked, its specs run on the bundle's own executable with no ROC_ASSETS; the bundles are not artifacts
+      # (scripts/macos-artifacts-check.py): the log has their files, Info.plist and signature): each
+      # app built once, each spec examples/macos/<app>/specs/<name>.scm turned into canonical step
+      # lines by the Roc emitter (tests/spec/emit.roc, host macos) and run in the spec mode of the
+      # test host; its verdict lines must equal the .verdict golden of the Linux test host.
+      # 40 minutes: about 10 min with 65 specs; the list has about twice as many specs and apps.
+      - name: 'specs: specs'
+        if: ${{ !cancelled() && needs.select.outputs.specs != '[]' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          SPECS: ${{ needs.select.outputs.specs }}
+        run: |
+          set -o pipefail
+          fails=0
+          built=" "
+          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["SPECS"])))' > spec-list.txt
+          while read -r app name; do
+            echo "== $app $name"
+            case $built in *" $app "*) ;; *)
+              scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "spec-build-$app.log" || fails=$((fails + 1))
+              built="$built$app "
+            esac
+            scripts/macos.sh spec "$app" "$name" < /dev/null 2>&1 | tee "spec-$app-$name.log" || fails=$((fails + 1))
+          done < spec-list.txt
+          exit $fails
+      - name: 'specs: bundles'
+        if: ${{ !cancelled() && needs.select.outputs.bundles != '[]' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          BUNDLES: ${{ needs.select.outputs.bundles }}
+        run: |
+          set -o pipefail
+          fails=0
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["BUNDLES"])))')
+          for app in $apps; do
+            echo "== $app"
+            name=$(echo "$app" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
+            { scripts/macos.sh build "$app" && scripts/macos.sh bundle "$app"; } < /dev/null 2>&1 | tee "bundle-$app.log" || fails=$((fails + 1))
+            # Every spec of the app, on the bundle's executable (it finds its assets in the bundle).
+            for scm in examples/macos/$app/specs/*.scm; do
+              spec=$(basename "$scm" .scm)
+              BOINK_EXE="$PWD/.tmp/macos/$name.app/Contents/MacOS/$name" scripts/macos.sh spec "$app" "$spec" < /dev/null 2>&1 | tee "bundle-$app-$spec.log" || fails=$((fails + 1))
+            done
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && (needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]') }}
+        with:
+          name: specs-${{ env.MAC_OS }}
+          path: |
+            *.log
+            .tmp/logs/test-host/*.log
+            .tmp/macos/*.verdict
+            .tmp/macos/*.err
+            .tmp/macos/*.png
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'specs: put the logs away'
+        if: ${{ always() && (needs.select.outputs.specs != '[]' || needs.select.outputs.bundles != '[]') }}
+        run: mkdir -p .tmp/logs/specs && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/specs/ \;
+
+      # MSP1, the .tbd stub probe (scripts/macos-stub-probe.sh ci; .tmp/design/macos-stub-probe.md): can the
+      # AppKit platform link and run with only stubs we generate (install names and the names our code
+      # references) and roc's own libSystem.tbd? The stubs from the runner's SDK (read only), then counter and
+      # swap built on scratch copies of the platform with no Apple tool in the environment and their specs run,
+      # in three variants (flat and reexport stubs in the inputs, a scratch macos-sysroot). The summary has the
+      # criteria. The artifact has the per-stub summaries and the logs, never the stubs (publishing them needs
+      # the user's word).
+      - name: 'stubprobe: stub probe'
+        if: ${{ !cancelled() && needs.select.outputs.stubprobe == 'true' && steps.test-boink.outcome == 'success' }}
+        timeout-minutes: 25
+        run: scripts/macos-stub-probe.sh ci 2>&1 | tee stubprobe.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.stubprobe == 'true' }}
+        with:
+          name: log-stubprobe
+          path: |
+            *.log
+            .tmp/logs/test-host/*.log
+            .tmp/stubprobe/artifact/*-stubs.txt
+            .tmp/stubprobe/artifact/*.log
+            .tmp/stubprobe/artifact/*.md
+            .tmp/macos/*.verdict
+            .tmp/macos/*.err
+          retention-days: 7
+      - name: 'stubprobe: put the logs away'
+        if: ${{ always() && needs.select.outputs.stubprobe == 'true' }}
+        run: mkdir -p .tmp/logs/stubprobe && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/stubprobe/ \;
+
+      # ------------------------------------------------ gpu
+      # GPU15: the GPU kinds on the runner's Metal device (scripts/macos.sh gpu). A runner with no
+      # Metal device prints that and passes; the job summary has the line either way.
+      - name: 'gpu: host test'
+        id: gpu-host
+        if: ${{ !cancelled() && needs.select.outputs.gpu == 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host test 2>&1 | tee gpu-host.log
+      - name: 'gpu: build boink'
+        id: gpu-boink
+        if: ${{ !cancelled() && needs.select.outputs.gpu == 'true' }}
+        timeout-minutes: 10
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: dev mode
-        shell: bash
+      - name: 'gpu: GPU library (libboink_gpu.dylib, libwgpu_native.dylib)'
+        id: gpu-lib
+        if: ${{ !cancelled() && needs.select.outputs.gpu == 'true' }}
+        timeout-minutes: 15
+        run: |
+          tools/zig/zig build -Dgpu macos-gpu --summary all 2>&1 | tee gpu-lib.log
+          ls -l zig-out/macos-gpu | tee -a gpu-lib.log
+      - name: 'gpu: GPU kinds on Metal'
+        if: ${{ !cancelled() && needs.select.outputs.gpu == 'true' && steps.gpu-host.outcome == 'success' && steps.gpu-boink.outcome == 'success' && steps.gpu-lib.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          scripts/macos.sh gpu 2>&1 | tee gpu.log
+          grep '^macos: gpu:' gpu.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.gpu == 'true' }}
+        with:
+          name: log-gpu
+          path: |
+            *.log
+            .tmp/macos/gpu*.out
+            .tmp/macos/gpu*.err
+            .tmp/macos/present.png
+            .tmp/macos/over.png
+            .tmp/macos/frame*.out
+            .tmp/macos/frame*.err
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'gpu: put the logs away'
+        if: ${{ always() && needs.select.outputs.gpu == 'true' }}
+        run: mkdir -p .tmp/logs/gpu && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/gpu/ \;
+
+      # ------------------------------------------------ media
+      # Files, sounds, saves, text and the devices of a game on a Mac (scripts/macos.sh media).
+      - name: 'media: typecheck'
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' }}
+        timeout-minutes: 5
+        run: scripts/macos.sh typecheck 2>&1 | tee media-typecheck.log
+      - name: 'media: host test'
+        id: media-host
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host test 2>&1 | tee media-host.log
+      - name: 'media: build boink'
+        id: media-boink
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: 'media: media library (libboink_media.dylib)'
+        id: media-lib
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' }}
+        timeout-minutes: 10
+        run: |
+          tools/zig/zig build macos-media --summary all 2>&1 | tee media-lib.log
+          ls -l zig-out/media/aarch64-macos | tee -a media-lib.log
+      - name: 'media: files, sounds, saves, text and devices'
+        id: media-run
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' && steps.media-host.outcome == 'success' && steps.media-boink.outcome == 'success' && steps.media-lib.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          scripts/macos.sh media 2>&1 | tee media.log
+          grep '^macos: media:' media.log >> "$GITHUB_STEP_SUMMARY"
+      - name: 'media: symbol check of the app'
+        if: ${{ !cancelled() && needs.select.outputs.media == 'true' && steps.media-run.outcome == 'success' }}
+        timeout-minutes: 2
+        run: scripts/macos.sh nm .tmp/macos/devices 2>&1 | tee media-nm.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.media == 'true' }}
+        with:
+          name: log-media
+          path: |
+            *.log
+            .tmp/macos/media*.out
+            .tmp/macos/media*.err
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'media: put the logs away'
+        if: ${{ always() && needs.select.outputs.media == 'true' }}
+        run: mkdir -p .tmp/logs/media && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/media/ \;
+
+      # ------------------------------------------------ boink-test
+      # `boink test --host=macos` on a Mac (zig/boink/src/spectest.zig): boink builds the Swift test host
+      # itself (scripts/macos.sh host test), then runs the spec of a new macOS project on it.
+      - name: 'boink-test: build boink'
+        id: bt-boink
+        if: ${{ !cancelled() && needs.select.outputs.boink_test == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: 'boink-test: boink test --host=macos'
+        if: ${{ !cancelled() && needs.select.outputs.boink_test == 'true' && steps.bt-boink.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          ROC: ${{ github.workspace }}/tools/roc/roc
+        run: |
+          set -o pipefail
+          printf '{"files": [{"name": "roc-boink-macos", "url": "%s"}, {"name": "roc-boink-core", "url": "%s"}, {"name": "roc-boink-appkit", "url": "%s"}]}\n' \
+            ../../../platforms/macos/main.roc ../../../packages/core/main.roc ../../../packages/macos/main.roc > local.json
+          rm -rf .tmp/fresh
+          zig-out/bin/boink new .tmp/fresh --platform=macos --urls=local.json
+          cd .tmp/fresh
+          "$GITHUB_WORKSPACE/zig-out/bin/boink" test --roc="$ROC" --host=macos 2>&1 | tee "$GITHUB_WORKSPACE/boink-test.log"
+          grep -F 'specs (macos): 1 of 1 passed' "$GITHUB_WORKSPACE/boink-test.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.boink_test == 'true' }}
+        with:
+          name: log-boink-test
+          path: '*.log'
+          retention-days: 7
+      - name: 'boink-test: put the logs away'
+        if: ${{ always() && needs.select.outputs.boink_test == 'true' }}
+        run: mkdir -p .tmp/logs/boink-test && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/boink-test/ \;
+
+      # ------------------------------------------------ timings
+      # The benchmark's times (tests/macos/bench.md): the two bench apps launched with their
+      # mount flag and BOINK_TIMING=1 (`scripts/macos.sh timing`), three times each, on the
+      # release build of the host and then on its test build (no probe: the counters are off),
+      # then the two bench specs three times each on the test build (the counters on, the
+      # convention check's time apart). Times are noted, not judged; one section, so they compare.
+      - name: 'timings: build boink'
+        id: timings-boink
+        if: ${{ !cancelled() && needs.select.outputs.timings == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: 'timings: release host, timed launches'
+        if: ${{ !cancelled() && needs.select.outputs.timings == 'true' && steps.timings-boink.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          scripts/macos.sh host 2>&1 | tee host-release.log
+          for app in bench_rows bench_grid; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-release-$app.log"; done
+          for i in 1 2 3; do
+            scripts/macos.sh timing bench_rows create < /dev/null 2>&1 | tee -a timing-release.log
+            scripts/macos.sh timing bench_grid build < /dev/null 2>&1 | tee -a timing-release.log
+          done
+      - name: 'timings: test host, timed launches and the bench specs'
+        if: ${{ !cancelled() && needs.select.outputs.timings == 'true' && steps.timings-boink.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          scripts/macos.sh host test 2>&1 | tee host-test.log
+          for app in bench_rows bench_grid; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-test-$app.log"; done
+          for i in 1 2 3; do
+            scripts/macos.sh timing bench_rows create < /dev/null 2>&1 | tee -a timing-test.log
+            scripts/macos.sh timing bench_grid build < /dev/null 2>&1 | tee -a timing-test.log
+          done
+          fails=0
+          for i in 1 2 3; do
+            for spec in "bench_rows rows" "bench_grid grid"; do
+              set -- $spec
+              scripts/macos.sh spec "$1" "$2" < /dev/null > "spec-$1-$2-$i.log" 2>&1 || fails=$((fails + 1))
+              echo "== $1 $2 pass $i: $(grep -m1 '^macos: spec' "spec-$1-$2-$i.log")" | tee -a timing-specs.log
+              grep 'boink-macos: appkit' ".tmp/macos/$1.$2.err" | tee -a timing-specs.log
+            done
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.timings == 'true' }}
+        with:
+          name: timings
+          path: '*.log'
+          retention-days: 7
+      - name: 'timings: put the logs away'
+        if: ${{ always() && needs.select.outputs.timings == 'true' }}
+        run: mkdir -p .tmp/logs/timings && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/timings/ \;
+
+      # ------------------------------------------------ the release host: releases, axprobe, keysprobe
+      - name: 'release host: clear the host directory'
+        if: ${{ !cancelled() && (needs.select.outputs.releases != '[]' || needs.select.outputs.shots != '[]' || needs.select.outputs.axprobe == 'true' || needs.select.outputs.keysprobe == 'true') }}
+        run: rm -rf platforms/macos/targets/arm64mac
+      - uses: actions/cache/restore@v6
+        id: libhost-release
+        if: ${{ !cancelled() && (needs.select.outputs.releases != '[]' || needs.select.outputs.shots != '[]' || needs.select.outputs.axprobe == 'true' || needs.select.outputs.keysprobe == 'true') }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.release }}
+      - name: 'release host: host (release)'
+        id: release-host
+        if: ${{ !cancelled() && steps.libhost-release.outcome == 'success' && steps.libhost-release.outputs.cache-hit != 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.release-host.outcome == 'success' }}
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: ${{ steps.cache-keys.outputs.release }}
+      # plugin-host: `boink bundle` of bundle-cli runs the Build.roc of two apps.
+      - name: 'release host: build boink and the plugin host'
+        id: release-boink
+        if: ${{ !cancelled() && steps.libhost-release.outcome == 'success' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink plugin-host 2>&1 | tee boink-build.log
+      - name: 'release host: put the logs away'
+        if: ${{ always() && steps.libhost-release.outcome != 'skipped' }}
+        run: mkdir -p .tmp/logs/release-host && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/release-host/ \;
+
+      # The RELEASE bundles, read from outside (design: .tmp/design/mac-runner-qa.md, item 4; scripts/macos-release.sh).
+      # Each `release APP` line built and bundled on the release host (no test hooks; an icon stand-in for an app with
+      # no assets/icon.png) and opened with BOINK_TIMING=1 (it quits after turn 1: a launch smoke); then the Stopwatch's
+      # UserDefaults across two launches, App Transport Security of http_fetch, a quarantine flag on About.app
+      # (spctl, open), and window captures of the `shot APP` lines. The apps' builds, the launch smoke and the UserDefaults
+      # check gate the job; ATS, quarantine and the captures warn. All run with continue-on-error, so that each runs,
+      # and the last steps read their outcomes (scripts/macos-outcomes.sh; a timeout is a failure). What they saw is
+      # in the job summary. The artifact holds logs and screenshots only. The sum of the checks' own limits is 40 minutes.
+      - name: 'releases: build and bundle the apps'
+        id: prep
+        if: ${{ !cancelled() && (env.RELEASES != '[]' || env.SHOTS != '[]') && steps.release-boink.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/release
+          : > .tmp/release/prep-failed.txt
+          python3 -c 'import json,os; a=json.loads(os.environ["RELEASES"]); [a.append(x) for x in json.loads(os.environ["SHOTS"]) if x not in a]; print("\n".join(a))' > .tmp/release/apps.txt
+          while read -r app; do
+            echo "== $app"
+            scripts/macos-release.sh prep "$app" < /dev/null 2>&1 | tee "prep-$app.log" || echo "$app" >> .tmp/release/prep-failed.txt
+          done < .tmp/release/apps.txt
+          test ! -s .tmp/release/prep-failed.txt
+      - name: 'releases: launch smoke (BOINK_TIMING=1, quits after turn 1)'
+        id: smoke
+        if: ${{ !cancelled() && env.RELEASES != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          mkdir -p .tmp/release
+          fails=0
+          { echo "### Launch smoke (release host, $MAC_OS)"; echo; echo "| app | result | open | first timing line |"; echo "|---|---|---|---|"; } | tee -a .tmp/release/summary.md
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))')
+          for app in $apps; do
+            scripts/macos-release.sh smoke "$app" < /dev/null || fails=$((fails + 1))
+          done
+          [ $fails = 0 ]
+      - name: 'releases: Stopwatch UserDefaults across two launches'
+        id: stopwatch
+        if: ${{ !cancelled() && env.RELEASES != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: scripts/macos-release.sh stopwatch < /dev/null 2>&1 | tee release-stopwatch.log
+      - name: 'releases: App Transport Security (http_fetch)'
+        id: ats
+        if: ${{ !cancelled() && env.RELEASES != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: scripts/macos-release.sh ats < /dev/null 2>&1 | tee release-ats.log
+      - name: 'releases: quarantine flag and Gatekeeper (about)'
+        id: quarantine
+        if: ${{ !cancelled() && env.RELEASES != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 7
+        run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
+      - name: 'releases: ST9 and ST10 (Sync.app, UserDefaults of another process, flock files)'
+        id: sync
+        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'sync') && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: scripts/macos-release.sh sync < /dev/null 2>&1 | tee release-sync.log
+      - name: 'releases: RT13 deep links (Nav.app, a URL scheme)'
+        id: deeplink
+        if: ${{ !cancelled() && env.RELEASES != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: scripts/macos-release.sh deeplink < /dev/null 2>&1 | tee release-deeplink.log
+      - name: 'releases: boink bundle (About.app made by the CLI)'
+        id: bundle-cli
+        if: ${{ !cancelled() && env.RELEASES != '[]' && contains(env.RELEASES, 'about') && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: scripts/macos-release.sh bundle-cli < /dev/null 2>&1 | tee release-bundle-cli.log
+      - name: 'releases: window captures'
+        id: shots
+        if: ${{ !cancelled() && env.SHOTS != '[]' && steps.prep.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          fails=0
+          { echo "### Window captures ($MAC_OS)"; echo; echo "| app | capture | ended |"; echo "|---|---|---|"; } | tee -a .tmp/release/summary.md
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))')
+          for app in $apps; do
+            scripts/macos-release.sh shot "$app" < /dev/null || fails=$((fails + 1))
+          done
+          [ $fails = 0 ]
+      # axprobe and keysprobe add their own lines to summary.md: this summary is renamed once it is in the job summary.
+      - name: 'releases: job summary'
+        if: ${{ always() && (env.RELEASES != '[]' || env.SHOTS != '[]') }}
+        run: |
+          if [ -f .tmp/release/summary.md ]; then
+            { echo "## releases on $MAC_OS"; cat .tmp/release/summary.md; } >> "$GITHUB_STEP_SUMMARY"
+            mv .tmp/release/summary.md .tmp/release/summary-releases.md
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && (env.RELEASES != '[]' || env.SHOTS != '[]') }}
+        with:
+          name: releases-${{ env.MAC_OS }}
+          path: |
+            *.log
+            .tmp/logs/release-host/*.log
+            .tmp/release/*.md
+            .tmp/release/*.png
+            .tmp/release/*.txt
+            .tmp/release/*.err
+            .tmp/release/*.out
+            .tmp/release/*.log
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'releases: warnings of the reported checks'
+        if: ${{ always() && (env.RELEASES != '[]' || env.SHOTS != '[]') }}
+        run: |
+          scripts/macos-outcomes.sh warn \
+            "ATS=${{ env.RELEASES == '[]' && 'not-asked' || steps.ats.outcome }}" \
+            "ST9 and ST10=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'sync')) && 'not-asked' || steps.sync.outcome }}" \
+            "deep links=${{ env.RELEASES == '[]' && 'not-asked' || steps.deeplink.outcome }}" \
+            "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
+      - name: 'releases: gate (builds, launch smoke, UserDefaults, quarantine, boink bundle)'
+        if: ${{ always() && (env.RELEASES != '[]' || env.SHOTS != '[]') }}
+        run: |
+          if [ -s .tmp/release/prep-failed.txt ]; then
+            echo "::error::not built or bundled: $(tr '\n' ' ' < .tmp/release/prep-failed.txt)"
+          fi
+          scripts/macos-outcomes.sh gate \
+            "build and bundle=${{ steps.prep.outcome }}" \
+            "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
+            "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}" \
+            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}" \
+            "boink bundle=${{ (env.RELEASES == '[]' || !contains(env.RELEASES, 'about')) && 'not-asked' || steps.bundle-cli.outcome }}"
+      - name: 'releases: put the logs away'
+        if: ${{ always() && (env.RELEASES != '[]' || env.SHOTS != '[]') }}
+        run: mkdir -p .tmp/logs/releases && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/releases/ \;
+
+      # The accessibility tree of a release app as another process sees it, with Calculator as the control
+      # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
+      - name: 'axprobe: build and bundle the apps'
+        id: ax-prep
+        if: ${{ !cancelled() && needs.select.outputs.axprobe == 'true' && steps.release-boink.outcome == 'success' }}
+        timeout-minutes: 6
+        run: |
+          for app in counter stopwatch http_fetch gallery; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
+      - name: 'axprobe: the tree from outside'
+        id: ax
+        if: ${{ !cancelled() && needs.select.outputs.axprobe == 'true' && steps.ax-prep.outcome == 'success' }}
+        continue-on-error: true
+        # 90 s for the probe's build, then at most 175 s for each of five apps.
+        timeout-minutes: 17
+        run: scripts/macos-release.sh axprobe counter stopwatch http_fetch gallery < /dev/null 2>&1 | tee axprobe.log
+      - name: 'axprobe: warning of the report'
+        if: ${{ always() && needs.select.outputs.axprobe == 'true' }}
+        run: |
+          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; mv .tmp/release/summary.md .tmp/release/summary-axprobe.md; fi
+          scripts/macos-outcomes.sh warn "accessibility from outside=${{ steps.ax.outcome }}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.axprobe == 'true' }}
+        with:
+          name: axprobe
+          path: |
+            *.log
+            .tmp/logs/release-host/*.log
+            .tmp/release/*.log
+            .tmp/release/*.md
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'axprobe: put the logs away'
+        if: ${{ always() && needs.select.outputs.axprobe == 'true' }}
+        run: mkdir -p .tmp/logs/axprobe && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/axprobe/ \;
+
+      # Undo, redo and Tab as real keys on the release bundles, with TextEdit as the control
+      # (scripts/macos-release.sh keysprobe). The build, undo and redo gate (the only check of undo and redo:
+      # the in-process edit steps cannot show them); the Tabs are a report.
+      - name: 'keysprobe: build and bundle the apps'
+        id: keys-prep
+        if: ${{ !cancelled() && needs.select.outputs.keysprobe == 'true' && steps.release-boink.outcome == 'success' }}
+        timeout-minutes: 6
+        run: |
+          for app in todos gallery; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
+      - name: 'keysprobe: the keys from outside'
+        id: keys
+        if: ${{ !cancelled() && needs.select.outputs.keysprobe == 'true' && steps.keys-prep.outcome == 'success' }}
+        # At most 300 s for each of three apps.
+        timeout-minutes: 16
+        run: scripts/macos-release.sh keysprobe < /dev/null 2>&1 | tee keysprobe.log
+      - name: 'keysprobe: summary'
+        if: ${{ always() && needs.select.outputs.keysprobe == 'true' }}
+        run: |
+          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; mv .tmp/release/summary.md .tmp/release/summary-keysprobe.md; fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.keysprobe == 'true' }}
+        with:
+          name: keysprobe
+          path: |
+            *.log
+            .tmp/logs/release-host/*.log
+            .tmp/release/*.log
+            .tmp/release/*.md
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'keysprobe: put the logs away'
+        if: ${{ always() && needs.select.outputs.keysprobe == 'true' }}
+        run: mkdir -p .tmp/logs/keysprobe && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/keysprobe/ \;
+
+      # ------------------------------------------------ devmode
+      # D3, `boink dev` on a macOS app (scripts/dev-macos.sh mac): the release host, a copy of counter in
+      # a window; a markup swap with no build, a handler edit that restarts the app with the model kept, a
+      # second swap against build 2. The artifact has the log.
+      - name: 'devmode: host'
+        id: dev-host
+        if: ${{ !cancelled() && needs.select.outputs.devmode == 'true' }}
+        timeout-minutes: 15
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: 'devmode: build boink'
+        id: dev-boink
+        if: ${{ !cancelled() && needs.select.outputs.devmode == 'true' }}
+        timeout-minutes: 10
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: 'devmode: dev mode'
+        if: ${{ !cancelled() && needs.select.outputs.devmode == 'true' && steps.dev-host.outcome == 'success' && steps.dev-boink.outcome == 'success' }}
+        timeout-minutes: 15
         run: scripts/dev-macos.sh mac tools/roc/roc 2>&1 | tee devmode.log
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ always() && needs.select.outputs.devmode == 'true' }}
         with:
           name: log-devmode
           path: |
             *.log
             .tmp/dev-macos/dev.log
           retention-days: 7
+      - name: 'devmode: put the logs away'
+        if: ${{ always() && needs.select.outputs.devmode == 'true' }}
+        run: mkdir -p .tmp/logs/devmode && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/devmode/ \;
 
-  # The run's jobs in one table (scripts/macos-summary.py), so that a job that never got a runner ("The job was not
-  # acquired by Runner of type hosted even after multiple attempts": cancelled with no step run) shows apart from a
-  # failure. It runs on ubuntu (no Mac minutes). It is red when a job failed, was cancelled, never ended, or
-  # was selected by ci/macos-jobs (the outputs of select) and did not run; a job that was not selected and is
-  # skipped does not count. A capacity cancel is red: rerun the failed jobs.
-  summary:
-    if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-bundle, boink-macos-archive, macrepro, axprobe, keysprobe, probe, boink-test, gpu, media, stubprobe, boinktool, devmode, outside, safari, plugin-pages, plugin]
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      actions: read
-      checks: read
-    steps:
-      - uses: actions/checkout@v7
-      - name: table of the jobs
+      # ------------------------------------------------ plugin
+      # The plugin runner on macOS (docs/design/plugin-hosts-design.md 7.2): real Build.roc builds
+      # for arm64mac (scripts/plugin-smoke.sh builds boink and the hosts here); the x64mac runner
+      # runs under Rosetta when the runner has it, else it only links. Then scripts/npm-field.sh.
+      # The reference pages come from the Linux job plugin-pages.
+      - uses: actions/download-artifact@v8
+        id: plugin-ref
+        if: ${{ !cancelled() && needs.select.outputs.plugin == 'true' && needs.plugin-pages.result == 'success' }}
+        with:
+          name: plugin-pages
+          path: .tmp/pages-x64musl/
+      - name: 'plugin: plugin-smoke'
+        if: ${{ !cancelled() && needs.select.outputs.plugin == 'true' }}
+        timeout-minutes: 15
         env:
-          GH_TOKEN: ${{ github.token }}
-          SELECT: ${{ toJSON(needs.select.outputs) }}
-        shell: bash
+          SMOKE_REF: .tmp/pages-x64musl/pages.txt
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
-          printf '%s\n' "$SELECT" > select.json
-          python3 -I scripts/macos-summary.py jobs.json select.json --annotations | tee table.md >> "$GITHUB_STEP_SUMMARY"
+          [ "${{ steps.plugin-ref.outcome }}" = success ] || { echo "::error::no plugin-pages artifact: the Linux job plugin-pages did not pass"; exit 1; }
+          scripts/plugin-smoke.sh 2>&1 | tee plugin-smoke.log
+      - name: 'plugin: the limits of roc and the end of its children (limit.zig)'
+        if: ${{ !cancelled() && needs.select.outputs.plugin == 'true' }}
+        timeout-minutes: 5
+        run: tools/zig/zig test -lc zig/boink/src/limit.zig
+      # `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a registry of the test.
+      - uses: actions/setup-node@v7
+        if: ${{ !cancelled() && needs.select.outputs.plugin == 'true' }}
+        with:
+          node-version: 24
+      - name: 'plugin: npm-field'
+        if: ${{ !cancelled() && needs.select.outputs.plugin == 'true' }}
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          tools/zig/zig build host boink plugin-host 2>&1 | tee npm-build.log
+          (cd site && npm ci --ignore-scripts --no-audit --no-fund)
+          tools_path=$(scripts/npm-tools.sh new "$RUNNER_TEMP/npm-tools")
+          PATH="$tools_path:$PATH" scripts/npm-field.sh "$PWD/tools/roc/roc" 18340 Npm Pnpm Yarn Bun 2>&1 | tee npm-field.log
+          # Without esbuild the script skips a part and passes.
+          ! grep '^SKIP' npm-field.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && needs.select.outputs.plugin == 'true' }}
+        with:
+          name: log-plugin
+          include-hidden-files: true
+          path: |
+            *.log
+            build/plugin-smoke/*.log
+            build/plugin-smoke/pages.txt
+            .tmp/npm-field/*.log
+            .tmp/npm-field/log*.txt
+            .tmp/npm-field/requests.txt
+          retention-days: 7
+      - name: 'plugin: put the logs away'
+        if: ${{ always() && needs.select.outputs.plugin == 'true' }}
+        run: mkdir -p .tmp/logs/plugin && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/plugin/ \;
+
+      # ------------------------------------------------ boinktool
+      # TL1, the Talon install of boink on macOS (scripts/boink-tool-mac.sh ci): the boink tool hosts, then
+      # roc build --opt=speed of the stub app for arm64mac with no SDK (roc's lld and libSystem.tbd), otool -L,
+      # codesign -v and its unsigned mutant, boink --version, and boink check of a todomvc copy compared with
+      # the archived boink; x64mac links, and runs under Rosetta when the runner has it. Then the Talon install:
+      # tln-arm64mac of roc-talon/talon (its sha256 checked against the release and scripts/talon-pins.txt), the bundles, the fake GitHub API on 127.0.0.1,
+      # `tln tool install` and the installed boink --version. The artifact has the summary and the logs, never a binary.
+      - name: 'boinktool: boink tool'
+        if: ${{ !cancelled() && needs.select.outputs.boinktool == 'true' }}
+        timeout-minutes: 40
+        run: scripts/boink-tool-mac.sh ci 2>&1 | tee boinktool.log
+      - name: 'boinktool: job summary'
+        if: ${{ always() && needs.select.outputs.boinktool == 'true' }}
+        run: cat .tmp/boink-tool-mac/summary.md >> "$GITHUB_STEP_SUMMARY" 2> /dev/null || echo "no summary" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.boinktool == 'true' }}
+        with:
+          name: log-boinktool
+          path: |
+            *.log
+            .tmp/boink-tool-mac/*.md
+            .tmp/boink-tool-mac/*.log
+            .tmp/boink-tool-mac/*.txt
+            .tmp/boink-tool-mac/*.err
+          include-hidden-files: true
+          retention-days: 7
+      - name: 'boinktool: put the logs away'
+        if: ${{ always() && needs.select.outputs.boinktool == 'true' }}
+        run: mkdir -p .tmp/logs/boinktool && find . -maxdepth 1 -name '*.log' -exec mv {} .tmp/logs/boinktool/ \;
+
+      # ============================================================ iOS (Xcode 26.3)
+      # The iOS sections write to out/ and upload it whole. Each one starts with an empty out/ and with no
+      # simulator booted, because their steps name the simulator `booted`.
+
+      # ------------------------------------------------ ios-replay
+      # The iOS replay app in Apple's simulator (docs/MOBILE_ANIMATION_DESIGN.md 9): scripts/ios.sh. The oldest and
+      # the newest iOS runtime of the image, then the mutants of the player on the newest one.
+      # 75 minutes: two runtimes (about 22 min) and 12 app mutants (about 2.5 min each).
+      - name: 'ios-replay: parser'
+        id: replay-lib
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' }}
+        timeout-minutes: 10
+        run: |
+          rm -rf out
+          xcrun simctl shutdown all || true
+          scripts/ios.sh lib 2>&1 | tail -20
+      - name: 'ios-replay: app'
+        id: replay-app
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' && steps.replay-lib.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          xcodebuild -version
+          python3 -I tests/ios/launch_check.py
+          scripts/ios.sh app
+          otool -l .tmp/ios/BoinkReplay.app/BoinkReplay | grep -A4 LC_BUILD_VERSION
+          # The launch screen and the icon are in the bundle: Assets.car, the icon in the plist, the plist valid.
+          test -f .tmp/ios/BoinkReplay.app/Assets.car
+          plutil -lint .tmp/ios/BoinkReplay.app/Info.plist
+          plutil -extract UILaunchScreen.UIImageName raw .tmp/ios/BoinkReplay.app/Info.plist | grep -x LaunchLogo
+          plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw .tmp/ios/BoinkReplay.app/Info.plist | grep -x AppIcon
+      - name: 'ios-replay: oldest runtime'
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' && steps.replay-app.outcome == 'success' }}
+        timeout-minutes: 20
+        run: scripts/ios.sh test oldest out/oldest
+      - name: 'ios-replay: newest runtime'
+        id: newest
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' && steps.replay-app.outcome == 'success' }}
+        timeout-minutes: 20
+        run: scripts/ios.sh test newest out/newest
+      - name: 'ios-replay: mutants'
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' && steps.newest.outcome == 'success' }}
+        timeout-minutes: 35
+        run: scripts/ios.sh mutants out/mutants
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.ios_replay == 'true' }}
+        with:
+          name: ios-replay
+          path: out
+          retention-days: 30
+
+      # ------------------------------------------------ ios-live
+      # The live host (scripts/ios.sh live-host) for the simulator and for devices, examples/ios/counter linked for both
+      # (scripts/ios.sh link), and the simulator app installed and launched; the probe presses + three times (docs/MOBILE_DEV_DESIGN.md MI3).
+      # Then examples/android/sheets and tabs built for iOS: the probe pushes, pops, opens and closes sheets and a cover, holds a close with
+      # a guard, changes tabs and opens a link of the app's scheme; tests/ios/nav_check.py checks the log (NV12, the native stack).
+      # Then the app of tests/android/images: remote images, their cache and their failure (tests/ios/images_check.py).
+      # Then the L3 app of tests/spec/specs/loads.scm: `Loaded` and `View.load` against a local server (tests/ios/loads_check.py).
+      # Then the template app of tests/android/k3_tpl: loads in a `text` and beside one (tests/ios/k3_check.py).
+      # Then the app of tests/android/websocket.py: `pf.WebSocket` against a server of the runner (tests/ios/websocket_check.py).
+      - name: 'ios-live: engine, parser, boink'
+        id: live-libs
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' }}
+        timeout-minutes: 15
+        run: |
+          rm -rf out
+          xcrun simctl shutdown all || true
+          tools/zig/zig build ios-engine --summary all 2>&1 | tail -5
+          scripts/ios.sh lib 2>&1 | tail -5
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+      - name: 'ios-live: counter archive'
+        id: live-archive
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-libs.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          mkdir -p .tmp/ios
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --dev-keep --output=.tmp/ios/counter.a examples/ios/counter/app.roc
+          cat examples/ios/counter/.boink/app.keep || true
+      - name: 'ios-live: live host'
+        id: live-host
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-archive.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          xcodebuild -version
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+      - name: 'ios-live: link'
+        id: live-link
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-host.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          scripts/ios.sh link sim .tmp/ios/counter.a .tmp/ios/sim/Counter.app --bundle-id dev.boink.counter
+          scripts/ios.sh link device .tmp/ios/counter.a .tmp/ios/device/Counter.app --bundle-id dev.boink.counter
+          for s in sim device; do
+            otool -l .tmp/ios/$s/Counter.app/Counter | grep -A4 LC_BUILD_VERSION | head -5
+            nm -u .tmp/ios/$s/Counter.app/Counter | grep -c . | sed "s/^/$s undefined symbols: /"
+          done
+          plutil -p .tmp/ios/sim/Counter.app/Info.plist | grep -E 'CFBundleIdentifier|CFBundleExecutable|CFBundleSupportedPlatforms' -A1
+          codesign -dv .tmp/ios/sim/Counter.app 2>&1 | grep -E 'Identifier|Signature'
+      - name: 'ios-live: launch in the simulator'
+        id: live-launch
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-link.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          mkdir -p out/live
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          xcrun simctl install "$udid" .tmp/ios/sim/Counter.app
+          SIMCTL_CHILD_BOINK_IOS_PROBE=3 perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty --terminate-running-process "$udid" dev.boink.counter \
+            > out/live/console.txt 2>&1 &
+          pid=$!
+          for i in $(seq 1 120); do grep -q 'ios probe: texts' out/live/console.txt && break; sleep 1; done
+          xcrun simctl io "$udid" screenshot out/live/counter.png || true
+          xcrun simctl terminate "$udid" dev.boink.counter || true
+          wait $pid || true
+          tr -d '\r' < out/live/console.txt
+          grep -q '^\[host\] ios: the first turn' <(tr -d '\r' < out/live/console.txt)
+          grep -q '^\[host\] ios probe: texts 3|' <(tr -d '\r' < out/live/console.txt)
+          ! grep -q 'boink-ios:' out/live/console.txt
+      - name: 'ios-live: stack apps'
+        id: live-stack-apps
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-launch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # The routes of the Android examples, built for iOS: only the platform of app.roc differs.
+          for n in sheets tabs dialog; do
+            cp -R examples/android/$n examples/ios/$n
+            sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/$n/app.roc
+            zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$n.a examples/ios/$n/app.roc
+            scripts/ios.sh link sim .tmp/ios/$n.a .tmp/ios/sim/$n.app --bundle-id dev.boink.$n --scheme $n
+          done
+          plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw .tmp/ios/sim/sheets.app/Info.plist | grep -x sheets
+          # A bad scheme name is refused.
+          ! scripts/ios.sh link sim .tmp/ios/sheets.a .tmp/ios/bad.app --scheme https 2>/dev/null
+      - name: 'ios-live: stack in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-stack-apps.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          fail=0
+          for n in sheets tabs dialog; do
+            xcrun simctl install booted .tmp/ios/sim/$n.app
+            SIMCTL_CHILD_BOINK_IOS_PROBE="$(python3 -I tests/ios/nav_check.py script $n)" perl -e 'alarm 120; exec @ARGV' \
+              xcrun simctl launch --console-pty --terminate-running-process booted dev.boink.$n > out/live/$n.txt 2>&1 &
+            pid=$!
+            # A screenshot after step 3 (sheets: the half sheet; tabs: the second tab; dialog: the alert) and at the end.
+            for i in $(seq 1 60); do grep -q 'ios nav 3 ' out/live/$n.txt && break; sleep 1; done
+            xcrun simctl io booted screenshot out/live/$n-3.png || true
+            for i in $(seq 1 60); do grep -q 'ios nav done' out/live/$n.txt && break; sleep 1; done
+            xcrun simctl io booted screenshot out/live/$n.png || true
+            xcrun simctl terminate booted dev.boink.$n || true
+            wait $pid || true
+            tr -d '\r' < out/live/$n.txt | grep -E 'host|boink|nav' || true
+            python3 -I tests/ios/nav_check.py check $n out/live/$n.txt || fail=1
+          done
+          exit $fail
+      - name: 'ios-live: remote images in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-launch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # The app of the Android images test, built for iOS: the platform and the address of the server differ.
+          cp -R tests/android/images examples/ios/images
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/images/app.roc
+          sed -i '' 's|10.0.2.2|127.0.0.1|' examples/ios/images/Images.boink
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/images.a examples/ios/images/app.roc
+          scripts/ios.sh link sim .tmp/ios/images.a .tmp/ios/sim/images.app --bundle-id dev.boink.images
+          # The test server has no TLS.
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/images.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/images.app
+          xcrun simctl install booted .tmp/ios/sim/images.app
+          python3 -I tests/ios/images_check.py dev.boink.images out/live/images
+      - name: 'ios-live: loads in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-launch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # The L3 app of tests/spec/specs/loads.scm, built for iOS: the platform and the base of the URLs differ.
+          cp -R tests/spec/loads_l3 examples/ios/loads
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/loads/android.roc
+          sed -i '' 's|^base_url = ""|base_url = "http://127.0.0.1:8767"|' examples/ios/loads/Loads.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/loads.a examples/ios/loads/android.roc
+          scripts/ios.sh link sim .tmp/ios/loads.a .tmp/ios/sim/loads.app --bundle-id dev.boink.loads
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/loads.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/loads.app
+          xcrun simctl install booted .tmp/ios/sim/loads.app
+          python3 -I tests/ios/loads_check.py dev.boink.loads out/live/loads
+      - name: 'ios-live: loads in a template app in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-launch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # The app of tests/android/k3.steps (K3), built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/k3_tpl examples/ios/k3
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/k3/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/k3.a examples/ios/k3/app.roc
+          scripts/ios.sh link sim .tmp/ios/k3.a .tmp/ios/sim/k3.app --bundle-id dev.boink.k3
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" .tmp/ios/sim/k3.app/Info.plist
+          codesign --force --sign - .tmp/ios/sim/k3.app
+          xcrun simctl install booted .tmp/ios/sim/k3.app
+          python3 -I tests/ios/k3_check.py dev.boink.k3 out/live/k3
+      - name: 'ios-live: WebSocket in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' && steps.live-launch.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          # The app of tests/android/websocket.py, built for iOS: only the platform of app.roc differs.
+          cp -R tests/android/socket_tpl examples/ios/socket
+          sed -i '' 's|platforms/android/main.roc|platforms/ios/main.roc|' examples/ios/socket/app.roc
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/socket.a examples/ios/socket/app.roc
+          for s in sim device; do scripts/ios.sh link $s .tmp/ios/socket.a .tmp/ios/$s/socket.app --bundle-id dev.boink.socket; done
+          # Only an app that opens a WebSocket has the client and the connections of the engine.
+          nm .tmp/ios/sim/socket.app/socket > .tmp/ios/socket.symbols
+          nm .tmp/ios/sim/Counter.app/Counter > .tmp/ios/counter.symbols
+          strings - .tmp/ios/sim/socket.app/socket >> .tmp/ios/socket.symbols
+          strings - .tmp/ios/sim/Counter.app/Counter >> .tmp/ios/counter.symbols
+          for part in BoinkSocket boink_engine_socket 'another task waits for this connection'; do
+            grep -qF "$part" .tmp/ios/socket.symbols || { echo "the app has no $part" >&2; exit 1; }
+            if grep -F "$part" .tmp/ios/counter.symbols; then echo "counter has $part" >&2; exit 1; fi
+          done
+          xcrun simctl install booted .tmp/ios/sim/socket.app
+          python3 -I tests/ios/websocket_check.py dev.boink.socket out/live/socket
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.ios_live == 'true' }}
+        with:
+          name: ios-live
+          path: out
+          retention-days: 30
+
+      # ------------------------------------------------ ios-dev
+      # `boink dev --host=ios` with the real xcrun on examples/ios/counter (scripts/dev-ios.sh mac, MI5): a build, a markup
+      # swap, a rebuild with the model kept, a compile error on the app, the fix, Ctrl-C, an app that runs already; times in the summary.
+      - name: 'ios-dev: boink'
+        id: dev-ios-boink
+        if: ${{ !cancelled() && needs.select.outputs.ios_dev == 'true' }}
+        timeout-minutes: 10
+        run: |
+          xcrun simctl shutdown all || true
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+      - name: 'ios-dev: simulator'
+        id: dev-ios-sim
+        if: ${{ !cancelled() && needs.select.outputs.ios_dev == 'true' }}
+        timeout-minutes: 12
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+      - name: 'ios-dev: boink dev'
+        if: ${{ !cancelled() && needs.select.outputs.ios_dev == 'true' && steps.dev-ios-boink.outcome == 'success' && steps.dev-ios-sim.outcome == 'success' }}
+        timeout-minutes: 25
+        run: scripts/dev-ios.sh mac tools/roc/roc
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.ios_dev == 'true' }}
+        with:
+          name: ios-dev
+          path: |
+            .tmp/dev-ios-mac/*.log
+            .tmp/dev-ios-mac/*.png
+            .tmp/dev-ios-mac/times.txt
+          include-hidden-files: true
+          retention-days: 30
+
+      # ------------------------------------------------ ios-game
+      # The devices, files, sounds, saves, texts, GPU and frame loop of a game (tests/ios/game_check.py).
+      - name: 'ios-game: link check'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' }}
+        timeout-minutes: 10
+        run: |
+          rm -rf out
+          xcrun simctl shutdown all || true
+          tests/ios/link_check.sh
+      - name: 'ios-game: libraries, boink'
+        id: libraries
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' }}
+        timeout-minutes: 15
+        run: |
+          xcodebuild -version
+          tools/zig/zig build -Dgpu ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          tools/zig/zig build -Droc=tools/roc/roc boink --summary all 2>&1 | tail -5
+          ls -l zig-out/ios/lib/*
+      - name: 'ios-game: live host'
+        id: host
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.libraries.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          mkdir -p .tmp/ios out
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+      # Pads, Shared and TextEngine are files of the macOS host too.
+      - name: 'ios-game: macOS typecheck'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' }}
+        timeout-minutes: 5
+        run: scripts/macos.sh typecheck
+      - name: 'ios-game: fingers'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' }}
+        timeout-minutes: 2
+        run: |
+          mkdir -p .tmp/ios
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: 'ios-game: apps'
+        id: apps
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.host.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          tests/ios/twin.sh tests/macos/devices tests/ios/twin_devices
+          tests/ios/twin.sh tests/android/gpu_tpl tests/ios/twin_gpu
+          # The test font of macOS is a word, and iOS reads a real one.
+          cp /System/Library/Fonts/Supplemental/Arial.ttf tests/ios/twin_devices/assets/fake.font
+          app() { # NAME SOURCE [options]
+            local name=$1 src=$2
+            shift 2
+            zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/$name.a $src/app.roc
+            for s in sim device; do scripts/ios.sh link $s .tmp/ios/$name.a .tmp/ios/$s/$name.app --bundle-id dev.boink.$name "$@"; done
+          }
+          app game tests/ios/game_tpl --assets tests/ios/game_tpl/assets --fullscreen
+          app devices tests/ios/twin_devices --assets tests/ios/twin_devices/assets
+          app gpu tests/ios/twin_gpu
+          app saves tests/ios/saves_tpl
+          app counter examples/ios/counter
+          for s in sim device; do
+            wc -c .tmp/ios/$s/*.app/{game,devices,gpu,saves,counter} 2>/dev/null
+            ls .tmp/ios/$s/*.app/licenses
+          done
+      # An app has only the libraries that it uses.
+      - name: 'ios-game: libraries of the apps'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.apps.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          bad=0
+          has() { # APP LIBRARIES: the tables of libraries that the app defines
+            local got
+            got=$(nm .tmp/ios/$s/$1.app/$1 | sed -nE 's/^[0-9a-f]+ [A-TV-Z] _boink_(gpu|media|packs|audio|opus)_api$/\1/p' | sort -u | xargs)
+            [ "$got" = "$2" ] && echo "ok   $s: $1 has '$got'" || { echo "FAIL $s: $1 has '$got', not '$2'"; bad=1; }
+          }
+          sounds() { # APP yes|no: the app loads AVFAudio
+            local got=no
+            if otool -L .tmp/ios/$s/$1.app/$1 | grep AVFAudio; then got=yes; fi
+            [ $got = $2 ] && echo "ok   $s: $1 loads AVFAudio: $got" || { echo "FAIL $s: $1 loads AVFAudio: $got"; bad=1; }
+          }
+          for s in sim device; do
+            has game "audio gpu media opus packs"
+            has saves media
+            has counter ""
+            sounds game yes
+            sounds saves no
+            sounds counter no
+            [ "$(ls .tmp/ios/$s/counter.app/licenses)" = boink.md ] || { echo "FAIL $s: counter has licenses of libraries"; bad=1; }
+            if nm .tmp/ios/$s/counter.app/counter | grep -E 'wgpu|stb_'; then echo "FAIL $s: counter has code of a library"; bad=1; fi
+          done
+          exit $bad
+      - name: 'ios-game: simulator'
+        id: simulator
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.apps.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          for n in game devices gpu; do xcrun simctl install booted .tmp/ios/sim/$n.app; done
+      # The reader of tapes on the shared tapes of tests/unit/tapes. The replay of a whole game is not here.
+      - name: 'ios-game: check tapes'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          tools/zig/zig test-obj --test-no-exec -target aarch64-ios.17.0-simulator -lc -femit-bin=.tmp/ios/tapes.o --test-runner tests/ios/test_runner.zig \
+            --dep tapes -Mroot=hostlib/tape/tape.zig -Mtapes=tests/unit/tapes/tapes.zig
+          tools/zig/zig build-lib -OReleaseSafe -target aarch64-ios.17.0-simulator -femit-bin=.tmp/ios/libcompiler_rt.a tools/zig/lib/compiler_rt.zig
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator .tmp/ios/tapes.o .tmp/ios/libcompiler_rt.a -o .tmp/ios/tapes
+          xcrun simctl spawn booted "$PWD/.tmp/ios/tapes"
+      - name: 'ios-game: check devices'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -I tests/ios/game_check.py devices out/devices .tmp/ios/fingers.dylib
+      - name: 'ios-game: check game'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -I tests/ios/game_check.py game out/game .tmp/ios/fingers.dylib
+      - name: 'ios-game: check gpu'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -I tests/ios/game_check.py gpu out/gpu
+      - name: 'ios-game: check kill'
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' && steps.simulator.outcome == 'success' }}
+        timeout-minutes: 10
+        run: python3 -I tests/ios/game_check.py kill out/kill
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.ios_game == 'true' }}
+        with:
+          name: ios-game
+          path: out
+          retention-days: 30
+
+      # ------------------------------------------------ ios-tone
+      # The sound of the app of ios-game: what the device plays reaches the library of the test.
+      - name: 'ios-tone: libraries, boink'
+        id: tone-libs
+        if: ${{ !cancelled() && needs.select.outputs.ios_tone == 'true' }}
+        timeout-minutes: 20
+        run: |
+          rm -rf out
+          xcrun simctl shutdown all || true
+          tools/zig/zig build -Dgpu -Droc=tools/roc/roc boink plugin-host sound-tool ios-engine ios-wgpu --summary all 2>&1 | tail -15
+          scripts/ios.sh lib 2>&1 | tail -5
+          scripts/ios.sh live-host sim
+          scripts/ios.sh live-host device
+          mkdir -p .tmp/ios out
+          xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -dynamiclib -framework UIKit -framework AudioToolbox tests/ios/fingers.m -o .tmp/ios/fingers.dylib
+          codesign --force --sign - .tmp/ios/fingers.dylib
+      - name: 'ios-tone: the app'
+        id: tone-app
+        if: ${{ !cancelled() && needs.select.outputs.ios_tone == 'true' && steps.tone-libs.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          zig-out/bin/boink build --roc=tools/roc/roc -j1 --target=arm64mac --opt=dev --output=.tmp/ios/game.a tests/ios/game_tpl/app.roc
+          scripts/ios.sh link sim .tmp/ios/game.a .tmp/ios/sim/game.app --bundle-id dev.boink.game --assets tests/ios/game_tpl/assets --fullscreen
+      - name: 'ios-tone: simulator'
+        id: tone-simulator
+        if: ${{ !cancelled() && needs.select.outputs.ios_tone == 'true' && steps.tone-app.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          xcrun simctl install booted .tmp/ios/sim/game.app
+      - name: 'ios-tone: check tone'
+        if: ${{ !cancelled() && needs.select.outputs.ios_tone == 'true' && steps.tone-simulator.outcome == 'success' }}
+        timeout-minutes: 20
+        run: python3 -Iu tests/ios/game_check.py tone out/tone .tmp/ios/fingers.dylib
+      # A crash of an app leaves its report here.
+      - name: 'ios-tone: crash reports'
+        if: ${{ !cancelled() && needs.select.outputs.ios_tone == 'true' }}
+        run: |
+          mkdir -p out
+          for f in ~/Library/Logs/DiagnosticReports/game*; do if [ -f "$f" ]; then echo "$f"; cp "$f" out/; fi; done
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.ios_tone == 'true' }}
+        with:
+          name: ios-tone
+          path: out
+          retention-days: 7
+
+      # ------------------------------------------------ ios-wgpu
+      # The pinned static wgpu-native for iOS (build.zig.zon, `zig build -Dgpu ios-wgpu`): tests/ios/wgpu/triangle.m links with the
+      # library of each slice, and the simulator app draws a triangle and reads its pixels back.
+      - name: 'ios-wgpu: libraries'
+        id: wgpu-libs
+        if: ${{ !cancelled() && needs.select.outputs.ios_wgpu == 'true' }}
+        timeout-minutes: 10
+        run: |
+          rm -rf out
+          xcrun simctl shutdown all || true
+          tools/zig/zig build -Dgpu ios-wgpu --summary all 2>&1 | tail -20
+          ls -lR zig-out/ios
+      - name: 'ios-wgpu: link'
+        id: wgpu-link
+        if: ${{ !cancelled() && needs.select.outputs.ios_wgpu == 'true' && steps.wgpu-libs.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          xcodebuild -version
+          mkdir -p out
+          tests/ios/wgpu/run.sh link arm64-apple-ios17.0-simulator iphonesimulator zig-out/ios/lib/ios-arm64-simulator out/sim.app
+          tests/ios/wgpu/run.sh link arm64-apple-ios17.0 iphoneos zig-out/ios/lib/ios-arm64 out/device.app
+      # Boink builds no x86_64 slice, so build.zig.zon does not pin this library of the same release.
+      - name: 'ios-wgpu: link x86_64'
+        if: ${{ !cancelled() && needs.select.outputs.ios_wgpu == 'true' }}
+        timeout-minutes: 5
+        env:
+          URL: https://github.com/Karakatiza666/wgpu-native/releases/download/v30.0.0-rb.1/wgpu-ios-x86_64-simulator-release.zip
+          SHA256: 909338612eaadc423f303124f78375c6ba48273bbe8d8ad9b7fcd0a7e2470c07
+        run: |
+          mkdir -p out/x86_64
+          curl -fsSL "$URL" -o out/x86_64.zip
+          echo "$SHA256  out/x86_64.zip" | shasum -a 256 -c
+          unzip -q out/x86_64.zip -d out/x86_64
+          WGPU_INCLUDE=out/x86_64/include tests/ios/wgpu/run.sh link x86_64-apple-ios17.0-simulator iphonesimulator out/x86_64/lib out/x86_64.app
+      - name: 'ios-wgpu: triangle in the simulator'
+        if: ${{ !cancelled() && needs.select.outputs.ios_wgpu == 'true' && steps.wgpu-link.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          udid=$(xcrun simctl list -j devices available | python3 -I tests/ios/device.py newest)
+          xcrun simctl boot "$udid"
+          perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "$udid" -b | tail -1
+          tests/ios/wgpu/run.sh sim out/sim.app
+
+      # ------------------------------------------------ ios-nav-probe
+      # The iOS navigation probe (experiments/ios-nav-probe/README.md), one run of run.sh for each
+      # `ios-nav-probe RUNTIME PART` line (RUNTIME oldest or newest, PART uikit, swiftui or mutants), with Xcode 26.3.
+      # run.sh puts the Xcode build beside its output directory, so the artifact holds the out/ directories only.
+      - name: 'ios-nav-probe: probe'
+        if: ${{ !cancelled() && needs.select.outputs.ios_nav_probe != '[]' }}
+        # At most 30 minutes for each line.
+        timeout-minutes: 90
+        env:
+          PROBES: ${{ needs.select.outputs.ios_nav_probe }}
+        run: |
+          fails=0
+          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["PROBES"])))' > nav-list.txt
+          while read -r runtime part; do
+            echo "== $runtime $part"
+            xcrun simctl shutdown all || true
+            experiments/ios-nav-probe/run.sh "$runtime" "$part" ".tmp/nav/$MAC_OS-$runtime-$part/out" < /dev/null || fails=$((fails + 1))
+          done < nav-list.txt
+          exit $fails
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && needs.select.outputs.ios_nav_probe != '[]' }}
+        with:
+          name: ios-nav-probe
+          path: .tmp/nav/*/out
+          retention-days: 30
