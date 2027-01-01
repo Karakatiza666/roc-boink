@@ -807,21 +807,28 @@ fn giveValue(ctx: *Ctx, dir: []const u8, app: []const u8, m: plugin_emitm.Made, 
     const asset = try std.fs.path.join(ctx.a, &.{ live, sitem.assets_dir, value.file });
     if (std.mem.eql(u8, built, m.text) and isEmpty(ctx, asset)) return 0;
     var uses: livem.Uses = .{ .module = m.name, .name = value.name, .file = value.file, .others_in_key = true };
-    const app_src = readText(ctx, try std.fs.path.join(ctx.a, &.{ dir, std.fs.path.basename(app) })) orelse return livePrint(ctx, "there is no build of the app");
-    var texts: std.ArrayList([]const u8) = .empty;
-    try texts.append(ctx.a, app_src);
+    const app_name = std.fs.path.stem(app);
+    var texts: std.ArrayList(livem.Text) = .empty;
+    try texts.append(ctx.a, try liveText(ctx, dir, app_name) orelse return livePrint(ctx, "there is no build of the app"));
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var i: usize = 0;
     while (i < texts.items.len) : (i += 1) {
         try uses.read(ctx.a, texts.items[i]);
-        for (try livem.imports(ctx.a, texts.items[i])) |mod| {
+        for (try livem.imports(ctx.a, texts.items[i].code)) |mod| {
             if (std.mem.eql(u8, mod, m.name) or (try seen.getOrPut(ctx.a, mod)).found_existing) continue;
-            try texts.append(ctx.a, readText(ctx, try textm.print(ctx.a, "{s}/{s}.roc", .{ dir, mod })) orelse continue);
+            try texts.append(ctx.a, try liveText(ctx, dir, mod) orelse continue);
         }
     }
     if (try uses.problem(ctx.a)) |why| return if (uses.takes) livePrint(ctx, why) else livePrint(ctx, try textm.print(ctx.a, "the app does not take `{s}` while it runs", .{value.file}));
     try writeIfChanged(ctx, asset, value.contents);
     return 0;
+}
+
+/// The code of the module `mod` in the copy `dir` of the app, for livem.Uses.
+fn liveText(ctx: *Ctx, dir: []const u8, mod: []const u8) !?livem.Text {
+    const src = readText(ctx, try textm.print(ctx.a, "{s}/{s}.roc", .{ dir, mod })) orelse return null;
+    const map = try loadMap(ctx, try textm.print(ctx.a, "{s}/{s}.roc.map", .{ dir, mod }));
+    return try .of(ctx.a, try textm.print(ctx.a, "{s}.{s}", .{ mod, if (map == null) "roc" else "boink" }), src, map);
 }
 
 /// A build has the newest value of the module `mod`: its file is empty.
@@ -890,20 +897,21 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
     // The modules of the app. A module with a value is not read: only the value goes to the app.
     // Another module that a plugin made reads a value only to check its own (live.zig).
     const app_src = readText(ctx, try std.fs.path.join(a, &.{ dir, std.fs.path.basename(app) })) orelse return 3;
-    var texts: std.ArrayList([]const u8) = .empty;
-    try texts.append(a, app_src);
+    var texts: std.ArrayList(livem.Text) = .empty;
+    try texts.append(a, try liveText(ctx, dir, name) orelse return 3);
     var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
-    var of_plugins: std.ArrayList([]const u8) = .empty;
+    // Whether each of `texts` is a module that a plugin made.
+    var of_plugins: std.ArrayList(bool) = .empty;
+    try of_plugins.append(a, false);
     var i: usize = 0;
-    while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i])) |mod| {
+    while (i < texts.items.len) : (i += 1) for (try livem.imports(a, texts.items[i].code)) |mod| {
         if ((try seen.getOrPut(a, mod)).found_existing) continue;
         if (made.get(mod)) |m| {
             if (m.data.name.len > 0) continue;
-            if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{mod}));
+            if (m.changed) return livePrint(ctx, try textm.print(a, "the app uses `{s}` at {s}", .{ mod, (try texts.items[i].find(a, try textm.print(a, "import {s}", .{mod}))) orelse texts.items[i].file }));
         }
-        const text = readText(ctx, try textm.print(a, "{s}/{s}.roc", .{ dir, mod })) orelse continue;
-        try texts.append(a, text);
-        if (made.contains(mod)) try of_plugins.append(a, text);
+        try texts.append(a, try liveText(ctx, dir, mod) orelse continue);
+        try of_plugins.append(a, made.contains(mod));
     };
     // A value that reads fewer changed modules comes first, so a wrong one is told with its own file, not with
     // the file of a value that reads it.
@@ -919,7 +927,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
         const names = readText(ctx, try textm.print(a, "{s}/{s}.names", .{ live, mod })) orelse "";
         if (std.mem.eql(u8, names, m.data.names)) continue;
         const word = try textm.print(a, "{s}.names", .{mod});
-        for (texts.items) |text| if (std.mem.indexOf(u8, text, word) != null) return livePrint(ctx, try textm.print(a, "the app uses `{s}`", .{word}));
+        for (texts.items) |text| if (try text.find(a, word)) |at| return livePrint(ctx, try textm.print(a, "the app uses `{s}` at {s}", .{ word, at }));
     }
     var order: std.ArrayList(Valued) = .empty;
     for (seen.keys()) |mod| {
@@ -935,7 +943,7 @@ fn emitLive(ctx: *Ctx, app: []const u8) !u8 {
             ctx.app = try std.fs.path.join(a, &.{ ctx.app_dir orelse ".", c.rel });
         };
         var uses: livem.Uses = .{ .module = mod, .name = m.data.name, .file = m.data.file };
-        for (texts.items) |text| if (!livem.has(of_plugins.items, text)) try uses.read(a, text);
+        for (texts.items, of_plugins.items) |text, of_plugin| if (!of_plugin) try uses.read(a, text);
         // The program, with the modules that the value needs.
         var needs: std.StringArrayHashMapUnmanaged(void) = .empty;
         try needs.put(a, mod, {});

@@ -9,11 +9,50 @@
 //! | `Yard.built` once, and types such as `Yard.Kind` | the value is enough |
 //! | `Yard.built` twice, `Yard.hut`, `import Yard as Y` or `exposing` | a build: this part has the old value |
 //! | no text `"Yard.rows"` | a build: the app does not take the file |
+//! | all of them in an `expect` at the start of a line | no use: the program has no code of it |
 //!
 //! A module that a plugin made with no value of its own may also name `Rules.built`: it checks its
 //! rows against it, and keeps nothing of it (packages/live). It does not count.
 const std = @import("std");
 const textm = @import("text.zig");
+const srcmap = @import("srcmap.zig");
+
+/// A module of the app: its code, and how to name a line of it for the author.
+pub const Text = struct {
+    code: []const u8,
+    file: []const u8,
+    /// Of a module that boink or a plugin made.
+    map: ?srcmap.Map = null,
+
+    /// `src` with no text of its `expect`s at the start of a line, which only a test runs.
+    pub fn of(a: std.mem.Allocator, file: []const u8, src: []const u8, map: ?srcmap.Map) !Text {
+        var out: std.ArrayList(u8) = .empty;
+        var lines = std.mem.splitScalar(u8, src, '\n');
+        var in_expect = false;
+        while (lines.next()) |l| {
+            if (l.len > 0) switch (l[0]) {
+                ' ', '\t', '\r', '}', ')', ']' => {},
+                else => in_expect = std.mem.eql(u8, nameAt(l, 0), "expect"),
+            };
+            if (!in_expect) try out.appendSlice(a, l);
+            if (lines.peek() != null) try out.append(a, '\n');
+        }
+        return .{ .code = out.items, .file = if (map) |m| m.source orelse file else file, .map = map };
+    }
+
+    /// `Land.roc:12` for the byte `at` of the code. The file alone when the author did not write this line.
+    fn place(t: Text, a: std.mem.Allocator, at: usize) ![]const u8 {
+        const n: u32 = @intCast(std.mem.countScalar(u8, t.code[0..at], '\n') + 1);
+        const col: u32 = @intCast(if (std.mem.lastIndexOfScalar(u8, t.code[0..at], '\n')) |e| at - e else at + 1);
+        const line = if (t.map) |m| (m.run(n, col) orelse return t.file).line else n;
+        return textm.print(a, "{s}:{d}", .{ t.file, line });
+    }
+
+    /// The place of the first line with `word`. Null: no line has it.
+    pub fn find(t: Text, a: std.mem.Allocator, word: []const u8) !?[]const u8 {
+        return try t.place(a, std.mem.indexOf(u8, t.code, word) orelse return null);
+    }
+};
 
 /// What the modules of the app outside of the plugin's say about one module with a value.
 pub const Uses = struct {
@@ -22,18 +61,20 @@ pub const Uses = struct {
     file: []const u8,
     /// `plugin.Value`: its key has all other names of the module, so a use of them is no problem.
     others_in_key: bool = false,
-    value: usize = 0,
-    other: ?[]const u8 = null,
+    /// The places of the value.
+    value: std.ArrayList([]const u8) = .empty,
+    /// Another use, and its place.
+    other: ?struct { []const u8, []const u8 } = null,
     takes: bool = false,
 
-    pub fn read(u: *Uses, a: std.mem.Allocator, src: []const u8) !void {
-        if (std.mem.indexOf(u8, src, try textm.print(a, "\"{s}\"", .{u.file})) != null) u.takes = true;
-        var lines = std.mem.splitScalar(u8, src, '\n');
+    pub fn read(u: *Uses, a: std.mem.Allocator, text: Text) !void {
+        if (std.mem.indexOf(u8, text.code, try textm.print(a, "\"{s}\"", .{u.file})) != null) u.takes = true;
+        var lines = std.mem.splitScalar(u8, text.code, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trim(u8, raw, " \t\r");
             if (line.len == 0 or line[0] == '#') continue;
             if (importOf(line)) |i| {
-                if (std.mem.eql(u8, i.module, u.module) and i.rest.len > 0) u.other = line;
+                if (std.mem.eql(u8, i.module, u.module) and i.rest.len > 0) u.other = .{ line, try text.place(a, inText(text, line, 0)) };
                 continue;
             }
             var at: usize = 0;
@@ -45,17 +86,23 @@ pub const Uses = struct {
                 at += 1;
                 const word = nameAt(line, at);
                 if (std.mem.eql(u8, word, u.name)) {
-                    u.value += 1;
-                } else if (!u.others_in_key and word.len > 0 and !std.ascii.isUpper(word[0])) u.other = try textm.print(a, "{s}.{s}", .{ u.module, word });
+                    try u.value.append(a, try text.place(a, inText(text, line, p)));
+                } else if (!u.others_in_key and word.len > 0 and !std.ascii.isUpper(word[0])) u.other = .{ try textm.print(a, "{s}.{s}", .{ u.module, word }), try text.place(a, inText(text, line, p)) };
             }
         }
+    }
+
+    /// The place in the code of byte `at` of its part `line`.
+    fn inText(text: Text, line: []const u8, at: usize) usize {
+        return @intFromPtr(line.ptr) - @intFromPtr(text.code.ptr) + at;
     }
 
     /// Why the value is not enough. Null: it is.
     pub fn problem(u: Uses, a: std.mem.Allocator) !?[]const u8 {
         if (!u.takes) return try textm.print(a, "no code of the app takes \"{s}\"", .{u.file});
-        if (u.other) |x| return try textm.print(a, "the app uses `{s}`", .{x});
-        if (u.value != 1) return try textm.print(a, "the app has `{s}.{s}` at {d} places", .{ u.module, u.name, u.value });
+        if (u.other) |x| return try textm.print(a, "the app uses `{s}` at {s}", .{ x[0], x[1] });
+        const n = u.value.items.len;
+        if (n != 1) return try textm.print(a, "the app has `{s}.{s}` at {d} places{s}{s}", .{ u.module, u.name, n, if (n == 0) "" else ": ", try std.mem.join(a, ", ", u.value.items) });
         return null;
     }
 };
@@ -65,12 +112,6 @@ pub const Uses = struct {
 /// which are as deep as the copy for the paths in them.
 pub fn liveDir(a: std.mem.Allocator, dir: []const u8) ![]const u8 {
     return textm.print(a, "{s}.live", .{dir});
-}
-
-/// Whether `text` is one of `list`, the same slice.
-pub fn has(list: []const []const u8, text: []const u8) bool {
-    for (list) |x| if (x.ptr == text.ptr) return true;
-    return false;
 }
 
 const Import = struct { module: []const u8, rest: []const u8 };
@@ -165,15 +206,18 @@ test "Uses: when the value alone is enough" {
     const Row = struct { src: []const u8, problem: ?[]const u8 };
     for ([_]Row{
         .{ .src = good, .problem = null },
-        .{ .src = good ++ "l = Yard.built\n", .problem = "the app has `Yard.built` at 2 places" },
-        .{ .src = good ++ "l = (Yard.hut)(2)\n", .problem = "the app uses `Yard.hut`" },
-        .{ .src = "import Yard as Y # why\n" ++ good, .problem = "the app uses `import Yard as Y # why`" },
-        .{ .src = "import Yard exposing [Kind]\n" ++ good, .problem = "the app uses `import Yard exposing [Kind]`" },
+        .{ .src = good ++ "l = Yard.built\n", .problem = "the app has `Yard.built` at 2 places: Land.roc:2, Land.roc:7" },
+        .{ .src = good ++ "l = (Yard.hut)(2)\n", .problem = "the app uses `Yard.hut` at Land.roc:7" },
+        .{ .src = good ++ "expect Yard.built == 1\nexpect {\n\ty = Yard.hut\n\n\ty == Yard.built\n}\n# Yard.hut\n", .problem = null },
+        .{ .src = good ++ "expect {\n\tYard.hut == 1\n}\n\nl = |_| {\n\texpect Yard.hut == 1\n}\n", .problem = "the app uses `Yard.hut` at Land.roc:12" },
+        .{ .src = good ++ "expected = Yard.built\n", .problem = "the app has `Yard.built` at 2 places: Land.roc:2, Land.roc:7" },
+        .{ .src = "import Yard as Y # why\n" ++ good, .problem = "the app uses `import Yard as Y # why` at Land.roc:1" },
+        .{ .src = "import Yard exposing [Kind]\n" ++ good, .problem = "the app uses `import Yard exposing [Kind]` at Land.roc:1" },
         .{ .src = "import Yard\nx = Yard.built\n", .problem = "no code of the app takes \"Yard.rows\"" },
         .{ .src = "x = \"Yard.rows\"\n", .problem = "the app has `Yard.built` at 0 places" },
     }) |row| {
         var u: Uses = .{ .module = "Yard", .name = "built", .file = "Yard.rows" };
-        try u.read(a, row.src);
+        try u.read(a, try .of(a, "Land.roc", row.src, null));
         const got = try u.problem(a);
         if (row.problem) |want| try std.testing.expectEqualStrings(want, got orelse "none") else try std.testing.expect(got == null);
     }
@@ -184,10 +228,10 @@ test "Uses: the key of a `plugin.Value` has the other names" {
     defer arena.deinit();
     const a = arena.allocator();
     var u: Uses = .{ .module = "Sky", .name = "rows", .file = "Sky.rows", .others_in_key = true };
-    try u.read(a, "import Sky\nx = f(Sky.rows, \"Sky.rows\", Sky.day)\n");
+    try u.read(a, try .of(a, "app.roc", "import Sky\nx = f(Sky.rows, \"Sky.rows\", Sky.day)\n", null));
     try std.testing.expectEqual(null, try u.problem(a));
-    try u.read(a, "y = Sky.rows\n");
-    try std.testing.expectEqualStrings("the app has `Sky.rows` at 2 places", (try u.problem(a)).?);
+    try u.read(a, try .of(a, "Page.roc", "\n\ny = Sky.rows\n", try srcmap.parse(a, "# source Page.boink\n3 1 12 5 12\n")));
+    try std.testing.expectEqualStrings("the app has `Sky.rows` at 2 places: app.roc:2, Page.boink:12", (try u.problem(a)).?);
 }
 
 test "imports, withPackages and bytesOf" {
