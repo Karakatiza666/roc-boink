@@ -50,7 +50,7 @@
 #   glue               scripts/glue.sh --check: every platform's committed glue (Blitz Zig and
 #                      Rust, macOS, web, DVUI, plugin, Android) equals the output of platforms/blitz/glue/ on
 #                      its main.roc, and the Android glue is the macOS glue
-#   roc-repros         scripts/roc-repro-check.sh: the pinned compiler prints the right text for tests/dvui/compiler-repros/20-*
+#   roc-repros         scripts/roc-repro-check.sh: the pinned compiler builds tests/dvui/compiler-repros/20-* and 22-* right
 #                      (a text freed too early, --opt=speed and --opt=size --specialize=yes) and shows 7 rows in
 #                      lazy-fault.scm (--opt=speed, native spec host): faults of Roc nightlies 12-17 to 12-19
 #   plugin-e2e         zig build plugin-e2e (PL1): examples/plugin through boink build with

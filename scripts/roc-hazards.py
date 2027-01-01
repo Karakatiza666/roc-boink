@@ -9,7 +9,7 @@
 
 Usage: roc-hazards.py [PATH ..] | --self-test. Without a path, the .roc files and the scripts
 of the .boink files that git lists here, but for those in SKIPPED. Exit 1 if there is a finding,
-or, without a path, if a type in HOST_HANDLES is not found.
+or, without a path, if a type in HOST_HANDLES or EXCEPTIONS is not found.
 """
 import os
 import re
@@ -34,6 +34,15 @@ HOST_HANDLES = {
     ("tests/blitz/fiberpf/pf/Host.roc", "Child"),
     ("tests/dvui/fiberpf/pf/Host.roc", "Child"),
     ("tests/mandelbrot/platform/Host.roc", "Slot"),
+}
+
+# Types that stay as they are for roc-lang/roc#14731: the repro of the issue crashes Roc 12-16 (5 of 5
+# builds) and not the pinned 12-28 (45 of 45). tests/dvui/compiler-repros/22-unused-type-param builds
+# both types in the shape of the issue, each at two parameters, with --opt=speed. The ci step
+# roc-repros runs it, so it shows a later pin that crashes again.
+EXCEPTIONS = {
+    ("packages/core/Js.roc", "Handle"),  # the parameter names the kind of the JS object, the JSON form has the id only
+    ("packages/devmode/DevMode.roc", "Part"),  # a release build keeps no value, so the record has no size for it
 }
 
 TOKEN = re.compile(
@@ -377,7 +386,7 @@ def self_test():
 def main(args):
     if args == ["--self-test"]:
         return self_test()
-    handles = set() if args else set(HOST_HANDLES)
+    handles = set() if args else HOST_HANDLES | EXCEPTIONS
     if not args:
         listed = subprocess.run(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.roc", "*.boink"],
@@ -398,7 +407,7 @@ def main(args):
                            for i, c in enumerate(text))
         files.append((path, lex(text)))
     for path, line, name, param in unused_parameters(files):
-        if (path, name) in HOST_HANDLES:
+        if (path, name) in HOST_HANDLES | EXCEPTIONS:
             handles.discard((path, name))
             continue
         print(f"{path}:{line}: the type {name} does not use its parameter {param}")
@@ -408,7 +417,7 @@ def main(args):
             print(f"{path}:{line}: `{name}` still holds a list that the call in line {change} can change")
             count += 1
     for path, name in sorted(handles):
-        print(f"{path}: HOST_HANDLES has the type {name}, which is not an unused parameter here")
+        print(f"{path}: HOST_HANDLES or EXCEPTIONS has the type {name}, which is not an unused parameter here")
         count += 1
     print(f"roc-hazards: {count} findings in {len(args)} files")
     return 1 if count else 0
