@@ -13,15 +13,17 @@
 //   holds strings only and `loadStorage` needs no case for it; kind 76 arrives as one
 //   write per removed key.
 // - Picking: `ui-file-button` opens an NSOpenPanel, `ui-drop-zone` takes dropped file URLs.
+//   A button with `folder` picks one folder, added as a folder handle (mime `inode/directory`).
 //   Each file is added to the engine by its path (`boink_engine_file_add`), and the element
 //   gets one `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME` lines (core
 //   `Ctx.picked`). The host keeps access to each security-scoped URL it was given.
-// - Saving: `boink_host_save` shows an NSSavePanel and writes the bytes, or copies the picked
-//   file; the end is `boink_engine_save_done`, a turn of its own.
+// - Saving: `boink_host_save` shows an NSSavePanel and writes the bytes; the end is
+//   `boink_engine_save_done`, a turn of its own. For a copy of a picked file (a path) the panel
+//   only gives the place: the engine copies on its IO pool.
 //
 // Changed from upstream host/Files.swift: no handle table of `Box(U64)` slots (a handle is a
-// plain number the engine gives), no background read queue (deviation F1: the engine reads on
-// the main thread), saves answer the task (upstream's save has no result). No
+// plain number the engine gives), no read queue here (the engine reads on its IO pool), saves
+// answer the task (upstream's save has no result). No
 // UniformTypeIdentifiers: the link inputs have no Swift overlay for it, so types are file
 // extensions (`allowedFileTypes`, upstream's `mimeType` table).
 
@@ -124,32 +126,27 @@ extension Host {
 public func boinkHostSave(_ id: UInt32, _ name: UnsafePointer<UInt8>?, _ nameLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int,
                           _ path: UnsafePointer<UInt8>?, _ pathLen: Int) {
     let suggested = String(decoding: UnsafeBufferPointer(start: name, count: name == nil ? 0 : nameLen), as: UTF8.self)
-    let bytes = Data(UnsafeBufferPointer(start: body, count: body == nil ? 0 : bodyLen))
-    let source = pathLen > 0 && path != nil ? String(decoding: UnsafeBufferPointer(start: path, count: pathLen), as: UTF8.self) : nil
+    // A path: a copy of a picked file, which the engine makes at the place the panel gives.
+    let bytes = pathLen > 0 && path != nil ? nil : Data(UnsafeBufferPointer(start: body, count: body == nil ? 0 : bodyLen))
     DispatchQueue.main.async {
         guard let host = (NSApp.delegate as? AppDelegate)?.host else { return }
-        host.save(id, suggested, bytes, from: source)
+        host.save(id, suggested, bytes)
     }
 }
 
 extension Host {
-    /// Ask where to save, write there, and tell the engine: 200 and the path, 7 dismissed, 6
-    /// failed and why.
-    func save(_ id: UInt32, _ suggested: String, _ bytes: Data, from source: String?) {
+    /// Ask where to save, write `bytes` there (nil: the engine copies), and tell the engine:
+    /// 200 and the path, 7 dismissed, 6 failed and why.
+    func save(_ id: UInt32, _ suggested: String, _ bytes: Data?) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = suggested
-        panel.beginSheetModal(for: window) { response in
+        panel.beginSheetModal(for: frontWindow) { response in
             guard response == .OK, let url = panel.url else {
                 self.saveDone(id, 7, "")
                 return
             }
             do {
-                if let source {
-                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-                    try FileManager.default.copyItem(atPath: source, toPath: url.path)
-                } else {
-                    try bytes.write(to: url, options: .atomic)
-                }
+                try bytes?.write(to: url, options: .atomic)
                 self.saveDone(id, 200, url.path)
             } catch {
                 self.saveDone(id, 6, error.localizedDescription)
@@ -193,50 +190,68 @@ extension Host {
         }
     }
 
-    /// Ask for files in an open panel, as a sheet on the window.
+    /// Ask for files (with `folder`, one folder) in an open panel, as a sheet on the window.
     @objc func pickFiles(_ sender: NSButton) {
         guard let n = byView[ObjectIdentifier(sender)] else { return }
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = n.attrs["multiple"] == "true"
+        let folder = n.attrs["folder"] == "true"
+        panel.canChooseFiles = !folder
+        panel.canChooseDirectories = folder
+        panel.canCreateDirectories = folder
+        panel.allowsMultipleSelection = !folder && n.attrs["multiple"] == "true"
         let types = Host.fileTypes(n.attrs["types"])
-        if !types.isEmpty { panel.allowedFileTypes = types }
-        panel.beginSheetModal(for: window) { response in
+        if !folder && !types.isEmpty { panel.allowedFileTypes = types }
+        panel.beginSheetModal(for: frontWindow) { response in
             guard response == .OK else { return }
             self.deliverFiles(panel.urls, at: n)
         }
     }
 
-    /// Add the regular files among `urls` to the engine and send the `files` event at `n`.
+    /// Add the regular files among `urls` (at a `folder` button, the folders) to the engine
+    /// and send the `files` event at `n`.
     func deliverFiles(_ urls: [URL], at n: Node) {
         if applying {
             DispatchQueue.main.async { self.deliverFiles(urls, at: n) }
             return
         }
-        var refused = 0
-        var lines = ""
-        for url in urls where url.isFileURL {
-            if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true else { continue }
-            let name = url.lastPathComponent
-            let mime = mimeType(url.pathExtension)
-            let size = UInt64(values.fileSize ?? 0)
-            let p = Array(url.path.utf8), nm = Array(name.utf8), m = Array(mime.utf8)
-            let id = p.withUnsafeBufferPointer { pp in
-                nm.withUnsafeBufferPointer { np in
-                    m.withUnsafeBufferPointer { mp in
-                        boink_engine_file_add(pp.baseAddress, pp.count, np.baseAddress, np.count, mp.baseAddress, mp.count, size)
-                    }
-                }
-            }
-            if id == 0 { refused += 1; continue }
-            lines += "\n\(id)\t\(size)\t\(mime)\t\(name)"
-        }
-        if lines.isEmpty && refused == 0 { return }  // no files: no event
-        dispatch("files", at: n, text: "\(refused)\(lines)")
+        let files = pickableFiles(urls, folder: n.attrs["folder"] == "true")
+        if files.isEmpty { return }  // no files: no event
+        dispatch("files", at: n, text: pickedPayload(files.map(addPickedFile)))
     }
+}
+
+/// A file that the engine can take.
+struct PickableFile {
+    let url: URL
+    let mime: String
+    let size: UInt64
+}
+
+/// The regular files among `urls` (with `folder`, the folders). The host keeps access to each
+/// security-scoped URL.
+func pickableFiles(_ urls: [URL], folder: Bool) -> [PickableFile] {
+    urls.filter(\.isFileURL).compactMap { url -> PickableFile? in
+        if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]),
+              (folder ? values.isDirectory : values.isRegularFile) == true else { return nil }
+        let mime = folder ? "inode/directory" : mimeType(url.pathExtension)
+        return PickableFile(url: url, mime: mime, size: folder ? 0 : UInt64(values.fileSize ?? 0))
+    }
+}
+
+/// Add `file` to the engine: its `ID\tSIZE\tMIME\tNAME` line, or nil when the engine keeps 64
+/// picked files already.
+func addPickedFile(_ file: PickableFile) -> String? {
+    let name = file.url.lastPathComponent
+    let p = Array(file.url.path.utf8), nm = Array(name.utf8), m = Array(file.mime.utf8)
+    let id = p.withUnsafeBufferPointer { pp in
+        nm.withUnsafeBufferPointer { np in
+            m.withUnsafeBufferPointer { mp in
+                boink_engine_file_add(pp.baseAddress, pp.count, np.baseAddress, np.count, mp.baseAddress, mp.count, file.size)
+            }
+        }
+    }
+    return id == 0 ? nil : "\(id)\t\(file.size)\t\(file.mime)\t\(name)"
 }
 
 /// A drop target for files around one child (`ui-drop-zone`): a dashed outline, in the accent

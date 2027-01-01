@@ -12,7 +12,8 @@ import Host
 ## next allocation (`on_cancel: Stop`, the default), or runs to its end and its answer is
 ## dropped (`on_cancel: Finish`). A job past its `timeout_ms` (from the request) is stopped
 ## and answered `Timeout`. A job that crashes is lost (`Lost` with the message), and
-## the app and the other jobs go on.
+## the app and the other jobs go on. `on_quit: Finish` makes a quit of the app wait for the
+## job; with `Stop`, the default, the quit stops it.
 ##
 ## `f` runs off the main thread: it must not be an effect, and it never sees the model
 ## (give it what it needs as the input). The input and the answer are shared, not copied
@@ -31,7 +32,7 @@ import Host
 Worker :: [].{
 
 	## `name` names the job in traces; `timeout_ms` 0 or left out: none.
-	Spec : { name : Str, timeout_ms ?: U64, on_cancel ?: [Stop, Finish] }
+	Spec : { name : Str, timeout_ms ?: U64, on_cancel ?: [Stop, Finish], on_quit ?: [Stop, Finish] }
 
 	## Why a job has no answer: `Canceled` when the asking task was canceled.
 	Error : [Timeout, Lost(Str), Refused, Canceled]
@@ -47,6 +48,10 @@ Worker :: [].{
 			Ok(Finish) => "1"
 			_ => "0"
 		}
+		quit = match spec.?on_quit {
+			Ok(Finish) => "1"
+			_ => "0"
+		}
 		timeout = spec.?timeout_ms ?? 0
 		job = Box.box(
 			|{}| {
@@ -54,14 +59,14 @@ Worker :: [].{
 				Box.box(|{}| out)
 			},
 		)
-		{ id: Host.work!("${spec.name}\t${timeout.to_str()}\t${cancel}", job), take!: |id| Host.work_take!(Host.Child.Child(id)) }
+		{ id: Host.work!("${spec.name}\t${timeout.to_str()}\t${cancel}\t${quit}", job), take!: |id| Host.work_take!(Host.Child.Child(id)) }
 	}
 
 	## Wait for a job's answer. A cancellation point: `Err(Canceled)` when this task is
 	## canceled (the job is canceled too).
 	await! : Io(s), Worker.Job(a) => Try(a, Worker.Error)
 	await! = |_io, job| {
-		r = Host.call!(40, job.id, "", [])
+		r = Host.call!(240, job.id, "", [])
 		match r.status {
 			3 => {
 				thunk = Box.unbox((job.take!)(job.id))

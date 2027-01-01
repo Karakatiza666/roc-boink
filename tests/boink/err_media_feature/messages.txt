@@ -1,6 +1,7 @@
 ── ● SUBSCRIPTION ── Bad.boink:6:2
 
-6 | 	<boink:media feature="prefers-contrast" on={|e| scheme = e} />
+6 | 	<boink:media feature="color-gamut" on={|e| scheme = e} />
     	^
 
-`feature` of `<boink:media>` is `prefers-color-scheme` or `prefers-reduced-motion`, not `prefers-contrast`.
+`feature` of `<boink:media>` is `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `forced-colors`, `prefers-reduced-transparency`, `pointer`, `hover`, `orientation`, `display-mode` or `inverted-colors`, not `color-gamut`.
+

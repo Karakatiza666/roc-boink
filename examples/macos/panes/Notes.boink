@@ -1,0 +1,61 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# A toolbar (site/content/macos/toolbar.md): two buttons, a pull-down menu, a search field and
+# the toggles of the side panes in the window's title bar, and a second window with a toolbar of
+# its own. The panes (site/content/macos/panes.md): a sidebar with the notes, the content with a
+# split, and an inspector that opens collapsed.
+Model : { notes : List(Str), sort : Str, query : Str, opened : Str, writing : Bool, sent : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { notes: ["Groceries", "Ideas"], sort: "Date", query: "", opened: "", writing: Bool.False, sent: "nothing" }
+</script>
+
+<window title="Notes" size={{ width: 760, height: 480 }}>
+	<toolbar style={Unified}>
+		<toolbar-toggle pane={Sidebar} />
+		<toolbar-space kind={SidebarEdge} />
+		<toolbar-button key="add" icon={Symbol("square.and.pencil")} onclick={|_| notes = notes.append("Untitled")}>New Note</toolbar-button>
+		<toolbar-button key="clear" icon={Symbol("trash")} enabled={!notes.is_empty()} onclick={|_| notes = []}>Delete All</toolbar-button>
+		<toolbar-menu key="sort" icon={Symbol("arrow.up.arrow.down")} title="Sort">
+			{#each ["Date", "Title"] as s (s)}
+				<menu-item checked={sort == s} onclick={|_| sort = s}>{s}</menu-item>
+			{/each}
+		</toolbar-menu>
+		<toolbar-space kind={Flexible} />
+		<toolbar-search key="search" placeholder="Search notes" bind:value={query} onsubmit={|_| opened = query} />
+		<toolbar-space kind={InspectorEdge} />
+		<toolbar-toggle pane={Inspector} />
+	</toolbar>
+	<panes remember="notes">
+		<sidebar min-width={160} max-width={320}>
+			<list opening-height={240}>
+				{#each notes.keep_if(|n| n.contains(query)) as note (note)}
+					<row>
+						<text>{note}</text>
+					</row>
+				{/each}
+			</list>
+		</sidebar>
+		<split axis={Stacked} divider={Thin} remember="notes-split" first-size={120}>
+			<vstack>
+				<text>{notes.len().to_str()} notes, by {sort}. Opened: {opened}. Sent: {sent}.</text>
+			</vstack>
+			<vstack>
+				<button onclick={|_| writing = Bool.True}>Write</button>
+			</vstack>
+		</split>
+		<inspector min-width={200} opening={Collapsed}>
+			<text>Sort: {sort}</text>
+		</inspector>
+	</panes>
+</window>
+{#if writing}
+	<window title="Message" onclose={|_| writing = Bool.False}>
+		<toolbar display={LabelOnly}>
+			<toolbar-button key="send" onclick={|_| sent = "a message"}>Send</toolbar-button>
+		</toolbar>
+		<text>A new message.</text>
+	</window>
+{/if}

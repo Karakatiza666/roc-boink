@@ -40,7 +40,7 @@ jobs:
       matrix:
         include:
           - group: quick
-            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
+            steps: pins,fmt,boink-build,package-toml,glue,roc-repros,plugin-cross,test-roc,test-roc-host,test-native,hostlib-sqlite-test,test-node,core-marks,sound-pins-check,tailwind-check,e2e-native,macos-upstream,macos-artifacts,grammar,vscode
           - group: phone
             steps: mobile-check,anim-test,ios-core-test,ios-engine,ios-archive,ios-release-test,mobile-mutants,android-archive,android-engine-test,android-linux-test,android-gpu-test,dev-android,dev-ios,dev-android-assets,dev-ios-assets,android-runtime-test,mobile-parity,android-batch-replay,tutorial-phone
           - group: macos-tools
@@ -50,7 +50,7 @@ jobs:
           - group: web
             steps: apps-1,apps-2,apps-3,e2e-web-1,e2e-web-2,e2e-web-3,e2e-web-4,e2e-web-5,e2e-web-6,e2e-web-7,spec-web-build,spec-web,spec-web-apps,sizes
           - group: web-more
-            steps: e2e-deploy,e2e-templates-1,e2e-templates-2,e2e-templates-3,e2e-templates-4,l3-sets,browser-env,wgsl-gpu-test,dev-web,js-bundle,npm-files,npm-field,jfb,release-apps
+            steps: e2e-deploy,e2e-templates-1,e2e-templates-2,e2e-templates-3,e2e-templates-4,l3-sets,browser-env,wgsl-gpu-test,dev-web,web-apis,js-specs,js-bundle,npm-files,npm-field,jfb,release-apps
           - group: web-addons
             steps: worker-web,web-addons-device,web-addons-asset,web-addons-audio,web-addons-text,web-addons-saves,tape
           - group: web-gpu

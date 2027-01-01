@@ -61,6 +61,17 @@ os.chmod(wrapper, 0o755)
 open(calls, "w").close()
 
 
+def children(pid):
+    """The processes under `pid`: says whether a build still ran when a wait gave up."""
+    rows = [l.split(None, 3) for l in subprocess.run(["ps", "-e", "-o", "pid=,ppid=,etime=,args="], capture_output=True, text=True).stdout.splitlines()]
+    under, lines = {str(pid)}, []
+    for row, parent, age, args in sorted((r for r in rows if len(r) == 4), key=lambda r: int(r[0])):
+        if parent in under:
+            under.add(row)
+            lines.append(f"{row} {age} {args[:200]}")
+    return "\n".join(lines) or "(none)"
+
+
 class Dev:
     """A session of `boink dev`, its log and its messages."""
 
@@ -95,11 +106,12 @@ class Dev:
         except (OSError, http.client.HTTPException):
             pass
 
-    def until(self, probe, what, seconds=200):
+    # Longer than the 300 s that boink gives a build: a build that hangs is then in boink's log.
+    def until(self, probe, what, seconds=400):
         end = time.monotonic() + seconds
         while not probe():
             if time.monotonic() > end or self.p.poll() is not None:
-                print(f"FAIL dev_export: {what} did not come (boink dev: {self.p.poll()})\n{self.log[-4000:]}\n{self.messages}")
+                print(f"FAIL dev_export: {what} did not come (boink dev: {self.p.poll()})\nprocesses under it:\n{children(self.p.pid)}\n{self.log[-4000:]}\n{self.messages}")
                 self.p.kill()
                 sys.exit(1)
             time.sleep(0.02)

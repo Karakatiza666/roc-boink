@@ -119,9 +119,9 @@ fn distinct(a: Allocator, pats: []const Pattern) ![]const Pattern {
     return out.items;
 }
 
-pub fn make(a: Allocator, in: Input) !Out {
+fn context(a: Allocator, in: Input) !C {
     const pre: []const u8 = if (std.mem.eql(u8, in.base, "/")) "" else in.base;
-    const c: C = .{
+    return .{
         .a = a,
         .in = in,
         .pre = pre,
@@ -129,6 +129,11 @@ pub fn make(a: Allocator, in: Input) !Out {
         .shell = try std.fmt.allocPrint(a, "{s}/{s}", .{ pre, in.shell }),
         .pats = if (in.hash) &.{} else try distinct(a, in.patterns),
     };
+}
+
+pub fn make(a: Allocator, in: Input) !Out {
+    const c = try context(a, in);
+    const pre = c.pre;
     var site: std.ArrayList(File) = .empty;
     if (try redirects(c)) |t| try site.append(a, .{ .path = "_redirects", .data = t });
     try site.append(a, .{ .path = "_headers", .data = try headers(c) });
@@ -153,6 +158,170 @@ pub fn make(a: Allocator, in: Input) !Out {
     }
     if (pre.len > 0) try notes.append(a, try std.fmt.allocPrint(a, "base {s}: move _redirects and _headers to the published root", .{in.base}));
     return .{ .site = site.items, .project = project, .rewrites = labels.items, .notes = notes.items, .azure_error = azure_error };
+}
+
+/// The host configs of a project of many apps (web-tooling 3.4.2), one `Input` for each app at its own
+/// base: one set at the root of the site. `own`: the project's own rules (its `www/hosts/`), first.
+///
+/// | File | Merge |
+/// |---|---|
+/// | `_redirects`, `_headers`, Azure `routes`, Vercel and Firebase `rewrites` and `headers` | the rules of each app, the longer bases first: a host takes the first rule that matches, so a rule of the app at `/` never answers the URL of another app that has a rule |
+/// | Azure `responseOverrides` | one for the site: `404` is `/404.html` |
+/// | `.htaccess` | only that of the root: Apache reads the `.htaccess` of each directory, so the file of another app stays in the directory of its base |
+/// | `nginx.conf`, `Caddyfile` | the app at a base other than `/` has its locations in a block of its own, with its own 404 page |
+pub fn makeMany(a: Allocator, apps: []const Input, own: AppRules, site_path: []const u8) !Out {
+    const sorted = try a.dupe(Input, apps);
+    std.mem.sort(Input, sorted, {}, struct {
+        fn lt(_: void, x: Input, y: Input) bool {
+            return x.base.len > y.base.len;
+        }
+    }.lt);
+    const cs = try a.alloc(C, sorted.len);
+    for (sorted, cs) |in, *c| c.* = try context(a, in);
+    var root: ?C = null;
+    for (cs) |c| if (c.pre.len == 0) {
+        root = c;
+    };
+
+    var site: std.ArrayList(File) = .empty;
+    var red: std.ArrayList(u8) = .empty;
+    for (cs) |c| if (try redirects(c)) |t| try red.appendSlice(a, try merged(a, t, ""));
+    if (own.redirects != null or red.items.len > 0) try site.append(a, .{ .path = "_redirects", .data = try merged(a, own.redirects, red.items) });
+    var hd: std.ArrayList(u8) = .empty;
+    for (cs) |c| try hd.appendSlice(a, try headers(c));
+    try site.append(a, .{ .path = "_headers", .data = try merged(a, own.headers, hd.items) });
+
+    var notes: std.ArrayList([]const u8) = .empty;
+    var azure_error: ?[]const u8 = null;
+    var azures: std.ArrayList([]const u8) = .empty;
+    if (own.azure) |t| try azures.append(a, t);
+    // Before the apps: the 404 of another app's base is not that of the site.
+    try azures.append(a, "{\"routes\": [], \"responseOverrides\": {\"404\": {\"rewrite\": \"/404.html\", \"statusCode\": 404}}}");
+    for (cs) |c| try azures.append(a, try azureConfig(c, &notes, &azure_error));
+    try site.append(a, .{ .path = "staticwebapp.config.json", .data = try mergeJson(a, azures.items, &.{ "routes", "responseOverrides" }, &azure_error) });
+    if (root) |c| {
+        var with_own = c;
+        with_own.in.app.htaccess = if (own.htaccess) |t| try merged(a, t, c.in.app.htaccess orelse "") else c.in.app.htaccess;
+        try site.append(a, .{ .path = ".htaccess", .data = try htaccess(with_own) });
+    } else try site.append(a, .{ .path = ".htaccess", .data = try merged(a, own.htaccess, "# boink: Apache. The 404 page of the site; each app has its own .htaccess in the directory of its base.\nErrorDocument 404 /404.html\n") });
+    try site.append(a, .{ .path = ".nojekyll", .data = "" });
+
+    var vercels: std.ArrayList([]const u8) = .empty;
+    var firebases: std.ArrayList([]const u8) = .empty;
+    for (cs) |c| {
+        try vercels.append(a, try vercel(c));
+        var at_site = c;
+        at_site.in.site_path = site_path;
+        try firebases.append(a, try firebase(at_site));
+    }
+    var json_error: ?[]const u8 = null;
+    var ng: std.ArrayList(u8) = .empty;
+    try nginxHead(a, &ng, "");
+    for (cs) |c| try nginxApp(c, &ng, c.pre.len > 0);
+    try ng.appendSlice(a, "error_page 404 /404.html;\n");
+    const project = try a.dupe(File, &.{
+        .{ .path = "vercel.json", .data = try mergeJson(a, vercels.items, &.{ "rewrites", "headers" }, &json_error) },
+        .{ .path = "firebase.json", .data = try mergeJson(a, firebases.items, &.{ "hosting.rewrites", "hosting.headers" }, &json_error) },
+        .{ .path = "nginx.conf", .data = ng.items },
+        .{ .path = "Caddyfile", .data = try caddyMany(a, cs) },
+    });
+    // boink wrote those, so they parse.
+    std.debug.assert(json_error == null);
+
+    var labels: std.ArrayList([]const u8) = .empty;
+    for (cs) |c| for (c.pats) |p| try labels.append(a, try std.fmt.allocPrint(a, "{s}{s}", .{ c.root, p.label }));
+    return .{ .site = site.items, .project = project, .rewrites = labels.items, .notes = notes.items, .azure_error = azure_error };
+}
+
+/// The JSON objects `texts` as one. At a path of `lists` (`hosting.rewrites`) an array has the items
+/// of every text in order, and an object each key of every text once, the first. Any other key is
+/// that of the first text with it. On a text that is not such an object, `bad` gets the reason and
+/// the result is the texts before it.
+fn mergeJson(a: Allocator, texts: []const []const u8, lists: []const []const u8, bad: *?[]const u8) error{OutOfMemory}![]const u8 {
+    const J = std.json;
+    var out: J.Value = .{ .object = .empty };
+    for (texts) |t| {
+        const v = J.parseFromSliceLeaky(J.Value, a, t, .{}) catch {
+            bad.* = "this file is not valid JSON";
+            break;
+        };
+        if (v != .object) {
+            bad.* = "this file is not a JSON object";
+            break;
+        }
+        try mergeObject(a, &out.object, v.object, lists, "", bad);
+    }
+    var w: std.Io.Writer.Allocating = .init(a);
+    J.Stringify.value(out, .{ .whitespace = .indent_2 }, &w.writer) catch return error.OutOfMemory;
+    w.writer.writeByte('\n') catch return error.OutOfMemory;
+    return w.written();
+}
+
+fn mergeObject(a: Allocator, into: *std.json.ObjectMap, from: std.json.ObjectMap, lists: []const []const u8, at: []const u8, bad: *?[]const u8) error{OutOfMemory}!void {
+    var it = from.iterator();
+    while (it.next()) |e| {
+        const key = e.key_ptr.*;
+        const path = if (at.len == 0) key else try std.fmt.allocPrint(a, "{s}.{s}", .{ at, key });
+        const listed = for (lists) |l| {
+            if (std.mem.eql(u8, l, path)) break true;
+        } else false;
+        const inside = for (lists) |l| {
+            if (std.mem.startsWith(u8, l, path) and l.len > path.len and l[path.len] == '.') break true;
+        } else false;
+        const old = into.getPtr(key);
+        if (listed) switch (e.value_ptr.*) {
+            .array => |items| if (old) |o| {
+                if (o.* == .array) try o.array.appendSlice(items.items);
+            } else {
+                var copy: std.json.Array = .init(a);
+                try copy.appendSlice(items.items);
+                try into.put(a, key, .{ .array = copy });
+            },
+            // Each key once: that of the first text with it.
+            .object => |keys| {
+                if (old == null) try into.put(a, key, .{ .object = .empty });
+                const o = into.getPtr(key).?;
+                if (o.* != .object) continue;
+                var ks = keys.iterator();
+                while (ks.next()) |k| if (!o.object.contains(k.key_ptr.*)) try o.object.put(a, k.key_ptr.*, k.value_ptr.*);
+            },
+            else => bad.* = try std.fmt.allocPrint(a, "`{s}` is not an array or an object", .{path}),
+        } else if (inside and e.value_ptr.* == .object) {
+            if (old == null) try into.put(a, key, .{ .object = .empty });
+            const o = into.getPtr(key).?;
+            if (o.* == .object) try mergeObject(a, &o.object, e.value_ptr.object, lists, path, bad);
+        } else if (old == null) try into.put(a, key, e.value_ptr.*);
+    }
+}
+
+/// The `Caddyfile` of a project: each app at a base other than `/` in a `handle` of its own, the
+/// longer bases first, and the app at `/` in the last `handle`; a 404 page for each.
+fn caddyMany(a: Allocator, cs: []const C) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    try caddyHead(a, &o, "");
+    var errors: std.ArrayList(u8) = .empty;
+    for (cs) |c| {
+        const id = try matcherId(a, c.pre);
+        if (c.pre.len > 0) {
+            try o.print(a, "@app{s} path {s} {s}*\nhandle @app{s} {{\n", .{ id, c.pre, c.root, id });
+            try errors.print(a, "    @missing{s} {{\n        expression {{err.status_code}} == 404\n        path {s} {s}*\n    }}\n    handle @missing{s} {{\n        rewrite * {s}404.html\n        file_server\n    }}\n", .{ id, c.pre, c.root, id, c.root });
+        } else try o.appendSlice(a, "handle {\n");
+        try caddyRules(c, &o, "    ", id);
+        try o.appendSlice(a, "    try_files {path} {path}.html {path}/index.html\n");
+        try caddyHeaders(c, &o, "    ");
+        try o.appendSlice(a, "    file_server\n}\n");
+    }
+    try o.print(a, "handle_errors {{\n{s}    @missing expression {{err.status_code}} == 404\n    handle @missing {{\n        rewrite * /404.html\n        file_server\n    }}\n}}\n", .{errors.items});
+    return o.items;
+}
+
+/// `_admin` for the base `/admin`, `_docs_v1` for `/docs/v1`: a part of a Caddy matcher name.
+fn matcherId(a: Allocator, pre: []const u8) ![]const u8 {
+    const id = try a.dupe(u8, pre);
+    for (id) |*ch| if (!std.ascii.isAlphanumeric(ch.*)) {
+        ch.* = '_';
+    };
+    return id;
 }
 
 // ---- the patterns ----
@@ -515,19 +684,39 @@ fn firebase(c: C) ![]const u8 {
 }
 
 fn nginx(c: C) ![]const u8 {
-    const a = c.a;
     var o: std.ArrayList(u8) = .empty;
-    const where: []const u8 = if (c.pre.len == 0) "the site directory itself" else try std.fmt.allocPrint(a, "the directory that holds the site as {s}/", .{c.pre});
+    try nginxHead(c.a, &o, c.pre);
+    try nginxApp(c, &o, false);
+    try o.print(c.a, "error_page 404 {s}404.html;\n", .{c.root});
+    return o.items;
+}
+
+/// The first two lines of `nginx.conf`, for a site whose root is the directory of `pre`.
+fn nginxHead(a: Allocator, o: *std.ArrayList(u8), pre: []const u8) !void {
+    const where: []const u8 = if (pre.len == 0) "the site directory itself" else try std.fmt.allocPrint(a, "the directory that holds the site as {s}/", .{pre});
     try o.print(a,
         \\# boink: nginx. Put these locations in the `server {{ }}` block that serves the site; `root` is {s}.
         \\# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
-        \\location {s} {{
-        \\    try_files $uri $uri.html $uri/ =404;
-        \\}}
         \\
-    , .{ where, c.root });
-    for (c.pats) |p| {
-        try o.print(a, "location ~ {s} {{\n    try_files $uri $uri.html {s}index.html;\n}}\n", .{ try regexOf(c, p, false), c.shell });
+    , .{where});
+}
+
+/// The locations of one app. `nested`: an app of a project below another app's base. Its regex
+/// locations are inside its own `^~` location, so that no regex of the app at `/` answers one of its
+/// URLs, and it has its own 404 page.
+fn nginxApp(c: C, o: *std.ArrayList(u8), nested: bool) !void {
+    const a = c.a;
+    if (nested) {
+        try o.print(a, "location = {s} {{\n    return 301 {s};\n}}\nlocation ^~ {s} {{\n    try_files $uri $uri.html $uri/ =404;\n    error_page 404 {s}404.html;\n", .{ c.pre, c.root, c.root, c.root });
+        for (c.pats) |p| {
+            try o.print(a, "    location ~ {s} {{\n        try_files $uri $uri.html {s}index.html;\n    }}\n", .{ try regexOf(c, p, false), c.shell });
+        }
+        try o.appendSlice(a, "}\n");
+    } else {
+        try o.print(a, "location {s} {{\n    try_files $uri $uri.html $uri/ =404;\n}}\n", .{c.root});
+        for (c.pats) |p| {
+            try o.print(a, "location ~ {s} {{\n    try_files $uri $uri.html {s}index.html;\n}}\n", .{ try regexOf(c, p, false), c.shell });
+        }
     }
     try o.print(a,
         \\location ^~ {s}_boink/ {{
@@ -536,38 +725,18 @@ fn nginx(c: C) ![]const u8 {
         \\location = {s}/_boink/boot.js {{
         \\    add_header Cache-Control "{s}";
         \\}}
-        \\error_page 404 {s}404.html;
         \\
-    , .{ c.root, immutable, c.pre, revalidate, c.root });
-    return o.items;
+    , .{ c.root, immutable, c.pre, revalidate });
 }
 
 fn caddy(c: C) ![]const u8 {
     const a = c.a;
     var o: std.ArrayList(u8) = .empty;
-    const where: []const u8 = if (c.pre.len == 0) "the site directory itself" else try std.fmt.allocPrint(a, "the directory that holds the site as {s}/", .{c.pre});
+    try caddyHead(a, &o, c.pre);
+    try caddyRules(c, &o, "", "");
+    try o.appendSlice(a, "try_files {path} {path}.html {path}/index.html\n");
+    try caddyHeaders(c, &o, "");
     try o.print(a,
-        \\# boink: Caddy. Put these lines in the site block, after `root *` ({s}).
-        \\# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
-        \\
-    , .{where});
-    if (c.pats.len > 0) {
-        try o.appendSlice(a, "@boink_dynamic {\n    path_regexp ^");
-        try escRe(a, c.pre, &o);
-        try o.appendSlice(a, "(?:");
-        for (c.pats, 0..) |p, k| {
-            if (k > 0) try o.append(a, '|');
-            // The pattern's regex without its `^` and `$`, grouped.
-            const full = try regexOf(c, p, true);
-            try o.appendSlice(a, "/");
-            try o.appendSlice(a, full[1 .. full.len - 1]);
-        }
-        try o.print(a, ")$\n    not file\n}}\nrewrite @boink_dynamic {s}index.html\n", .{c.shell});
-    }
-    try o.print(a,
-        \\try_files {{path}} {{path}}.html {{path}}/index.html
-        \\header {s}_boink/* Cache-Control "{s}"
-        \\header {s}/_boink/boot.js Cache-Control "{s}"
         \\handle_errors {{
         \\    @missing expression {{err.status_code}} == 404
         \\    handle @missing {{
@@ -577,8 +746,39 @@ fn caddy(c: C) ![]const u8 {
         \\}}
         \\file_server
         \\
-    , .{ c.root, immutable, c.pre, revalidate, c.root });
+    , .{c.root});
     return o.items;
+}
+
+fn caddyHead(a: Allocator, o: *std.ArrayList(u8), pre: []const u8) !void {
+    const where: []const u8 = if (pre.len == 0) "the site directory itself" else try std.fmt.allocPrint(a, "the directory that holds the site as {s}/", .{pre});
+    try o.print(a,
+        \\# boink: Caddy. Put these lines in the site block, after `root *` ({s}).
+        \\# A file is served as it is; a route with a parameter gets the shell (200); the rest is 404.html (404).
+        \\
+    , .{where});
+}
+
+/// The rewrite of the routes with a parameter, each line after `indent`; `name` makes the matcher's
+/// name one of its own (`@boink_dynamic_admin`).
+fn caddyRules(c: C, o: *std.ArrayList(u8), indent: []const u8, name: []const u8) !void {
+    const a = c.a;
+    if (c.pats.len == 0) return;
+    try o.print(a, "{s}@boink_dynamic{s} {{\n{s}    path_regexp ^", .{ indent, name, indent });
+    try escRe(a, c.pre, o);
+    try o.appendSlice(a, "(?:");
+    for (c.pats, 0..) |p, k| {
+        if (k > 0) try o.append(a, '|');
+        // The pattern's regex without its `^` and `$`, grouped.
+        const full = try regexOf(c, p, true);
+        try o.appendSlice(a, "/");
+        try o.appendSlice(a, full[1 .. full.len - 1]);
+    }
+    try o.print(a, ")$\n{s}    not file\n{s}}}\n{s}rewrite @boink_dynamic{s} {s}index.html\n", .{ indent, indent, indent, name, c.shell });
+}
+
+fn caddyHeaders(c: C, o: *std.ArrayList(u8), indent: []const u8) !void {
+    try o.print(c.a, "{s}header {s}_boink/* Cache-Control \"{s}\"\n{s}header {s}/_boink/boot.js Cache-Control \"{s}\"\n", .{ indent, c.root, immutable, indent, c.pre, revalidate });
 }
 
 // ---- tests ----
@@ -694,4 +894,58 @@ test "hosts: the app's rules come first; a hash site has no rewrite rules; nothi
     try std.testing.expectEqualStrings("_headers", h.site[0].path);
     try std.testing.expectEqual(@as(usize, 0), h.rewrites.len);
     try std.testing.expect(!has(h.site[2].data, "rewrite\": \"/docs/index.html"));
+}
+
+test "hosts: the configs of a project: the longer bases first, one 404 page, a block for each app" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const slug = &[_]Seg{.{ .kind = .param, .text = "slug" }};
+    const user = &[_]Seg{ .{ .kind = .static, .text = "users" }, .{ .kind = .param, .text = "id" } };
+    const shop: Input = .{ .patterns = &.{.{ .segs = slug, .label = "[slug]" }}, .hashed = &.{"_boink/app.11111111.wasm"} };
+    const admin: Input = .{ .base = "/admin", .patterns = &.{.{ .segs = user, .label = "users/[id]" }}, .hashed = &.{"_boink/app.22222222.wasm"} };
+    const out = try makeMany(a, &.{ shop, admin }, .{ .redirects = "/old  /new  301" }, "dist");
+    var names: std.ArrayList(u8) = .empty;
+    for (out.site) |f| try names.print(a, "{s} ", .{f.path});
+    try std.testing.expectEqualStrings("_redirects _headers staticwebapp.config.json .htaccess .nojekyll ", names.items);
+    const before = struct {
+        fn f(h: []const u8, x: []const u8, y: []const u8) bool {
+            const i = std.mem.indexOf(u8, h, x) orelse return false;
+            const j = std.mem.indexOf(u8, h, y) orelse return false;
+            return i < j;
+        }
+    }.f;
+    // The project's own rules, then /admin, then /.
+    const red = out.site[0].data;
+    try std.testing.expect(std.mem.startsWith(u8, red, "/old  /new  301\n"));
+    try std.testing.expect(before(red, "/admin/users/:id  /admin/  200\n", "/:slug  /  200\n"));
+    try std.testing.expect(before(out.site[1].data, "/admin/_boink/app.22222222.wasm\n", "/_boink/app.11111111.wasm\n"));
+    // Azure: one 404, that of the site, and the routes of /admin first.
+    const az = try std.json.parseFromSliceLeaky(std.json.Value, a, out.site[2].data, .{});
+    try std.testing.expectEqualStrings("/404.html", az.object.get("responseOverrides").?.object.get("404").?.object.get("rewrite").?.string);
+    const routes = az.object.get("routes").?.array.items;
+    try std.testing.expectEqualStrings("/admin/_boink/boot.js", routes[0].object.get("route").?.string);
+    try std.testing.expectEqualStrings("/admin/users/*", routes[2].object.get("route").?.string);
+    try std.testing.expect(has(out.site[3].data, "ErrorDocument 404 /404.html\n"));
+    try std.testing.expect(has(out.site[3].data, "RewriteRule ^[^/]+/?$ index.html [L]"));
+    // The hosts that read the project's files.
+    const vercel_json = try std.json.parseFromSliceLeaky(std.json.Value, a, out.project[0].data, .{});
+    const rewrites = vercel_json.object.get("rewrites").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), rewrites.len);
+    try std.testing.expectEqualStrings("/admin/users/:id", rewrites[0].object.get("source").?.string);
+    const fb = try std.json.parseFromSliceLeaky(std.json.Value, a, out.project[1].data, .{});
+    try std.testing.expectEqual(@as(usize, 2), fb.object.get("hosting").?.object.get("rewrites").?.array.items.len);
+    const ng = out.project[2].data;
+    try std.testing.expect(before(ng, "location ^~ /admin/ {\n    try_files $uri $uri.html $uri/ =404;\n    error_page 404 /admin/404.html;\n    location ~ ^/admin/users/[^/]+/?$ {", "location / {\n"));
+    try std.testing.expect(std.mem.endsWith(u8, ng, "error_page 404 /404.html;\n"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, ng, "\nerror_page"));
+    const cd = out.project[3].data;
+    try std.testing.expect(before(cd, "@app_admin path /admin /admin/*\nhandle @app_admin {\n    @boink_dynamic_admin {", "handle {\n    @boink_dynamic {"));
+    try std.testing.expect(before(cd, "handle @missing_admin {\n        rewrite * /admin/404.html", "handle @missing {\n        rewrite * /404.html"));
+    try std.testing.expectEqual(@as(usize, 2), out.rewrites.len);
+
+    // No app at `/`: the root `.htaccess` has only the 404 page.
+    const alone = try makeMany(a, &.{admin}, .{}, "dist");
+    try std.testing.expect(std.mem.endsWith(u8, alone.site[3].data, "ErrorDocument 404 /404.html\n"));
+    try std.testing.expect(!has(alone.site[3].data, "RewriteRule"));
 }

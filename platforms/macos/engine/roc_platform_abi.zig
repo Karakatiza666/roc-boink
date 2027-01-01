@@ -2346,6 +2346,13 @@ pub const HostFailArgs = extern struct {
     arg1: RocErasedCallable,
 };
 
+/// Arguments for Host.grants!
+/// Roc signature: Str => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostGrantsArgs = extern struct {
+    arg0: RocStr,
+};
+
 /// Arguments for Host.log!
 /// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
@@ -2884,6 +2891,13 @@ pub extern fn roc_env(arg0: u64) callconv(.c) RocListWith(u64, false);
 /// moved into storage or into the result:
 ///     decrefErasedCallable(arg1, roc_host);
 pub extern fn roc_fail(arg0: u64, arg1: RocErasedCallable) callconv(.c) void;
+
+/// Hosted symbol for Host.grants!
+/// Roc signature: Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+pub extern fn roc_grants(arg0: RocStr) callconv(.c) void;
 
 /// Hosted symbol for Host.log!
 /// Roc signature: Str => {}

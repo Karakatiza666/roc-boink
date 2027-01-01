@@ -297,6 +297,8 @@ pub fn isCssProperty(name: []const u8) bool {
 }
 
 /// The kinds of the holes of plain attributes with an expression.
+/// A `bind:` entry names its own hole kind: 15 is a media hole (`bind:paused` of `<audio>` and
+/// `<video>`), which the host gives to its media code, not to an attribute.
 pub const Holes = struct {
     attr: u8 = 0, // any attribute (`boink_str`)
     live: u8 = 0, // a `live_value` attribute (`boink_str`)
@@ -305,8 +307,13 @@ pub const Holes = struct {
 
 pub const Live = struct { tag: []const u8, attr: []const u8 };
 
-pub const Check = enum { any, int, words };
+/// The check of a subscription's argument. `media_query` (`<boink:match query>`): a media
+/// query with balanced parentheses; the browser checks the rest.
+pub const Check = enum { any, int, words, media_query };
 pub const Word = struct { name: []const u8, values: []const []const u8 };
+/// A word of a `words` argument that the target refuses, with the reason (DVUI has no
+/// `online` for `<boink:status of>`).
+pub const RefusedWord = struct { name: []const u8, doc: []const u8 };
 
 /// `<boink:<kind> arg="..." on={...} />`: a `Sub(kind, arg, On)`.
 pub const Sub = struct {
@@ -321,6 +328,8 @@ pub const Sub = struct {
     check: Check = .any,
     unit: []const u8 = "", // int: the unit in the message
     words: []const Word = &.{}, // words: the values, the default last
+    /// The words of other targets that this one refuses, each with its reason.
+    refused_words: []const RefusedWord = &.{},
     /// The event the handler gets: the argument (a port name, a window event), or the kind.
     event: enum { kind, arg } = .kind,
     /// The built-in task node `<boink:effect>` (`at`, `run`, `key`, `name`: docs/EFFECT_DESIGN.md 4).
@@ -336,14 +345,39 @@ pub const Sub = struct {
     /// `bind:value={path}` and `onproblem={|p| ...}` (`value_type`: `Stored.Problem`). It lowers to a plain
     /// view, `View.persist(key, <lens of the path>, <the handler>)`, not to a `Sub`.
     persist: bool = false,
-    /// DV9 (`<boink:key>`): the key names of a shortcut; not empty makes the kind a key
-    /// subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
+    /// `<boink:listen>` (JS effects): `to={events}`, `args={a}`, `on`, `onfail`, `onend`. It
+    /// lowers to a `js` subscription whose act decodes each event with `read` (`{to}` is the
+    /// endpoint of `to`).
+    stream: bool = false,
+    /// DV9 (`<boink:key>`): the key names of a shortcut (shortcut.zig); not empty makes the
+    /// kind a key subscription, `event="keydown"` or `event="shortcut" keys="ctrl+s"`.
     key_names: []const []const u8 = &.{},
+    /// The values of `event` of a key subscription.
+    key_events: []const []const u8 = &.{},
+    /// A key subscription whose `keys` is a list and which takes `repeat`: the wire is
+    /// `shortcut\nREPEAT\nKEYS...`, not `shortcut\nKEYS`.
+    key_list: bool = false,
+    /// A key subscription that lowers to this element of the host, not to a `Sub` (macOS:
+    /// `shortcut`, whose host hears the keys of its window). The element gets the shortcuts in
+    /// the words of `shortcut.Shortcut.appleWord` and its `key` handler gets the canonical form.
+    element: []const u8 = "",
+    /// Why the target has no other value of `event` of a key subscription, a sentence.
+    events_refusal: []const u8 = "",
     /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
     /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
     value: []const u8 = "",
     /// The type of `event`, for the language server.
     value_type: []const u8 = "Str",
+    /// The import that `value` needs.
+    import: []const u8 = "",
+    /// A path after `on|` reads that part of the event (`<boink:window event="message"
+    /// on|data.text={|t| ...}>`): the `Try(_, [InvalidJson(Str)])` of `{ev}` that decodes the
+    /// part to the type of the handler's use (`Js.read({ev})`). Empty: no path reads.
+    read: []const u8 = "",
+    /// The import that `read` needs.
+    read_import: []const u8 = "",
+    /// With no `read`: why the target reads no part of the event (Blitz runs no JavaScript).
+    no_read: []const u8 = "",
     doc: []const u8 = "",
 
     /// The word after `boink:` in the tag.
@@ -358,8 +392,9 @@ pub const RefusedSub = struct { kind: []const u8, doc: []const u8 };
 
 /// NV1b: a literal attribute that the target's host cannot show. `over` null: the attribute
 /// as a flag or with any literal value (`multiple`); else a literal whole number over `over`
-/// (`size` over 1). A hole value is the runtime's, not checked. `doc` is the reason.
-pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, doc: []const u8 };
+/// (`size` over 1). A hole value is the runtime's, not checked, unless `any_value` (an
+/// attribute the element never takes, as `width` on a macOS `window`). `doc` is the reason.
+pub const RefusedAttr = struct { tag: []const u8, attr: []const u8, over: ?u32 = null, any_value: bool = false, doc: []const u8 };
 
 /// A directive prefix that another target has and this one refuses on purpose: the error
 /// REFUSED DIRECTIVE at the attribute's name, with `doc` as its reason. Not offered in completion.
@@ -483,8 +518,30 @@ pub const Typed = struct {
     /// false: a static value is refused (FM3: the ARIA states that take a `Bool` in braces,
     /// so `aria-invalid="false"` cannot be written as a string).
     static: bool = true,
+    /// `keys`: the value is one shortcut of shortcut.zig, written as static text (`keys="mod+k"`);
+    /// boink checks it (error KEYS) and writes it as `keys_form` says. `value` and `words` do
+    /// not apply.
+    check: enum { any, keys } = .any,
+    keys_form: KeysForm = .canonical,
+    /// `keys`: the shortcuts that a standard item of the host has first, so the element's own
+    /// never runs (error MENU KEY), unless the element's `owner_attr` is the entry's `owner`.
+    reserved: []const ReservedKeys = &.{},
+    owner_attr: []const u8 = "",
+    /// `keys`: the element whose `keys` hears a key before this one does (macOS `shortcut`,
+    /// whose value is a `List(Mac.Shortcut)` literal): the same shortcut on both in one
+    /// template is the warning MENU KEY SHADOWED.
+    shadowed_by: []const u8 = "",
     doc: []const u8 = "",
 };
+
+/// A shortcut of a standard item of the host (`Typed.reserved`). `keys` is in the grammar of
+/// shortcut.zig. `declared`: the host has the item only while a template has an element
+/// whose `owner_attr` is `owner` (macOS Settings, `mod+comma`).
+pub const ReservedKeys = struct { keys: []const u8, owner: []const u8, declared: bool = false };
+
+/// How a shortcut of a `keys` attribute is written for the host. `canonical`: `mod+shift+k`.
+/// `apple_word`: the words of the macOS host, `shift+cmd+k`.
+pub const KeysForm = enum { canonical, apple_word };
 
 /// `row` children of a `parent` element go in a `group` element, as the builder does it
 /// (HTML: `View.el` puts the `tr` runs of a `table` in a `tbody`); the op spec does the same.
@@ -503,6 +560,17 @@ pub const Lowering = enum { ops, view };
 /// attributes as markup (`style="display: contents"`), which lays out its children as if it
 /// were not there.
 pub const Group = struct { tag: []const u8 = "", attrs: []const u8 = "" };
+
+/// The top-level elements of a frontend whose app holds several of them (macOS: windows;
+/// docs/BOINK_SCHEMA.md 31). A template may have several root nodes when each element among
+/// them, seen through blocks, is one of `tags` or a `<boink:...>` node; boink puts them in
+/// one element `tag`, which is not an element of the schema (a template cannot write it).
+pub const Roots = struct {
+    tag: []const u8,
+    tags: []const []const u8,
+    /// What the several roots are, for the ONE ROOT message: a sentence with its period.
+    doc: []const u8,
+};
 
 /// FM3: the wiring of a form's binds (docs/BOINK_SCHEMA.md 27): for a `bind:` into
 /// `F.draft.<rest>` of a field declared `Form(...)`, boink writes the key `<rest>` and, in the
@@ -556,6 +624,9 @@ pub const Lazy = struct {
     parents: []const []const u8 = &.{},
     /// The each is the only child of its parent (white space and `{@const}` aside).
     only: bool = false,
+    /// With `only`: the element tags that can be children of the parent beside the each
+    /// (macOS `column`, the columns of a table).
+    beside: []const []const u8 = &.{},
     /// A parent in `parents` other than this tag must be the only child of an element with this
     /// tag (DVUI: a `column` or `row` in a `scroll`); empty: no such rule.
     within: []const u8 = "",
@@ -572,6 +643,29 @@ pub const HoleFree = struct {
     why: enum { detached, text },
     /// A sentence after the message: what to write instead.
     hint: []const u8 = "",
+};
+
+/// The range of the `tag` children of an element of a nesting rule.
+pub const Count = struct { tag: []const u8, min: u32, max: u32 };
+
+/// A nesting rule of the platform's elements (docs/BOINK_SCHEMA.md 30): an element of `tag`
+/// in the wrong place is the boink error NESTING (content.zig `checkNesting`).
+pub const Nest = struct {
+    tag: []const u8,
+    /// The elements that `tag` can be a child of; empty: only the root of the template;
+    /// null: any place.
+    parents: ?[]const []const u8 = null,
+    /// The `tag` children of an element come before its other children (macOS `column` before
+    /// the rows of a `list`); a `tag` child after another child is the error NESTING.
+    first: bool = false,
+    /// The elements that `tag` cannot be inside of, at any depth.
+    not_within: []const []const u8 = &.{},
+    /// The elements that can be children of `tag`, which then takes no text; null: any.
+    kids: ?[]const []const u8 = null,
+    /// How many `tag` children `tag` takes; a count out of range is the warning CHILD COUNT.
+    count: ?Count = null,
+    /// The reason, a sentence with its period.
+    doc: []const u8,
 };
 
 /// MW1: the content model of the HTML parser, for boink's warnings (content.zig,
@@ -768,12 +862,17 @@ pub const Schema = struct {
     refused_directives: []const RefusedDirective = &.{},
     /// MW1: the content model of the HTML parser; null: no content warnings. The frontend's own.
     content: ?Content = null,
+    /// The nesting rules of the elements, errors. Those of an included schema apply too.
+    nest: []const Nest = &.{},
     /// KT5: the WAI-ARIA tables; null: no ARIA warnings. The frontend's own.
     aria: ?Aria = null,
     /// RT3: the neutral group, the element that holds siblings with no box of its own: the root
     /// of the generated router template (`Routes.boink`), which holds the port, the guard
     /// effect and the root layout. The frontend's own.
     group: Group = .{},
+    /// The several root nodes of an app template (`Roots`); null: one root node only. The
+    /// frontend's own.
+    roots: ?Roots = null,
     /// NV4: the route scan makes the stack form of the router (docs/MOBILE_NAVIGATION_DESIGN.md 3.1):
     /// the open pages are the `screen` children of a `stack` element, each with its own state. The
     /// frontend's own.
@@ -1108,6 +1207,8 @@ pub const macos: Schema = resolve(macos_file);
 /// them: this is a copy of `html` that names `platforms/blitz`, so a change of `html` is a
 /// change of Blitz too.
 pub const blitz: Schema = blk: {
+    // The loops over the lists of html are more than the 1000 branches of the default.
+    @setEvalBranchQuota(10_000);
     var s = html;
     s.name = "blitz";
     s.platforms = &.{"platforms/blitz"};
@@ -1119,23 +1220,95 @@ pub const blitz: Schema = blk: {
         s.form = nw;
     }
     var kept: [html.subs.len]Sub = undefined;
-    for (html.subs, 0..) |x, i| {
-        kept[i] = x;
+    var n_kept: usize = 0;
+    for (html.subs) |x| {
+        // A media query of any text needs the CSS engine of a browser (`refused_subs` below).
+        if (eql(x.word(), "match")) continue;
+        // No region formats in the Blitz host yet (`refused_subs` below).
+        if (eql(x.word(), "region")) continue;
+        // No paste outside a text field in the Blitz host yet (`refused_subs` below).
+        if (eql(x.word(), "paste")) continue;
+        // JS runs on the web only (`refused_subs` below).
+        if (eql(x.word(), "listen")) continue;
+        var k = x;
         // Only the router's port: the name is one of the words, which add no value.
         if (eql(x.word(), "port")) {
-            kept[i].check = .words;
-            kept[i].words = &.{.{ .name = "boink.nav", .values = &.{} }};
-            kept[i].doc = "the router's port `boink.nav` (Blitz has no other port: a desktop app has no page to send them; keep the state in the model and call the OS through `pf.Desktop`, `pf.File` and `pf.Process`)";
+            k.check = .words;
+            k.words = &.{.{ .name = "boink.nav", .values = &.{} }};
+            k.doc = "the router's port `boink.nav` (Blitz has no other port: a desktop app has no page to send them; keep the state in the model and call the OS through `pf.Desktop`, `pf.File` and `pf.Process`)";
         }
+        if (eql(x.word(), "window")) {
+            k.read = "";
+            k.read_import = "";
+            k.no_read = "Blitz runs no JavaScript, so a window event has no parts to read: the handler gets the event text (the key of a key event)";
+        }
+        // The host reads two features of the window (ui.rs `media_value`).
+        if (eql(x.word(), "media")) {
+            k.words = x.words[0..2];
+            var refused: [x.words.len - 2]RefusedWord = undefined;
+            for (x.words[2..], 0..) |w, i| refused[i] = .{ .name = w.name, .doc = "the Blitz host reads `prefers-color-scheme` and `prefers-reduced-motion` only" };
+            const frozen = refused;
+            k.refused_words = &frozen;
+            k.doc = "a media feature (prefers-color-scheme, prefers-reduced-motion): feature, on";
+        }
+        if (eql(x.word(), "status")) {
+            k.words = &.{ .{ .name = "focused", .values = &.{} }, .{ .name = "visible", .values = &.{} } };
+            k.refused_words = &.{.{ .name = "online", .doc = "a desktop app on Blitz has no network state; an `Http` request that fails gives its error" }};
+            k.doc = "a fact of the window (focused, visible), at mount and on each change: of, on";
+        }
+        kept[n_kept] = k;
+        n_kept += 1;
     }
-    const subs = kept;
+    const subs = kept[0..n_kept].*;
     s.subs = &subs;
+    s.refused_subs = html.refused_subs ++ &[_]RefusedSub{
+        .{ .kind = "region", .doc = "the Blitz host does not report the user's region yet. `Region.current!` gives `Region.default` there." },
+        .{ .kind = "match", .doc = "a media query of any text needs the CSS engine of a browser. Blitz reads the features of `<boink:media>`; keep a width in the model from `onsize` when the web has it." },
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "paste", .doc = "a paste outside a text field does not reach a Blitz app yet. macOS has `<boink:paste>`." },
+    };
+    // No ResizeObserver and no IntersectionObserver in the Blitz host yet (web-apis 3.1.4).
+    var events: [html.events.len][]const u8 = undefined;
+    var n_events: usize = 0;
+    for (html.events) |e| if (!eql(e, "size") and !eql(e, "visible")) {
+        events[n_events] = e;
+        n_events += 1;
+    };
+    const events_final = events[0..n_events].*;
+    s.events = &events_final;
+    s.retired_events = html.retired_events ++ &[_]RetiredEvent{
+        .{ .name = "size", .use = "the Blitz host does not watch the size of an element yet. Give the element its size in CSS (`width`, `flex`, a grid), so that the model does not need it." },
+        .{ .name = "visible", .use = "the Blitz host does not watch what is in view yet. A lazy list (`{#each ... lazy}`) mounts only the rows in view." },
+    };
+    // Blitz draws no audio and no video: the media binds of html are refusals here.
+    var binds: [html.bind.len + media_binds.len]Bind = undefined;
+    var n_binds: usize = 0;
+    for (html.bind) |b| if (!isMediaBind(b)) {
+        binds[n_binds] = b;
+        n_binds += 1;
+    };
+    for (media_binds) |name| {
+        binds[n_binds] = .{ .name = name, .tags = &.{ "audio", "video" }, .refuse = "`bind:" ++ name ++ "` on `<audio>` or `<video>`: Blitz draws no audio and no video, so the element plays nothing. Play a sound with `Media.play_sound!` on the web, or leave the element out of the desktop app." };
+        n_binds += 1;
+    }
+    const binds_final = binds[0..n_binds].*;
+    s.bind = &binds_final;
     s.refused_attrs = html.refused_attrs ++ &[_]RefusedAttr{
         .{ .tag = "select", .attr = "multiple", .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so `multiple` does nothing there. Use checkboxes for a choice of many (docs/RECIPES.md, \"Desktop on Blitz\")." },
         .{ .tag = "select", .attr = "size", .over = 1, .doc = "Blitz draws a `<select>` as a drop-down list of one choice, so a `size` over 1 does nothing there. Remove `size`, or use radio buttons (docs/RECIPES.md, \"Desktop on Blitz\")." },
     };
     break :blk s;
 };
+
+/// The binds of `<audio>` and `<video>` (web-apis 3.1.3): one contract for every schema
+/// that has a playback element, with hole kind 15. The schema test "media bind contract"
+/// checks the names and the field types of each schema.
+pub const media_binds = [_][]const u8{ "paused", "time", "volume", "muted", "rate" };
+
+/// `b` is an entry of a media bind: for `<audio>` and `<video>`.
+fn isMediaBind(b: Bind) bool {
+    return has(b.tags, "audio") or eql(b.tag, "audio") or eql(b.tag, "video");
+}
 
 /// The mobile schema (`packages/mobile/boink.zon`): the union of the Android and iOS hosts.
 /// Not a target: `android` and `ios` are copies of it, as `blitz` is of `html`.
@@ -1228,6 +1401,7 @@ pub fn resolve(comptime s: Schema) Schema {
         r.subs = f.subs ++ r.subs;
         r.typed = f.typed ++ r.typed;
         r.refused = f.refused ++ r.refused;
+        r.nest = f.nest ++ r.nest;
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;
@@ -1247,6 +1421,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (f.retired_events.len > 0 or f.value_events.len > 0) @compileError("boink schema `" ++ inc ++ "`: `retired_events` and `value_events` are for a frontend; an included schema cannot set them");
     }
     if (eventsError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (nestError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
     for (&dirs) |*d| if (d.form == .static and d.module.len == 0) {
@@ -1320,6 +1495,10 @@ pub fn resolve(comptime s: Schema) Schema {
             if (has(e.attrs, t.name)) break;
         } else @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute");
         if (t.tag.len > 0 and r.element(t.tag) == null and r.closed) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` names `" ++ t.tag ++ "`, not an element");
+        if (t.check != .keys and (t.reserved.len > 0 or t.owner_attr.len > 0 or t.shadowed_by.len > 0)) @compileError("boink schema `" ++ s.name ++ "`: `reserved`, `owner_attr` and `shadowed_by` of `" ++ t.name ++ "` need `check = .keys`");
+        if (t.reserved.len > 0 and t.owner_attr.len == 0) @compileError("boink schema `" ++ s.name ++ "`: the `reserved` keys of `" ++ t.name ++ "` need an `owner_attr`");
+        if (t.owner_attr.len > 0 and r.closed and !r.isAttr(t.tag, t.owner_attr)) @compileError("boink schema `" ++ s.name ++ "`: the `owner_attr` `" ++ t.owner_attr ++ "` is not an attribute of `" ++ t.tag ++ "`");
+        if (t.shadowed_by.len > 0 and r.closed and !r.isAttr(t.shadowed_by, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the `shadowed_by` element `" ++ t.shadowed_by ++ "` has no attribute `" ++ t.name ++ "`");
     }
     if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
     for (r.elements, 0..) |e, i| {
@@ -1343,8 +1522,30 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
     if (lazyError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
+    if (r.roots) |x| {
+        if (r.element(x.tag) != null) @compileError("boink schema `" ++ s.name ++ "`: the `roots` element `" ++ x.tag ++ "` is implicit, not an element");
+        for (x.tags) |t| if (r.closed and r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: the `roots` tag `" ++ t ++ "` is not an element");
+    }
     if (r.group.tag.len > 0 and r.closed and r.element(r.group.tag) == null) @compileError("boink schema `" ++ s.name ++ "`: the `group` `" ++ r.group.tag ++ "` is not an element");
     return r;
+}
+
+/// What is wrong with the `nest` rules of the resolved schema `r`; null: nothing.
+/// `resolve` makes it a compile error; the tests call it directly.
+fn nestError(comptime r: Schema) ?[]const u8 {
+    @setEvalBranchQuota(1_000_000);
+    for (r.nest, 0..) |x, i| {
+        for (r.nest[0..i]) |y| if (eql(x.tag, y.tag)) return "two nesting rules for `" ++ x.tag ++ "`";
+        if (x.doc.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `doc`";
+        if (x.parents == null and x.kids == null and x.not_within.len == 0) return "the nesting rule of `" ++ x.tag ++ "` needs `parents`, `not_within` or `kids`";
+        if (!r.closed) continue;
+        if (x.first and x.parents == null) return "the nesting rule of `" ++ x.tag ++ "` has `first`, which needs `parents`";
+        if (x.count) |c| if (c.min > c.max) return "the `count` of `" ++ x.tag ++ "` has `min` over `max`";
+        const counted: []const []const u8 = if (x.count) |c| &.{c.tag} else &.{};
+        const lists = [_][]const []const u8{ &.{x.tag}, x.parents orelse &.{}, x.not_within, x.kids orelse &.{}, counted };
+        for (lists) |list| for (list) |tag| if (r.element(tag) == null) return "the nesting rule of `" ++ x.tag ++ "` names `" ++ tag ++ "`, not an element";
+    }
+    return null;
 }
 
 /// What is wrong with the EV1 event tables of the resolved schema `r` (`retired_events`,
@@ -1387,7 +1588,9 @@ fn lazyError(comptime r: Schema) ?[]const u8 {
     if (l.doc.len == 0) return "a `lazy` needs `doc` (the hover of `lazy`)";
     for (l.parents) |t| if (t.len == 0) return "an empty name in the `parents` of `lazy`";
     if (l.within.len > 0 and l.parents.len == 0) return "the `within` of `lazy` needs `parents`";
+    if (l.beside.len > 0 and !l.only) return "the `beside` of `lazy` needs `only`";
     if (r.closed) {
+        for (l.beside) |t| if (r.element(t) == null) return "the `beside` element `" ++ t ++ "` of `lazy` is not an element";
         for (l.parents) |t| if (r.element(t) == null) return "the lazy parent `" ++ t ++ "` is not an element";
         if (l.within.len > 0 and r.element(l.within) == null) return "the `within` element `" ++ l.within ++ "` of `lazy` is not an element";
     }
@@ -1479,6 +1682,25 @@ pub fn listText(a: std.mem.Allocator, names: []const []const u8, pre: []const u8
 
 // ---- tests ----
 
+test "schema: the nest rules are checked; an included schema gives its rules" {
+    const bad = [_]struct { rule: Nest, why: []const u8 }{
+        .{ .rule = .{ .tag = "menu", .doc = "", .parents = &.{} }, .why = "the nesting rule of `menu` needs `doc`" },
+        .{ .rule = .{ .tag = "menu", .doc = "d." }, .why = "the nesting rule of `menu` needs `parents`, `not_within` or `kids`" },
+        .{ .rule = .{ .tag = "text", .doc = "d.", .kids = &.{"menu-itm"} }, .why = "the nesting rule of `text` names `menu-itm`, not an element" },
+        .{ .rule = .{ .tag = "column", .doc = "d.", .first = true, .not_within = &.{"menu"} }, .why = "the nesting rule of `column` has `first`, which needs `parents`" },
+    };
+    inline for (bad) |c| {
+        comptime var s = macos;
+        s.nest = &.{c.rule};
+        try std.testing.expectEqualStrings(c.why, (comptime nestError(s)).?);
+    }
+    const twice: Schema = .{ .name = "t", .nest = &.{ .{ .tag = "a", .doc = "d.", .parents = &.{} }, .{ .tag = "a", .doc = "d.", .parents = &.{} } } };
+    try std.testing.expectEqualStrings("two nesting rules for `a`", (comptime nestError(twice)).?);
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .nest = &.{.{ .tag = "a", .doc = "d.", .parents = &.{} }} });
+    try std.testing.expectEqualStrings("a", t.nest[0].tag);
+    try std.testing.expectEqual(@as(usize, 0), html.nest.len);
+}
+
 test "schema: the EV1 event tables are checked" {
     const ok: Schema = .{ .name = "t", .events = &.{ "a", "b" }, .handler_mods = &.{"capture"}, .handler_mods_on = &.{.{ .name = "capture", .on = &.{"a"} }}, .retired_events = &.{.{ .name = "c", .use = "write `ona`" }}, .value_events = &.{.{ .tag = "x", .events = &.{"a"}, .doc = "d" }} };
     try std.testing.expect(comptime eventsError(ok) == null);
@@ -1533,7 +1755,7 @@ test "schema: html includes core; the lookups" {
     try std.testing.expect(s.retired("mouseover") != null and s.retired("keypress") != null and s.retired("click") == null and !s.isEvent("touchstart"));
     try std.testing.expect(s.isEvent("hover") and s.isEvent("lock") and s.isEvent("auxclick"));
     try std.testing.expect(eql(s.handlerModOn("capture").?[0], "pointerdown") and s.handlerModOn("prevent") == null);
-    try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 0);
+    try std.testing.expect(blitz.retired("touchstart") != null and blitz.value_events.len == s.value_events.len and dvui.retired_events.len == 2);
     // EV5: the same ten events and typed values on macOS and DVUI; `|capture` and `|lock` on
     // `onpointerdown`; macOS takes `|prevent` on `onwheel` and `oncontextmenu` only, DVUI none.
     inline for (.{ macos, dvui }) |t| {
@@ -1576,7 +1798,7 @@ test "schema: html includes core; the lookups" {
     // The rows with `tags` are for those elements and for custom elements.
     try std.testing.expect(s.bindOf("textarea", "value", &.{}) == v and s.bindOf("select", "value", &.{}) == v and s.bindOf("my-input", "value", &.{}) == v);
     try std.testing.expect(s.bindOf("div", "value", &.{}) == null and s.bindOf("div", "checked", &radio) == null and s.bindOf("textarea", "checked", &.{}) == null);
-    try std.testing.expectEqual(@as(usize, 87), s.events.len);
+    try std.testing.expectEqual(@as(usize, 89), s.events.len);
 }
 
 test "schema: the subscriptions, core and html, in their order" {
@@ -1591,8 +1813,8 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqual(@as(usize, 6), core.subs.len);
     // LD8: the query cache node is gone on every frontend; `<boink:query>` is the error QUERY.
     try std.testing.expect(core.sub("query") == null and html.sub("query") == null and dvui.sub("query") == null);
-    // RT11: core's leave guard; macOS refuses it with a reason, Blitz and DVUI keep it.
-    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave") == null and macos.refusedSub("leave") != null);
+    // RT11: core's leave guard; Blitz, DVUI and macOS (MS-L1) keep it.
+    try std.testing.expect(core.sub("leave").?.leave and blitz.sub("leave") != null and dvui.sub("leave") != null and dvui.refusedSub("leave") == null and macos.sub("leave").?.leave and macos.refusedSub("leave") == null);
     try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;
@@ -1608,6 +1830,65 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqualStrings("F64", frame.value_type);
     try std.testing.expectEqualStrings("", every.value);
     try std.testing.expectEqualStrings("Str", every.value_type);
+}
+
+test "schema: media bind contract (web-apis 3.1.3): every schema with playback binds has the same names, hole 15 and value types" {
+    for (targets) |sc| {
+        var live: usize = 0;
+        for (sc.bind) |b| if (isMediaBind(b) and b.refuse.len == 0) {
+            live += 1;
+            if (!has(&media_binds, b.name) or b.hole != 15 or !eql(b.event, b.name)) {
+                std.debug.print("{s}: bad media bind {s}\n", .{ sc.name, b.name });
+                return error.TestUnexpectedResult;
+            }
+            // `paused` and `muted` are a `Bool`, the others a number.
+            const flag = eql(b.name, "paused") or eql(b.name, "muted");
+            try std.testing.expectEqualStrings(if (flag) "{ev} == \"true\"" else "Bind.value({ev}, {value})", b.decode);
+            try std.testing.expect(std.mem.indexOf(u8, b.value, "Media.bind_text(") != null);
+        };
+        // A schema with playback has each bind of the contract once; one without has none or refuses them.
+        if (live > 0) try std.testing.expectEqual(media_binds.len, live);
+        for (media_binds) |name| {
+            const b = sc.bindOf("video", name, &.{}) orelse continue;
+            if (live == 0) try std.testing.expect(b.refuse.len > 0);
+        }
+    }
+    try std.testing.expect(html.bindOf("audio", "time", &.{}).?.hole == 15 and html.bindOf("div", "time", &.{}) == null);
+    try std.testing.expect(blitz.bindOf("video", "paused", &.{}).?.refuse.len > 0);
+}
+
+test "schema: status, match, the media words and the observers per target (web-apis 3.1.4)" {
+    try std.testing.expectEqual(@as(usize, 3), html.sub("status").?.words.len);
+    try std.testing.expect(html.sub("match").?.check == .media_query and html.sub("window").?.read.len > 0);
+    try std.testing.expectEqual(@as(usize, 10), html.sub("media").?.words.len);
+    // MV-SV20: the accessibility features of the macOS host, the default keyword last.
+    try std.testing.expectEqual(@as(usize, 5), macos.sub("media").?.words.len);
+    try std.testing.expectEqualStrings("inverted-colors", macos.sub("media").?.words[4].name);
+    // Blitz: two facts, two features, no match, no path reads, no observers.
+    try std.testing.expectEqual(@as(usize, 2), blitz.sub("status").?.words.len);
+    try std.testing.expectEqual(@as(usize, 2), blitz.sub("media").?.words.len);
+    try std.testing.expectEqual(@as(usize, 8), blitz.sub("media").?.refused_words.len);
+    try std.testing.expect(blitz.sub("match") == null and blitz.refusedSub("match") != null);
+    try std.testing.expect(blitz.sub("window").?.read.len == 0 and blitz.sub("window").?.no_read.len > 0);
+    try std.testing.expect(!blitz.isEvent("size") and blitz.retired("size") != null and html.isEvent("size") and html.isEvent("visible"));
+    try std.testing.expect(has(blitz.handler_mods, "outside"));
+    // DVUI: focused only; macOS and mobile refuse both kinds with a reason.
+    try std.testing.expectEqual(@as(usize, 1), dvui.sub("status").?.words.len);
+    try std.testing.expect(dvui.refusedSub("match") != null and !has(dvui.handler_mods, "outside"));
+    for ([_]*const Schema{ &macos, &android, &ios }) |sc| {
+        try std.testing.expect(sc.sub("status") == null and sc.refusedSub("status") != null and sc.refusedSub("match") != null);
+        try std.testing.expect(!has(sc.handler_mods, "outside") and sc.handlerModDoc("outside").len > 0);
+    }
+    try std.testing.expectEqualStrings("Media.Info", html.eventValue("loadedmetadata").?.value_type);
+    try std.testing.expectEqualStrings("Input.Size", html.eventValue("size").?.value_type);
+}
+
+test "schema: notification is a macOS sub with a typed click; the other targets refuse it (design 0010 3.4)" {
+    const sub = macos.sub("notification").?;
+    try std.testing.expectEqualStrings("Notify.Response", sub.value_type);
+    try std.testing.expect(sub.arg == null and macos.refusedSub("notification") == null);
+    for ([_]*const Schema{ &html, &blitz, &dvui, &android, &ios }) |sc|
+        try std.testing.expect(sc.sub("notification") == null and sc.refusedSub("notification") != null);
 }
 
 test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {
@@ -1757,7 +2038,9 @@ test "schema: target selection from the platform line (D6)" {
     for ([_]*const Schema{ &dvui, &mobile, &android, &ios, &macos }) |t| try std.testing.expect(t.refusedDirective("play") == null and t.directive("play") != null);
     // RT5: the port stays, for the router's name only.
     try std.testing.expect(blitz.sub("port").?.check == .words and eql(blitz.sub("port").?.words[0].name, "boink.nav") and html.sub("port").?.check == .any);
-    try std.testing.expectEqual(html.subs.len, blitz.subs.len);
+    // Blitz refuses `<boink:match>` (web-apis 3.1.4), `<boink:listen>`, `<boink:region>` and
+    // `<boink:paste>`.
+    try std.testing.expectEqual(html.subs.len, blitz.subs.len + 4);
     try std.testing.expect(targets[0] == &html);
 }
 
@@ -1797,7 +2080,8 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expect(s.bindOf("label", "value", &.{}) == null);
     // `bind:group` is a refuse row on every element, naming the controls that the target has.
     try std.testing.expect(std.mem.indexOf(u8, s.bindOf("checkbox", "group", &.{}).?.refuse, "<radio_group bind:selected={p}>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, macos.bindOf("checkbox", "group", &.{}).?.refuse, "<segmented bind:value={p}>") != null);
+    try std.testing.expect(macos.bindOf("checkbox", "group", &.{}).?.peers and macos.bindOf("radio", "group", &.{}).?.refuse.len == 0);
+    try std.testing.expect(std.mem.indexOf(u8, macos.bindOf("slider", "group", &.{}).?.refuse, "only `<radio>` and `<checkbox>`") != null);
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
@@ -1948,7 +2232,8 @@ test "schema: the lazy entries (WN2, WN4, WN8): html, blitz, macos, dvui and and
     const h = html.lazy.?;
     try std.testing.expect(h.parents.len == 0 and !h.only and h.within.len == 0 and h.doc.len > 0);
     const m = macos.lazy.?;
-    try std.testing.expect(m.only and m.parents.len == 1 and eql(m.parents[0], "list") and m.doc.len > 0);
+    // MC-S22: the each is also the only child of `tiles`.
+    try std.testing.expect(m.only and m.parents.len == 2 and eql(m.parents[0], "list") and eql(m.parents[1], "tiles") and m.doc.len > 0);
     const v = dvui.lazy.?;
     try std.testing.expect(!v.only and v.parents.len == 3 and eql(v.within, "scroll") and has(v.parents, "scroll") and has(v.parents, "column") and has(v.parents, "row"));
     // Blitz has the html entry (its host has the lazy hook, WN4).
@@ -1972,4 +2257,9 @@ test "schema: the lazy checks (WN2), one bad entry each" {
     try std.testing.expectEqualStrings("the `within` of `lazy` needs `parents`", (comptime lazyError(.{ .name = "t", .lazy = .{ .within = "scroll", .doc = "d" } })).?);
     const els = [_]Element{.{ .name = "list" }};
     try std.testing.expectEqualStrings("the lazy parent `scroll` is not an element", (comptime lazyError(.{ .name = "t", .closed = true, .elements = &els, .lazy = ok })).?);
+    // MC-S18: `beside` goes with `only`, and its tags are elements.
+    try std.testing.expectEqualStrings("the `beside` of `lazy` needs `only`", (comptime lazyError(.{ .name = "t", .lazy = .{ .parents = &.{"list"}, .beside = &.{"column"}, .doc = "d" } })).?);
+    try std.testing.expectEqualStrings("the `beside` element `column` of `lazy` is not an element", (comptime lazyError(.{ .name = "t", .closed = true, .elements = &els, .lazy = .{ .parents = &.{"list"}, .only = true, .beside = &.{"column"}, .doc = "d" } })).?);
+    // The macOS entry: the columns of a table go beside a lazy each.
+    try std.testing.expect(macos.lazy.?.beside.len == 1 and eql(macos.lazy.?.beside[0], "column"));
 }

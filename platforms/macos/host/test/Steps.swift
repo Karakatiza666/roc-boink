@@ -8,10 +8,8 @@
 // and links the test variant of the engine (`boink_engine_test.h`); the release host
 // has none of it.
 //
-// Step list, locators, transcript, limits and exit status: as linux_host.zig. `views`
-// counts the elements made in the step that have an AppKit view at its end, after one
-// display pass of the window; a list row has one once the table has shown it (`realize`,
-// Lists.swift).
+// Step list, locators, transcript, limits, exit status and the counts of the `=` line: as
+// linux_host.zig.
 
 import AppKit
 import BoinkEngine
@@ -145,7 +143,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "insertAnimated", "removeAnimated", "rowsChanged", "fadeInMarked", "finishWindowed", "animatedChangeNone", "noneDelta", "noneMarks", "noneFadedOut", "insertFade", "insertSlideUp", "insertSlideDown", "insertSlideLeft", "insertSlideRight", "insertGap", "removeFade", "removeSlideUp", "removeSlideDown", "removeSlideLeft", "removeSlideRight", "removeGap", "transitionFade", "transitionPush", "transitionMoveIn", "transitionReveal", "transitionFromLeft", "transitionFromRight", "transitionFromTop", "transitionFromBottom", "swapLayerFlipped", "swapViewFlipped", "discloseShow", "discloseHide", "discloseNeighbours", "springPlay", "playStart"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(menuVerbs).union(toolbarVerbs).union(panesVerbs).union(statusVerbs).union(["undoprobe", "tabprobe", "tabpass", "taborder"])
 
     let host: Host
     let out = Transcript()
@@ -158,6 +156,17 @@ final class StepRun {
     /// the app's flags (for `reload`).
     var setupFiles: [(name: String, mime: String, text: String)] = []
     var specFlags = ""
+    /// Spec mode, the close guard and the quit (MS-L1): the outcome of the last `close-window`
+    /// (`expect-held`: true when the window stayed) and the quit's state (`expect-quit`).
+    var closeHeld = false
+    var quitState = "none"
+    /// Spec mode (MC-S19): the table of the list or outline, or the collection of the tiles
+    /// (MC-S22), of the last row click, `dblclick` or `select-rows`, which a Return (and in an
+    /// outline Right and Left, MC-S21) goes to while no text has the focus (a driven window is
+    /// not key).
+    weak var lastTable: NSView?
+    /// `noteResponders` (Window.swift).
+    var loggedResponders = ""
 
     enum Stop: Error { case bad, failed }
 
@@ -175,6 +184,8 @@ final class StepRun {
         // (a runner may have Reduce motion set).
         fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
         host.anim.reduceOverride = false
+        // Nor on the accessibility display options: each is off until a `host-event "media"`.
+        host.mediaOverride = ["prefers-contrast": "no-preference", "prefers-reduced-transparency": "no-preference", "inverted-colors": "none"]
     }
 
     /// The fake clock's start: the animation player's time is seconds since then, plus 1000
@@ -216,14 +227,16 @@ final class StepRun {
                 out.line("FAIL: more than \(StepRun.maxSteps) steps")
                 return 2
             }
-            out.line("> \(line)")
+            echo(line)
             probe.reset()
             do {
                 let w = try StepRun.words(line)
                 try step(w)
+                noteResponders("step \(lineNo)")
                 // One display pass, as the window server would give a shown window: a
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
+                noteResponders("display after step \(lineNo)")
                 lists()
                 if !["dump", "render", "select", "caret"].contains(w[0]), !StepRun.quietVerbs.contains(w[0]) { summary() }
             } catch Stop.bad {
@@ -234,6 +247,44 @@ final class StepRun {
             }
         }
         return 0
+    }
+
+    // MARK: Secure fields
+
+    /// The text of a field with a `secure` attribute never goes into the transcript: a bullet
+    /// for each character, also while `secure={Bool}` is false.
+    func masked(_ n: Node, _ value: String) -> String {
+        n.attrs["secure"] == nil ? value : String(repeating: "\u{2022}", count: value.count)
+    }
+
+    /// The step line as the transcript has it: the text typed or sent into a secure field is
+    /// masked.
+    private func echo(_ line: String) {
+        guard let w = try? StepRun.words(line), ["type", "fill", "send"].contains(w.first ?? ""),
+            w.count >= 3, let data = w.last, StepRun.isQuoted(data),
+            let n = fieldOfStep(w), n.attrs["secure"] != nil
+        else {
+            out.line("> \(line)")
+            return
+        }
+        out.put("> ")
+        for word in w.dropLast() {
+            if StepRun.isQuoted(word) { out.quoted(StepRun.unquoted(word)) } else { out.put(word) }
+            out.put(" ")
+        }
+        out.quoted(masked(n, StepRun.unquoted(data)))
+        out.put("\n")
+    }
+
+    /// The node of a `type`, `fill` or `send EVENT` step's locator, or nil when the locator does
+    /// not match one node: the step then fails and says so.
+    private func fieldOfStep(_ w: [String]) -> Node? {
+        let start = w[0] == "send" ? 2 : 1
+        guard start < w.count - 1, let at = try? stepLocator(w[start..<(w.count - 1)]) else { return nil }
+        var found: [Node] = []
+        findAll(host.root, at.tag, at.text, &found)
+        if let k = at.nth { return k < found.count ? found[k] : nil }
+        return found.count == 1 ? found[0] : nil
     }
 
     // MARK: Words
@@ -312,7 +363,7 @@ final class StepRun {
                 out.put(" :" + d.name)
                 if d.code == UInt32(BOINK_ATTR_BOOL) { continue }
                 out.put(" ")
-                out.quoted(value)
+                out.quoted(d.name == "value" ? masked(n, value) : value)
             }
         }
         let inlineOnly = !n.children.contains { $0.name != nil }
@@ -350,8 +401,11 @@ final class StepRun {
         case .comment:
             break
         case .element:
+            // A menu's items are not text of the view around it, nor a toolbar's.
+            if Host.holdsMenu(n) || n.name == Host.toolbarName { break }
             gap = true
-            for child in n.children { textWords(child, &out, &gap) }
+            // Nor are a dialog's and a sheet's (Dialogs.swift), nor a popover's.
+            for child in n.children where !Host.isModal(child) && child.name != Host.popoverName { textWords(child, &out, &gap) }
             gap = true
         }
     }
@@ -370,8 +424,8 @@ final class StepRun {
         for child in n.children { findAll(child, tag, text, &found) }
     }
 
-    /// The locator at `w`: TAG ["TEXT"] [@N]. The node, and the words it used.
-    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+    /// The words of a locator at `w`: TAG ["TEXT"] [@N], and how many it used.
+    private func stepLocator(_ w: ArraySlice<String>) throws -> (tag: String, text: String?, nth: Int?, used: Int) {
         guard let first = w.first, !StepRun.isQuoted(first) else { throw Stop.bad }
         var used = 1
         var tag = first
@@ -393,6 +447,12 @@ final class StepRun {
                 }
             }
         }
+        return (tag, text, nth, used)
+    }
+
+    /// The locator at `w`: the node, and the words it used.
+    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+        let (tag, text, nth, used) = try stepLocator(w)
         var found: [Node] = []
         findAll(host.root, tag, text, &found)
         if let k = nth {
@@ -559,6 +619,10 @@ final class StepRun {
             var n = 0
             if let r = boink_engine_render(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: r, count: n)) }
             out.put("\n")
+        case "press":
+            // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+            guard w.count == 2, StepRun.isQuoted(w[1]) else { throw Stop.bad }
+            try pressKey(StepRun.unquoted(w[1]))
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
@@ -848,6 +912,14 @@ final class StepRun {
         default:
             // type, select, caret, and the Edit menu: the field editor (Editing.swift).
             if try editStep(w) { return }
+            // The menu bar (Menus.swift).
+            if try menuStep(w) { return }
+            // The toolbars (Toolbar.swift).
+            if try toolbarStep(w) { return }
+            // The status items and the Dock tile (StatusItems.swift).
+            if try statusStep(w) { return }
+            // The split views and panes (Panes.swift).
+            if try panesStep(w) { return }
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }
@@ -872,15 +944,18 @@ final class StepRun {
             } else if verb == "toggle" {
                 data = checked(n) ? "false" : "true"
             }
+            if verb == "click" && n.name == Host.toolbarButtonName { try pressToolbarButton(n); return }
             try send(n, v.event, data)
         }
     }
 
     // MARK: Summary
 
-    /// The views of the step: elements it made that are still there and have a view.
+    /// The views of the step: elements it made that are still there.
     func views() -> Int {
-        probe.made.filter { n in n.view != nil && n.id.map { host.nodes[$0] === n } == true }.count
+        // As the Linux test host counts them: also the elements with no AppKit view (`app`,
+        // `dock-tile`, the parts of a dialog, a menu or a toolbar).
+        probe.made.filter { n in n.id.map { host.nodes[$0] === n } == true }.count
     }
 
     /// The `=` line of a step.

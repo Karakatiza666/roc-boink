@@ -1,0 +1,46 @@
+test "JS effects: streams of a template and of a task"
+ok 1 answer-js "Fx.named" ok "{}"
+ok 2 click css "#sub-toggle"
+ok 3 expect-js-listening "Fx.named" 1
+ok 4 expect-js-call "Fx.named" 1 "{\"name\":\"a\"}"
+ok 5 emit-js "Fx.named" "\"zed\""
+ok 6 expect-text css "#sub-value" "zed"
+ok 7 answer-js "Fx.named" ok "{}"
+ok 8 click css "#sub-rename"
+ok 9 expect-js-listening "Fx.named" 1
+ok 10 expect-js-call "Fx.named" 2 "{\"name\":\"b\"}"
+ok 11 click css "#sub-toggle"
+ok 12 expect-js-listening "Fx.named" 0
+ok 13 answer-js "Fx.ticks" ok "{}"
+ok 14 answer-js "Fx.stillborn" throw "no start"
+ok 15 answer-js "Fx.handed" ok "{}"
+ok 16 answer-js "Fx.broken" ok "{}"
+ok 17 click css "#finite"
+ok 18 expect-text css "#sub-crash" "The JavaScript threw: no start"
+ok 19 emit-js "Fx.ticks" "5"
+ok 20 emit-js "Fx.ticks" "6"
+ok 21 expect-text css "#sub-values" "5 6"
+ok 22 emit-js "Fx.broken" fail "{\"Refused\":\"gone\"}"
+ok 23 expect-text css "#sub-fails" "Failed: Refused(\"gone\")."
+ok 24 expect-js-listening "Fx.broken" 0
+ok 25 emit-js "Fx.ticks" end
+ok 26 expect-text css "#sub-ends" "end"
+ok 27 expect-js-listening "Fx.ticks" 0
+ok 28 click css "#finite"
+ok 29 answer-js "Fx.ticks" ok "{}"
+ok 30 click css "#js-listen"
+ok 31 expect-js-listening "Fx.ticks" 1
+ok 32 expect-js-call "Fx.ticks" 2 "{\"count\":3}"
+ok 33 emit-js "Fx.ticks" "1"
+ok 34 emit-js "Fx.ticks" "2"
+ok 35 emit-js "Fx.ticks" end
+ok 36 expect-text css "#js-listen-out" "1 2 ended"
+ok 37 expect-js-listening "Fx.ticks" 0
+ok 38 answer-js "Fx.ticks" ok "{}"
+ok 39 click css "#js-endless"
+ok 40 emit-js "Fx.ticks" "1"
+ok 41 expect-js-listening "Fx.ticks" 1
+ok 42 emit-js "Fx.ticks" "2"
+ok 43 expect-text css "#js-endless-out" "1 2"
+ok 44 expect-js-listening "Fx.ticks" 0
+passed 44 of 44

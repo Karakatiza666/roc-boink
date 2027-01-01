@@ -66,7 +66,7 @@ Ctx(s) := {
 	## host operation of the `Io.call!` table (docs/gpu/DESIGN.md 5.3), the reply twin
 	## of `Io.call!`: its payload is the answer (`status`, `time` the number, `value`
 	## the text, `body` the bytes). A new operation is a new kind, not a new case, so
-	## no platform's `ctx_for` grows. Kinds used here: 6 the current URL, 16 a digest,
+	## no platform's `ctx_for` grows. Kinds used here: 4 random bytes, 6 the current URL, 16 a digest,
 	## 81 the digest of a picked file. `TestHost.call_op` names them in tests.
 	Effect : [
 		Timer(Str, U64),
@@ -182,7 +182,17 @@ Ctx(s) := {
 
 	## Hash the picked file `file` (from `Html.on_file`).
 	digest_file! : Ctx(s), Ctx.Algorithm, U32, (List(U8) -> (s -> s)) => {}
-	digest_file! = |ctx, alg, file, reply| (ctx.send!)(Reply(Call(81, file.to_u64(), algorithm_name(alg), []), |p| to_fn(reply(body_of(p)))))
+	digest_file! = |ctx, alg, file, reply| (ctx.send!)(Reply(Call(81, file.to_u64(), algorithm_name(alg), []), |p| to_fn(reply(hash_of(p)))))
+
+	## Hash at most `len` bytes of the picked file `file` from byte `start`, for an upload
+	## in parts (`Http.file_part_body`). `reply` gets the hash, or no bytes on failure.
+	digest_file_range! : Ctx(s), Ctx.Algorithm, U32, U64, U64, (List(U8) -> (s -> s)) => {}
+	digest_file_range! = |ctx, alg, file, start, len, reply| (ctx.send!)(Reply(Call(81, file.to_u64(), "${algorithm_name(alg)}\t${start.to_str()}\t${len.to_str()}", []), |p| to_fn(reply(hash_of(p)))))
+
+	## `n` random bytes from the secure source of the host. `n` is at most 65536; a
+	## larger count gives no bytes.
+	random_bytes! : Ctx(s), U64, (List(U8) -> (s -> s)) => {}
+	random_bytes! = |ctx, n, reply| (ctx.send!)(Reply(Call(4, n, "", []), |p| to_fn(reply(body_of(p)))))
 
 	## The current URL: path, query and fragment.
 	current_url! : Ctx(s), (Str -> (s -> s)) => {}
@@ -466,10 +476,7 @@ Ctx(s) := {
 
 	## Lowercase hex of `bytes`.
 	to_hex : List(U8) -> Str
-	to_hex = |bytes| {
-		digits = "0123456789abcdef".to_utf8()
-		Str.from_utf8_lossy(bytes.fold([], |acc, b| acc.append(digits.get((b // 16).to_u64()) ?? '0').append(digits.get((b % 16).to_u64()) ?? '0')))
-	}
+	to_hex = |bytes| Io.to_hex(bytes)
 
 	## A Ctx with no host. It drops each request.
 	none : {} -> Ctx(s)
@@ -556,6 +563,17 @@ body_of = |p|
 	match p {
 		{ body, status: _, headers: _, time: _, value: _ } => body
 	}
+
+# The hash of a picked file, or no bytes when it failed. A refusal of `Grant.guard` has a
+# body of its own, which is not a hash.
+hash_of : Ctx.Payload -> List(U8)
+hash_of = |p|
+	match p {
+		{ status, body, headers: _, time: _, value: _ } => if (status == 200) body else []
+	}
+
+expect hash_of({ status: 200, headers: [], body: [1], time: 0, value: "" }) == [1]
+expect hash_of({ status: 3, headers: [], body: "boink:core.Grant.sealed.mark".to_utf8(), time: 0, value: "not granted: Grant.files" }) == []
 
 # A reply that changes nothing (storage writes, `release_file!`).
 ignore : Ctx.Payload -> Out.Reply(s)

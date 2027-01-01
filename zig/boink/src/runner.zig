@@ -1,7 +1,7 @@
 //! The plugin runner (PL1 P8, P9): an app's `Build.roc` is a Roc app on the boink plugin
 //! platform (platforms/plugin) whose one export is `build : Build` (`plugins` and `web`). boink builds it
 //! with roc into the runner, starts the runner once per run, and speaks the protocol of
-//! plugin.zig with it: `configure` once, `web` once (what a web build writes), then
+//! plugin.zig with it: `configure` once, `web`, `npm`, `server`, `apps` and `macos` once, then
 //! `transform` per claimed file, then `finish`.
 //!
 //! The runner is cached by a key (`key`): the bytes of `Build.roc`, the roc version, the
@@ -30,6 +30,8 @@
 //! | the time, output or memory limit           | `PLUGIN LIMIT` at the input file; boink stops the runner by its PID |
 //! | a reply that is not a reply                | `PLUGIN RUNNER` at the input file               |
 //! | a `Web` with an unusable path or base      | `WEB PATH`, `WEB BASE` at the `web` of Build.roc |
+//! | an unusable `server` or `apps` (project.zig) | `SERVER FILE`, `SERVER PATH`, `PROJECT APP` at that field |
+//! | an unusable `macos` (macapp.zig)           | `MACOS BUNDLE` at its builder call             |
 //! | `.export` with `Web.single` or `urls(Hash)` | `EXPORT SITE` there                           |
 //! | an `origin` of `.export` that is not one    | `WEB ORIGIN` there                              |
 
@@ -48,6 +50,8 @@ const stagem = @import("stage.zig");
 const npmm = @import("npm.zig");
 const crashm = @import("crash.zig");
 const limitm = @import("limit.zig");
+const projectm = @import("project.zig");
+const macappm = @import("macapp.zig");
 
 /// The limits of one request (design 3.6): the time until the reply line, and its size.
 /// `BOINK_PLUGIN_TIMEOUT_MS` sets the time (the tests use a short one).
@@ -781,6 +785,12 @@ pub const Loaded = struct {
     web: pluginm.Web = .{},
     /// The npm packages of the app (`Build.roc`'s `npm`).
     npm: ?npmm.Wanted = null,
+    /// The server program (`Build.roc`'s `server`).
+    server: ?projectm.Server = null,
+    /// The app files of a project (`Build.roc`'s `apps`), from the app directory.
+    apps: []const []const u8 = &.{},
+    /// The `.app` data (`Build.roc`'s `macos`), for an app of the macOS platform only.
+    macos: ?macappm.Bundle = null,
 
     /// `finish` to the runner and to each Exe plugin.
     pub fn finish(l: Loaded) void {
@@ -856,16 +866,27 @@ pub fn load(a: std.mem.Allocator, io: Io, err: *std.ArrayList(u8), given: Option
         r.finish();
         return null;
     };
-    // A platform of an older release has no field `npm`, and lists no requests.
-    const npm = for (c.ops) |known| {
-        if (std.mem.eql(u8, known, npmm.op)) break try loadNpm(a, r, what) orelse {
-            r.finish();
-            return null;
-        };
+    // A platform of an older release has no field `npm`, `server`, `apps` or `macos`, and
+    // does not list the request.
+    const npm = if (lists(c.ops, npmm.op)) try loadNpm(a, r, what) orelse {
+        r.finish();
+        return null;
+    } else null;
+    const server = if (lists(c.ops, pluginm.server_op)) try loadServer(a, io, r, o.app_dir, what, web) orelse {
+        r.finish();
+        return null;
+    } else null;
+    const apps: []const []const u8 = if (lists(c.ops, pluginm.apps_op)) try loadApps(a, io, r, o.app_dir, what) orelse {
+        r.finish();
+        return null;
+    } else &.{};
+    const macos = if (std.mem.eql(u8, o.schema, "macos") and lists(c.ops, pluginm.macos_op)) try loadMacos(a, r, what) orelse {
+        r.finish();
+        return null;
     } else null;
     var list: std.ArrayList(pluginm.Transformer) = .empty;
     var exes: std.ArrayList(*Runner) = .empty;
-    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web, .npm = npm };
+    var loaded: Loaded = .{ .runner = r, .plugins = &.{}, .web = web, .npm = npm, .server = server, .apps = apps, .macos = macos };
     for (c.plugins) |info| {
         if (std.mem.eql(u8, info.kind, "builtin")) {
             var d: diagm.Diag = .{ .gpa = a, .file = build_path, .src = build_src };
@@ -954,6 +975,106 @@ fn loadNpm(a: std.mem.Allocator, r: *Runner, asked: What) !??npmm.Wanted {
         try r.tell(what, "PLUGIN RUNNER", "{s}", .{"The plugin runner gave a reply to `npm` that is not an npm reply."});
         return null;
     };
+}
+
+fn lists(ops: []const []const u8, op: []const u8) bool {
+    for (ops) |known| if (std.mem.eql(u8, known, op)) return true;
+    return false;
+}
+
+/// The reply of the request `op` of `Build.roc`. Null after a message.
+fn askValue(comptime T: type, a: std.mem.Allocator, r: *Runner, what: What) !?T {
+    const reply = try r.request(try pluginm.encode(a, .{ .op = what.hook }), "", what) orelse return null;
+    if (try r.failure(reply, "", what)) return null;
+    return pluginm.decode(T, a, reply) catch {
+        try r.tell(what, "PLUGIN RUNNER", "The {s} gave a reply to `{s}` that boink cannot read:\n\n    {s}", .{ r.who, what.hook, reply[0..@min(reply.len, 200)] });
+        return null;
+    };
+}
+
+/// The `server` of `Build.roc`, checked (`SERVER FILE`, `SERVER PATH`). Null after a message;
+/// the value is null when there is no server.
+fn loadServer(a: std.mem.Allocator, io: Io, r: *Runner, app_dir: []const u8, asked: What, web: pluginm.Web) !??projectm.Server {
+    const what: What = .{ .hook = pluginm.server_op, .file = asked.file, .src = asked.src };
+    const got = try askValue(pluginm.ServerReply, a, r, what) orelse return null;
+    if (got.file.len == 0) return @as(?projectm.Server, null);
+    const at = fieldAt(what.src, "server:");
+    if (try projectm.appFileProblem(a, io, app_dir, got.file, "The server file", "server.roc")) |msg| {
+        try tellAt(a, r.err, what, at, "SERVER FILE", msg);
+        return null;
+    }
+    if (!got.all) for (got.paths) |prefix| {
+        if (try projectm.prefixProblem(a, prefix, web.base)) |msg| {
+            try tellAt(a, r.err, what, at, "SERVER PATH", msg);
+            return null;
+        }
+    };
+    if (try projectm.outputProblem(a, got.output, web.path)) |msg| {
+        try tellAt(a, r.err, what, at, "SERVER PATH", msg);
+        return null;
+    }
+    return @as(?projectm.Server, .{ .file = got.file, .prefixes = if (got.all) null else got.paths, .env = got.env, .output = got.output });
+}
+
+/// The `apps` of `Build.roc`, each a Roc app file of the project (`PROJECT APP`). Null after a
+/// message.
+fn loadApps(a: std.mem.Allocator, io: Io, r: *Runner, app_dir: []const u8, asked: What) !?[]const []const u8 {
+    const what: What = .{ .hook = pluginm.apps_op, .file = asked.file, .src = asked.src };
+    const got = try askValue(pluginm.AppsReply, a, r, what) orelse return null;
+    for (got.apps) |app| if (try projectm.appFileProblem(a, io, app_dir, app, "The entry of `apps`", "shop/app.roc")) |msg| {
+        try tellAt(a, r.err, what, fieldAt(what.src, "apps:"), "PROJECT APP", msg);
+        return null;
+    };
+    return got.apps;
+}
+
+/// The `macos` of `Build.roc`, checked (`MACOS BUNDLE`). Null after a message.
+fn loadMacos(a: std.mem.Allocator, r: *Runner, asked: What) !?macappm.Bundle {
+    const what: What = .{ .hook = pluginm.macos_op, .file = asked.file, .src = asked.src };
+    const got = try askValue(pluginm.MacosReply, a, r, what) orelse return null;
+    var bundle: macappm.Bundle = .{ .document_types = got.documents, .plain_http = got.plain_http, .dock_icon = got.dock_icon };
+    if (got.sandboxed) bundle.sandbox = got.entitlements;
+    for (got.texts) |t| inline for (macappm.Bundle.text_fields) |field| {
+        if (std.mem.eql(u8, t.key, field)) @field(bundle, field) = t.value;
+    };
+    if (try macappm.bundleProblem(a, bundle)) |p| {
+        try tellAt(a, r.err, what, callAt(what.src, p.call), "MACOS BUNDLE", p.text);
+        return null;
+    }
+    return bundle;
+}
+
+/// The place of the builder call `.name(` of `macos` for a message: the first after the field
+/// `macos:`, else the first of the file, else the field.
+fn callAt(src: []const u8, name: []const u8) usize {
+    var buf: [32]u8 = undefined;
+    const call = std.fmt.bufPrint(&buf, ".{s}(", .{name}) catch unreachable;
+    const field = fieldAt(src, "macos:");
+    return std.mem.indexOfPos(u8, src, field, call) orelse std.mem.indexOf(u8, src, call) orelse field;
+}
+
+/// Add the message `text` at `at` of the file of `what`.
+fn tellAt(a: std.mem.Allocator, err: *std.ArrayList(u8), what: What, at: usize, title: []const u8, text: []const u8) !void {
+    var d: diagm.Diag = .{ .gpa = a, .file = what.file, .src = what.src };
+    if (d.report(at, title, "{s}", .{text}) == error.OutOfMemory) return error.OutOfMemory;
+    try err.appendSlice(a, d.out.items);
+}
+
+/// The place of the field `name` (`server:`) of `Build.roc` for a message: the first line that
+/// starts with it or has it after a `{` or a `,`; else the line of `build =`, else the start.
+pub fn fieldAt(src: []const u8, name: []const u8) usize {
+    var at: usize = 0;
+    var fallback: usize = 0;
+    var lines = std.mem.splitScalar(u8, src, '\n');
+    while (lines.next()) |l| : (at += l.len + 1) {
+        var from: usize = 0;
+        while (std.mem.indexOfPos(u8, l, from, name)) |k| : (from = k + 1) {
+            const before = std.mem.trimEnd(u8, l[0..k], " \t");
+            if (before.len == 0 or before[before.len - 1] == '{' or before[before.len - 1] == ',') return at + k;
+        }
+        if (fallback == 0 and std.mem.startsWith(u8, l, "build =")) fallback = at;
+    }
+    return fallback;
 }
 
 /// The place of the `web` of `Build.roc` for a message: the first line that names `web:` or
@@ -1437,6 +1558,22 @@ test "useAt: the line of the plugin's use, else the list" {
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "BoinkPlugin.use").?, useAt(src, "upper"));
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "build =").?, useAt(src, "other"));
 }
+test "fieldAt: the line of the field, else build =" {
+    const src = "app [build] {}\nbuild = Build.{\n\t# the server: below\n\tweb: Web.site(\"observer:\"),\n\tserver: Server.roc(\"s.roc\"),\n}\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "server: Server").?, fieldAt(src, "server:"));
+    const one = "app [build] {}\nbuild = Build.{ apps: [] }\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, one, "apps:").?, fieldAt(one, "apps:"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, one, "build =").?, fieldAt(one, "server:"));
+}
+
+test "loadMacos: callAt is the builder call of macos, else the field" {
+    const src = "app [build] {}\nother = Server.none.id(\"x\")\nbuild = Build.{\n\tmacos: MacBundle.none\n\t\t.id(\"notes\"),\n}\n";
+    try std.testing.expectEqual(std.mem.lastIndexOf(u8, src, ".id(").?, callAt(src, "id"));
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "macos:").?, callAt(src, "name"));
+    const apart = "bundle = MacBundle.none.name(\"\")\nbuild = Build.{ macos: bundle }\n";
+    try std.testing.expectEqual(std.mem.indexOf(u8, apart, ".name(").?, callAt(apart, "name"));
+}
+
 test "webAt: the line of the web field, else build =" {
     const src = "app [build] {}\nbuild = Build.{\n\tplugins: [],\n\tweb: Web.site(\"dist\").base(\"docs\"),\n}\n";
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "web:").?, webAt(src));

@@ -8,6 +8,7 @@
 //
 // A sample may import another file of its page: a `boink` or `roc` block with the name `Card.boink` or
 // `Prices.roc`, or a `js` block with the name `Chart.js`. A component is checked with the sample that imports it.
+// The `js` block of an effect module (`Notes.js` beside `Notes.roc`) comes with its `roc` block.
 //
 // `<!-- not checked: why -->` leaves a block out. A sample is for the platform of the page's group (the
 // web for `boink`); `<!-- with dvui` or `<!-- with macos` before it names another one. Runs beside each
@@ -33,7 +34,7 @@ const headers = {
   macos: 'examples/macos/counter/app.roc',
   mobile: 'tutorial/phone/01-first-app/app.roc',
 };
-// The element around a part of a file; a `<window>` has none.
+// The element around a part of a file; a `<window>` has none, nor do windows in a block (`{#each}`).
 const around = { dvui: 'column', macos: 'vstack', mobile: 'column' };
 const work = `.samples/${process.pid}`;
 const appOf = (group) => {
@@ -78,6 +79,12 @@ for (const file of files) {
       mkdirSync(path.dirname(`${dir}/${f.name}`), { recursive: true });
       writeFileSync(`${dir}/${f.name}`, `${f.code}\n`);
       place(dir, f.code);
+      // The JavaScript of an effect module is beside its Roc file, and no import names it.
+      const js = named.find((x) => x.name === `${module}.js`);
+      if (f.name.endsWith('.roc') && js && !existsSync(`${dir}/${js.name}`)) {
+        used.add(js.name);
+        writeFileSync(`${dir}/${js.name}`, `${js.code}\n`);
+      }
     }
   };
   for (const m of text.matchAll(/(?:<!-- (with(?: \w+)?\n|not checked)([^]*?)-->\n+)?^```boink\b.*\n([^]*?)\n```$/gm)) {
@@ -102,7 +109,7 @@ for (const file of files) {
 const total = jobs.length;
 function wrap(group, code) {
   const tag = around[group] ?? 'div';
-  return /^\s*<window\b/.test(code) ? code : `<${tag}>\n${code}\n</${tag}>`;
+  return /^\s*(\{#[^}]*\}\s*)*<window\b/.test(code) ? code : `<${tag}>\n${code}\n</${tag}>`;
 }
 const next = async () => {
   for (let j; (j = jobs.shift()); ) {

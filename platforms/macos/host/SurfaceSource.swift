@@ -84,6 +84,18 @@ final class SurfaceSources {
     }
 }
 
+/// `audio.level`: a scalar from 0 to 1, the level of the open audio captures of core
+/// `Media`. With several captures it is the loudest, and with none it is 0.
+final class AudioLevelSource: SurfaceSource {
+    let name = "audio.level"
+    /// The level of each open audio capture now.
+    private let levels: () -> [Float]
+
+    init(levels: @escaping () -> [Float]) { self.levels = levels }
+
+    func latest(at frameTime: Double) -> SurfaceSample? { .scalar(levels().max() ?? 0) }
+}
+
 /// The platform's test signals, registered in every app: `synthetic.wave`,
 /// nine values of one sine cycle, and `synthetic.level`, a scalar from 0 up
 /// to just under 1. Each moves on by one step (an eighth of a cycle) for a

@@ -1,7 +1,7 @@
 # Mutants of zig/boink/src/devserve.zig: each edit must make its unit tests fail. Run by the
 # boink-test step (zig build boink-test); alone:
 #   python3 -I tests/boink/devserve_mutants.py tools/zig/zig
-# Each runs `zig test` on a copy, beside a site.zig and an ask.zig that hold only the names it reads (seconds).
+# Each runs `zig test` on a copy, beside a site.zig, an ask.zig and a jsfile.zig that hold only what it reads (seconds).
 # Exits 1 when a mutant survives or does not apply.
 import os, shutil, sys
 
@@ -10,9 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mutant
 
 muts = [
-    ("component: a file of a component is not served", 'std.mem.startsWith(u8, name, "js/")', "false"),
-    ("component-name: a hidden file of the components is served", "if (!segmentOk(js_file, builtin.os.tag == .windows) or std", "if (std"),
-    ("component-dir: a file of a directory below the components is served", " or std.mem.indexOfScalar(u8, js_file, '/') != null) return x.notFound();", ") return x.notFound();"),
+    ("component: a file of a component is not served", "if (!std.mem.startsWith(u8, name, prefix)) continue;", "if (!std.mem.startsWith(u8, name, prefix) or name.len > 0) continue;"),
+    ("component-name: a hidden file of the components is served", "return segmentOk(path[slash + 1 ..], windows);", "return true;"),
+    ("component-dir: a key directory of a component may be any name", "if (k.len == 0 or !std.ascii.isLower(k[0])) return false;", "if (k.len == 0) return false;"),
     ("npm: a hidden file of the packages is served", "if (!segmentOk(name, builtin.os.tag == .windows) or std", "if (std"),
     ("npm-css: a stylesheet of www/ has no URLs of packages", 'if (std.mem.endsWith(u8, sub, ".css") and try', "if (sub.len == 0 and try"),
     ("base: the base is always /", 'const base = try x.siteBase();', 'const base: []const u8 = "/";'),
@@ -29,7 +29,7 @@ muts = [
     ("origin: a foreign Origin is accepted", 'and ourHost(origin["http://".len..]);', "and origin.len > 0;"),
     ("answer-origin: a program with no Origin answers an ask", 'ourOrigin(x.origin orelse "")', 'ourOrigin(x.origin orelse "http://localhost")'),
     ("answer-number: an answer to an older ask counts", "break :blk n != 0 and s.asked == n and", "break :blk n != 0 and"),
-    ("keepline: runtime.js has no keep line", "&.{ js[0..at], keep_put, js[at..] }", "&.{ js[0..at], js[at..] }"),
+    ("keepline: runtime.js has no keep line", "&.{ js[0..at], put, js[at..] }", "&.{ js[0..at], put[0..0], js[at..] }"),
     ("keepline-crlf: a CRLF runtime.js gets no keep line", 'std.mem.indexOf(u8, js, std.mem.trimEnd(u8, start_line, "\\n"))', "std.mem.indexOf(u8, js, start_line)"),
     ("hello-state: hello sends build 0", 'const hello = try event(s.gpa, "hello", s.state);', 'const hello = try event(s.gpa, "hello", State{ .@"error" = s.state.@"error", .specs = s.state.specs, .nokeep = s.state.nokeep });'),
     ("reload-clears: a reload keeps the old error", "                s.state.nokeep = nokeep;\n                s.clearError();\n", "                s.state.nokeep = nokeep;\n"),
@@ -39,6 +39,11 @@ muts = [
     ("live: a value with no build is not found", ", try livem.liveDir(x.a, stage_dir) })", " })"),
     ("addon-parts: the wasm files of an add-on are not found", "for (sitem.addon_parts) |part| if (eql(name, part))", "for (sitem.addon_parts) |part| if (eql(name, part) and name.len == 0)"),
     ("range: a range gets the whole file", "part = parseRange(r, size);", "part = if (r.len == 0) parseRange(r, size) else .whole;"),
+    ("proxy-inject: the app server's HTML has no dev client", "and fits and !x.s.opts.testing) return injectClient", "and fits and false) return injectClient"),
+    ("proxy-hold: a request does not wait for the app server", "const port = try waitForUpstreamPort(s, deadline) orelse return null;", "const port = s.upstream_port orelse return null;"),
+    ("mount-base: the longest base does not win", "if (base.len > best_len and", "if (best_len == 0 and"),
+    ("mount-post: a message of the front server does not reach the apps", "for (s.mounts.items) |app| try app.post(msg);", ""),
+    ("proxy-prefix: the prefix rule is inverted", "if (underPrefix(url, prefix)) break true;", "if (!underPrefix(url, prefix)) break true;"),
 ]
 
 
@@ -47,7 +52,7 @@ def main():
     with open("zig/boink/src/devserve.zig", encoding="utf-8") as h:
         src = h.read()
     with open("zig/boink/src/site.zig", encoding="utf-8") as h:
-        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_npm_dir ", "pub const addon_parts ", "pub const assets_dir "))]
+        names = [l for l in h if l.startswith(("pub const addon_names ", "pub const icon_names ", "pub const boink_dir ", "pub const dev_js_dir ", "pub const dev_css_dir ", "pub const dev_npm_dir ", "pub const addon_parts ", "pub const assets_dir "))]
     d = os.path.abspath(".tmp/mut/devserve")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -57,6 +62,10 @@ def main():
         names = [l for l in h if l.startswith(("pub const Reply ", "pub const max_answer "))]
     with open(os.path.join(d, "ask.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
+    with open("zig/boink/src/jsfile.zig", encoding="utf-8") as h:
+        fx_dir = h.read().split("pub fn fxDir", 1)[1].split("\n}\n", 1)[0]
+    with open(os.path.join(d, "jsfile.zig"), "w", encoding="utf-8") as h:
+        h.write("pub fn fxDir" + fx_dir + "\n}\n")
     for name in ("live.zig", "text.zig"):
         shutil.copy(os.path.join("zig/boink/src", name), d)
 

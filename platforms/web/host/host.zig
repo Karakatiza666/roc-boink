@@ -91,6 +91,7 @@ const NONE: u32 = 0xFFFF_FFFF;
 const HOLE_TEXT = compile.HOLE_TEXT;
 const HOLE_ATTR = compile.HOLE_ATTR;
 const HOLE_PROP = compile.HOLE_PROP;
+const HOLE_MEDIA = compile.HOLE_MEDIA;
 
 inline fn slice(s: *const RocStr) []const u8 {
     const sp = mem.strAt(@intFromPtr(s));
@@ -121,7 +122,8 @@ const Web = struct {
     pub const gpa = lib.alloc.allocator;
 
     pub const output = compile.Output.html;
-    /// The ON op's handler word carries `|capture`, samples and `|lock` (EV2, `Handler.wire`).
+    /// The ON op's handler word carries `|capture`, samples, `|lock` and `|outside` (EV2,
+    /// `Handler.wire`).
     pub const pointer_flags = true;
     pub const gates = GATES;
     pub const sets = SETS;
@@ -200,8 +202,12 @@ const Web = struct {
                 ops.push(node);
                 ops.pushInline(value);
             },
-            HOLE_ATTR, HOLE_PROP => {
-                ops.op(if (h.kind == HOLE_ATTR) ops.ATTR else ops.PROP);
+            HOLE_ATTR, HOLE_PROP, HOLE_MEDIA => {
+                ops.op(switch (h.kind) {
+                    HOLE_ATTR => ops.ATTR,
+                    HOLE_PROP => ops.PROP,
+                    else => ops.MEDIA,
+                });
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);
@@ -228,7 +234,7 @@ const Web = struct {
         // The event alone: write labels may follow it in the op (W2).
         ops.pushNameBytes(hd.name);
         pushHandle(i);
-        // The index, with the modifiers in its top five bits (JF4, EV2, `Handler.wire`).
+        // The index, with the modifiers in its top six bits (JF4, EV2, `Handler.wire`).
         ops.push(hd.wire(k));
     }
     pub inline fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
@@ -1271,13 +1277,13 @@ extern "env" fn js_wait(kind: u32, num: f64, ap: usize, al: usize, bp: usize, bl
 extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: usize, out: usize, task: u32) u32;
 
 /// Bit k: `Io` kind k (wait kind 100 + k) answers at once (docs/gpu/DESIGN.md 5.3):
-/// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
+/// mode probe 0, random bytes 4, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
 /// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
 /// 164 + k): cancel a child 64 (`Fut.cancel!`) and the root owner 65 (`Ctx.root`), both
 /// done here (JS answers 3), storage 70 to 76 (77 waits), save 82, release 83, file URL 84 (one u128
 /// mask made examples/shared_l3 575 B bigger).
-const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
+const NO_WAIT: u64 = 1 << 0 | 1 << 4 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
 const NO_WAIT_HI: u32 = 3 | 0x7f << 6 | 7 << 18;
 /// Bit k: `Io` kind 127 + k, a kind of an add-on.
 const NO_WAIT_ADDONS: u32 = 1 | 1 << 13 | 1 << 15 | 1 << 20 | 1 << 24 | 1 << 28 | 1 << 29;
@@ -1288,6 +1294,8 @@ fn noWait(kind: u32) bool {
     // GPU free 127, Worker submit 140, cancel 142 and service close 151 (docs/design/gpu-worker-design.md 6.5),
     // `Asset.close!` 147, `Audio.free!` 155 and `send!` 156.
     if (k >= 127 and k < 159) return NO_WAIT_ADDONS >> @intCast(k - 127) & 1 != 0;
+    // Announce 188 (core `Os.announce!`), JS handle free 231 and stream stop 234 (core `Js`).
+    if (k == 188 or k == 231 or k == 234) return true;
     return k < 96 and NO_WAIT_HI >> @intCast(k - 64) & 1 != 0;
 }
 

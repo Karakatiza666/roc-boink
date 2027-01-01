@@ -10,6 +10,7 @@ import core.Io
 import core.Http
 import core.Ctx
 import core.View
+import core.Notify
 import dvui.Dvui
 import pf.Args
 import pf.Clipboard
@@ -314,6 +315,36 @@ desktop! = |io| {
 	Ok({})
 }
 
+# core.Notify on the desktop: the lines that the fake notify-send got after the three of
+# `desktop!`. A post with `at` waits in the host; the same id replaces it, `cancel!` drops it.
+notifications! : Io(Model) => Try({}, [Canceled])
+notifications! = |io| {
+	dir = io.read!(|m| m.dir)
+	shown! = || Str.join_with((File.read_text!(io, "${dir}/../launched.txt") ?? "?").trim().split_on("\n").drop_first(3), " | ")
+	said = |r|
+		match r {
+			Ok({}) => "ok"
+			Err(Unsupported(why)) => "unsupported: ${why}"
+			Err(Failed(why)) => "failed: ${why}"
+			Err(_) => "?"
+		}
+	granted = Notify.permission!(io, Bool.True) == Granted
+	now = said(Notify.post!(io, { id: "now", title: "Now", subtitle: "Sub", body: "B" }))
+	past = said(Notify.post!(io, { id: "past", title: "Past", at: 1 }))
+	failed = said(Notify.post!(io, { id: "f", title: "fail" }))
+	action = said(Notify.post!(io, { id: "a", title: "A", actions: [{ id: "x", title: "X" }] }))
+	io.print!("permission ${if (granted) "granted" else "?"}, now ${now}, past ${past}, ${failed}, action ${action}")
+	soon = io.now!() + 1000
+	first = said(Notify.post!(io, { id: "later", title: "Old", at: soon }))
+	second = said(Notify.post!(io, { id: "later", title: "Later", at: soon }))
+	gone = said(Notify.post!(io, { id: "gone", title: "Gone", at: soon }))
+	Notify.cancel!(io, "gone")
+	io.print!("waiting ${first} ${second} ${gone}: ${shown!()}")
+	io.sleep!(2500)?
+	io.print!("waited: ${shown!()}")
+	Ok({})
+}
+
 restricted! : Io(Model) => Try({}, [Canceled])
 restricted! = |io| {
 	base = io.read!(|m| m.base)
@@ -363,6 +394,7 @@ main! = |io| {
 	processes!(io)?
 	timers!(io)?
 	desktop!(io)?
+	notifications!(io)?
 	restricted!(io)?
 	io.exit!(0)
 	Ok({})

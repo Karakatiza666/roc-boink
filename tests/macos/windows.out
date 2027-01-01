@@ -1,0 +1,261 @@
+> start
+= TEMPLATE 1 PROTO 56 ATTRDEF 26 HANDLER 16 SLOT 6 CLONE 1 TEXT 8 ATTR 18 PROP 2 | views 26 calls 35 blocks 1
+> dump
+(window
+  (app
+    (window :title "Untitled" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+      (text-field :id "name" :value "Untitled" :placeholder "Name" :aria-label "Name")
+      (text-area :value "" :aria-label "Note" :height "fill")
+      (hstack
+        (button :enabled "false" "Save")
+        (spacer)
+        (text :color "secondary-label" "Not the main window" ", " "normal"))
+      (checkbox :title "Save when quitting" :checked "false")
+      (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")
+      (hstack
+        (box
+          (button "Details"))
+        (spacer))
+      (hstack
+        (button "Delete note")
+        (button "About")
+        (button "New contact")
+        (button "Contact and tags"))
+      (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+      (hstack
+        (button "New window")
+        (button "Show note 1")
+        (button "Show main"))
+      (text :color "secondary-label" "Note windows: " "0" ". Quit order: " "none")
+      (shortcut :keys "cmd+n"))))
+> fill text-field "Name" "Groceries"
+= ATTR 1 PROP 1 | views 0 calls 2 blocks 1
+> fill text-area "Milk, eggs"
+= ATTR 3 PROP 1 | views 0 calls 4 blocks 1
+> dump
+(window
+  (app
+    (window :title "Groceries" :subtitle "Not saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "true"
+      (text-field :id "name" :value "Groceries" :placeholder "Name" :aria-label "Name")
+      (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+      (hstack
+        (button :enabled "true" "Save")
+        (spacer)
+        (text :color "secondary-label" "Not the main window" ", " "normal"))
+      (checkbox :title "Save when quitting" :checked "false")
+      (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")
+      (hstack
+        (box
+          (button "Details"))
+        (spacer))
+      (hstack
+        (button "Delete note")
+        (button "About")
+        (button "New contact")
+        (button "Contact and tags"))
+      (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+      (hstack
+        (button "New window")
+        (button "Show note 1")
+        (button "Show main"))
+      (text :color "secondary-label" "Note windows: " "0" ". Quit order: " "none")
+      (shortcut :keys "cmd+n"))))
+> click button "Save"
+= ATTR 3 | views 0 calls 3 blocks 1
+> send activate window "true"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send state window "zoomed"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (app
+    (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+      (text-field :id "name" :value "Groceries" :placeholder "Name" :aria-label "Name")
+      (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+      (hstack
+        (button :enabled "false" "Save")
+        (spacer)
+        (text :color "secondary-label" "Main window" ", " "zoomed"))
+      (checkbox :title "Save when quitting" :checked "false")
+      (text :color "secondary-label" "Close requests: " "0" ", quit requests: " "0")
+      (hstack
+        (box
+          (button "Details"))
+        (spacer))
+      (hstack
+        (button "Delete note")
+        (button "About")
+        (button "New contact")
+        (button "Contact and tags"))
+      (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+      (hstack
+        (button "New window")
+        (button "Show note 1")
+        (button "Show main"))
+      (text :color "secondary-label" "Note windows: " "0" ". Quit order: " "none")
+      (shortcut :keys "cmd+n"))))
+> send state window "minimized"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send state window "normal"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send activate window "false"
+= TEXT 1 | views 0 calls 1 blocks 1
+> send close window "close"
+= TEXT 1 | views 0 calls 6 blocks 1
+> dump
+(window
+  (app
+    (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+      (text-field :id "name" :value "Groceries" :placeholder "Name" :aria-label "Name")
+      (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+      (hstack
+        (button :enabled "false" "Save")
+        (spacer)
+        (text :color "secondary-label" "Not the main window" ", " "normal"))
+      (checkbox :title "Save when quitting" :checked "false")
+      (text :color "secondary-label" "Close requests: " "1" ", quit requests: " "0")
+      (hstack
+        (box
+          (button "Details"))
+        (spacer))
+      (hstack
+        (button "Delete note")
+        (button "About")
+        (button "New contact")
+        (button "Contact and tags"))
+      (text :color "secondary-label" "Answer: " "none" ". New notes: " "0")
+      (hstack
+        (button "New window")
+        (button "Show note 1")
+        (button "Show main"))
+      (text :color "secondary-label" "Note windows: " "0" ". Quit order: " "none")
+      (shortcut :keys "cmd+n"))))
+> click button "Contact and tags"
+= TEMPLATE 2 PROTO 15 ATTRDEF 10 HANDLER 6 CLONE 2 ATTR 4 PROP 1 | views 11 calls 7 blocks 3
+> click button "Cancel"
+= TEXT 1 REMOVE 1 | views 0 calls 2 blocks 2
+> click button "Done"
+= REMOVE 1 | views 0 calls 1 blocks 1
+> click button "Delete note"
+= TEMPLATE 1 PROTO 7 ATTRDEF 4 HANDLER 3 CLONE 1 ATTR 4 | views 4 calls 5 blocks 2
+> click button "Keep"
+= TEXT 1 REMOVE 1 | views 0 calls 2 blocks 1
+> click button "New window"
+= TEMPLATE 1 PROTO 8 ATTRDEF 9 HANDLER 4 CLONE 1 TEXT 3 ATTR 8 PROP 1 | views 5 calls 13 blocks 2
+> click button "New window"
+= CLONE 1 TEXT 3 ATTR 8 PROP 1 | views 5 calls 13 blocks 3
+> windows
+windows 3
+  window 0 "Groceries" main closable
+  window 1 "Note 1" closable
+  window 2 "Note 2" key closable
+> dump
+(window
+  (app
+    (window :title "Groceries" :subtitle "Saved" :size "480 320" :min-size "360 240" :max-size "1200 900" :position "centered" :remember "notes" :title-bar "transparent" :background "window-background" :state "normal" :edited "false"
+      (text-field :id "name" :value "Groceries" :placeholder "Name" :aria-label "Name")
+      (text-area :value "Milk, eggs" :aria-label "Note" :height "fill")
+      (hstack
+        (button :enabled "false" "Save")
+        (spacer)
+        (text :color "secondary-label" "Not the main window" ", " "normal"))
+      (checkbox :title "Save when quitting" :checked "false")
+      (text :color "secondary-label" "Close requests: " "1" ", quit requests: " "0")
+      (hstack
+        (box
+          (button "Details"))
+        (spacer))
+      (hstack
+        (button "Delete note")
+        (button "About")
+        (button "New contact")
+        (button "Contact and tags"))
+      (text :color "secondary-label" "Answer: " "kept" ". New notes: " "0")
+      (hstack
+        (button "New window")
+        (button "Show note 1")
+        (button "Show main"))
+      (text :color "secondary-label" "Note windows: " "2" ". Quit order: " "none")
+      (shortcut :keys "cmd+n"))
+    (window :id "note-1" :title "Note 1" :size "360 240" :edited "false"
+      (text-area :value "" :aria-label "Note 1 text" :height "fill")
+      (text :color "secondary-label" "Saved")
+      (button "Save note " "1")
+      (shortcut :keys "cmd+s"))
+    (window :id "note-2" :title "Note 2" :size "360 240" :edited "false"
+      (text-area :value "" :aria-label "Note 2 text" :height "fill")
+      (text :color "secondary-label" "Saved")
+      (button "Save note " "2")
+      (shortcut :keys "cmd+s"))))
+> fill text-area@1 "One"
+= TEXT 1 ATTR 1 PROP 1 | views 0 calls 16 blocks 3
+> fill text-area@2 "Two"
+= TEXT 1 ATTR 1 PROP 1 | views 0 calls 16 blocks 3
+> press "cmd+s"
+= TEXT 1 ATTR 1 | views 0 calls 16 blocks 3
+> press "cmd+n"
+= | views 0 calls 0 blocks 3
+> windows
+windows 3
+  window 0 "Groceries" main closable
+  window 1 "Note 1" closable edited
+  window 2 "Note 2" key closable
+> click button "Show note 1"
+= | views 0 calls 0 blocks 3
+> windows
+windows 3
+  window 0 "Groceries" main closable
+  window 1 "Note 1" key closable edited
+  window 2 "Note 2" closable
+> press "cmd+s"
+= TEXT 1 ATTR 1 | views 0 calls 16 blocks 3
+> windows
+windows 3
+  window 0 "Groceries" main closable
+  window 1 "Note 1" key closable
+  window 2 "Note 2" closable
+> click button "Show main"
+= | views 0 calls 0 blocks 3
+> press "cmd+n"
+= TEXT 1 | views 0 calls 1 blocks 3
+> windows
+windows 3
+  window 0 "Groceries" main key closable
+  window 1 "Note 1" closable
+  window 2 "Note 2" closable
+> close-window 2
+close: event
+= TEXT 1 REMOVE 1 | views 0 calls 10 blocks 2
+> windows
+windows 2
+  window 0 "Groceries" main key closable
+  window 1 "Note 1" closable
+> fill text-area@1 "One more"
+= TEXT 1 ATTR 1 PROP 1 | views 0 calls 9 blocks 2
+> fill text-area@0 "Bread"
+= ATTR 3 PROP 1 | views 0 calls 4 blocks 2
+> quit
+quit: event
+quit: canceled
+= TEXT 2 | views 0 calls 6 blocks 2
+> close-window 1
+close: event
+= TEXT 1 REMOVE 1 | views 0 calls 3 blocks 1
+> windows
+windows 1
+  window 0 "Groceries" main key closable edited
+> fill text-area "Bread"
+= | views 0 calls 4 blocks 1
+> close-window
+close: event
+= TEXT 1 | views 0 calls 6 blocks 1
+> quit
+quit: event
+quit: canceled
+= TEXT 2 | views 0 calls 6 blocks 1
+> toggle checkbox "Save when quitting"
+= ATTR 1 | views 0 calls 1 blocks 1
+> quit
+quit: event
+quit: done
+= TEXT 2 ATTR 3 | views 0 calls 6 blocks 1

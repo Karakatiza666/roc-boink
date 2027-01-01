@@ -1,0 +1,29 @@
+test "Host steps: staged answers, the request log and host events"
+ok 1 expect-host
+ok 2 click role button "Ask"
+ok 3 expect-text css "text" @0 "3 folders: not on macos"
+ok 4 expect-host
+ok 5 host-answer "io 199" "first"
+ok 6 host-answer "io 199" "denied" :status 5
+ok 7 click role button "Ask"
+ok 8 expect-text css "text" @0 "200 first"
+ok 9 click role button "Ask"
+ok 10 expect-text css "text" @0 "5 denied"
+ok 11 expect-host "io 199 \"hello\""
+ok 12 expect-host "io 199 \"hello\""
+ok 13 expect-host
+ok 14 host-answer "io 180" "" :hold
+ok 15 host-answer "io 199" "after"
+ok 16 click role button "Hold"
+ok 17 host "expect" "running" "1"
+ok 18 click role button "Ask"
+ok 19 expect-text css "text" @0 "200 after"
+ok 20 host "expect" "running" "0"
+ok 21 expect-host "io 180 \"wait\""
+ok 22 expect-host "io 199 \"hello\""
+ok 23 expect-host
+ok 24 host-event "media" "prefers-color-scheme dark"
+ok 25 expect-text css "text" @1 "dark"
+ok 26 host-event "quit" ""
+ok 27 expect-law
+passed 27 of 27

@@ -428,13 +428,14 @@ def check_complete(srv):
     # The html `events` list (XS1): the nine common events first, then the rest of the known events.
     in_tag = srv.at("textDocument/completion", feat, ln, col + 3)
     first = ["bind:value", "bind:checked", "bind:group", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick", "onabort"]
-    expect_order("complete: schema order of directives and events in a tag", {"items": [{"label": l} for l in labels(in_tag)[:len(first)]]}, first)
+    # These, in this order; the schema can add binds and directives between them.
+    expect_order("complete: schema order of directives and events in a tag", in_tag, first, lambda l: l in first)
     expect_labels("complete: the known html events (XS1); EV1: not the retired ones", in_tag, ["onpointerdown", "onhover", "onlock", "ontransitionend", "onfullscreenerror"], ["ontouchstart", "onmouseover", "onkeypress"])
     # The static directives of packages/core/boink.zon (D3); `animate:` is not in the schema.
     expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
-    expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
-                 ["boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame", "boink:title", "boink:leave", "boink:persist", "boink:head"], lambda l: l.startswith("boink:"))
+    subs = ["boink:port", "boink:every", "boink:window", "boink:effect", "boink:media", "boink:frame", "boink:title", "boink:leave", "boink:persist", "boink:head"]
+    expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1), subs, lambda l: l in subs)
     srv.edit(feat, (ln, col), (ln, col + 2), "<boink:effect ", 9)
     expect_order("complete: the attributes of <boink:effect>, and no `on`", srv.at("textDocument/completion", feat, ln, col + 14), ["run", "do", "at", "key", "name"])
     # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).

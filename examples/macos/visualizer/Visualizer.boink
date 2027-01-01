@@ -1,15 +1,18 @@
 <script lang="roc">
 import core.Ctx
+import core.Io
+import core.Media
 import macos.Mac
 
 # The visualizer of roc-native-macos (examples/visualizer, step M19 of the macOS parity
 # plan): a surface drawn at the display's pace from native sources that change without a
 # turn of the engine. Scope shows a waveform fitted to the surface, Echo adds a fading
-# trail, Bands reads single values of a series. The caption is an overlay over the trail.
+# trail, Bands reads single values of a series. Level moves a dot with the loudness of the
+# microphone (`audio.level`). The caption is an overlay over the trail.
 # Shaders asks for GPU stages; this host draws with Core Graphics, so the surface reports
 # `fallback` and draws Echo's marks and trail (a deviation: no Metal yet). The upstream
 # Gallery mode (audio presets) waits for the audio ports and the file button.
-Model : { mode : Str, shown : Bool, caption : Bool, resets : U64, test : Str, status : Str }
+Model : { mode : Str, shown : Bool, caption : Bool, resets : U64, test : Str, status : Str, mic_error : Str }
 
 # Scope draws a 640 by 160 scene fitted to the surface; the others draw in points.
 space : Str -> Mac.Space
@@ -22,6 +25,13 @@ scene = |mode|
 		[
 			Fill(Rect({ x: 20, y: 20, width: 20, height: 20 }), red),
 			Stroke(Ring({ source: "synthetic.wave", x: 240, y: 80, radius: 36, depth: 16, low: -1, high: 1 }), { color: Orange, width: Value(2) }),
+		]
+	} else if mode == "Level" {
+		[
+			Save,
+			Translate(Source({ source: "audio.level", scale: 320, offset: 20 }), Value(80)),
+			Fill(Oval({ x: -12, y: -12, width: 24, height: 24 }), amber),
+			Restore,
 		]
 	} else if mode == "Bands" {
 		[
@@ -124,12 +134,31 @@ expect scene("Echo").len() == 2 and scene("Scope").len() == 5 and scene("Bands")
 # A compile error reads with its stage, line and column.
 expect describe(Failed([{ stage: Warp, line: 3, column: 30, message: "use of undeclared identifier 'brightness'" }])) == "warp line 3:30: use of undeclared identifier 'brightness'"
 
+# Holds the microphone open, which feeds `audio.level`. `Quiet` takes the task's key, and
+# another mode removes the block that owns the task: each cancels it, which closes the capture.
+listen! : Io(Model) => Try({}, [Canceled])
+listen! = |io| {
+	match Media.open!(io, Media.microphone) {
+		Ok(_) => {}
+		Err(Canceled) => return Err(Canceled)
+		Err(_) => {
+			io.write!(|m| { ..m, mic_error: "no microphone" })
+			return Ok({})
+		}
+	}
+	io.write!(|m| { ..m, mic_error: "" })
+	io.when!(|_| Err(Wait))
+}
+
+quiet! : Io(Model) => Try({}, [Canceled])
+quiet! = |_io| Ok({})
+
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { mode: "Scope", shown: Bool.True, caption: Bool.False, resets: 0, test: "Warp", status: "Shaders: none" }
+init! = |_args, _ctx| { mode: "Scope", shown: Bool.True, caption: Bool.False, resets: 0, test: "Warp", status: "Shaders: none", mic_error: "" }
 </script>
 
 <vstack spacing={12} align={Fill}>
-	<segmented choices={["Scope", "Echo", "Bands", "Shaders"]} bind:value={mode} />
+	<segmented choices={["Scope", "Echo", "Bands", "Shaders", "Level"]} bind:value={mode} />
 	{#if mode == "Shaders"}
 		<hstack spacing={12}>
 			<segmented choices={["Warp", "Invert", "Param", "Broken"]} bind:value={test} />
@@ -141,6 +170,11 @@ init! = |_args, _ctx| { mode: "Scope", shown: Bool.True, caption: Bool.False, re
 			<button onclick={|_| shown = !shown}>{if shown "Hide plot" else "Show plot"}</button>
 			<button onclick={|_| resets = resets + 1}>Clear trail</button>
 			<checkbox title="Caption" bind:checked={caption} />
+			{#if mode == "Level"}
+				<button onclick={|_, ctx| ctx.latest!("listen", listen!)}>Listen</button>
+				<button onclick={|_, ctx| ctx.latest!("listen", quiet!)}>Quiet</button>
+				<text>{mic_error}</text>
+			{/if}
 		</vstack>
 		{#if shown}
 			<overlay vertical={Bottom} padding={All(8)}>

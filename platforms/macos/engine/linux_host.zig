@@ -44,9 +44,41 @@
 //!                                the active tab stays
 //!     expect-back N              `boink_engine_nav_back` is N (0 the app leaves, 1 free, 2 held by a leave guard)
 //!     expect-current-location "URL"  the router's current entry
+//!     close-window [N]           a close request of the main window, or of window N in mount
+//!                                order (MS-L1, MS-W2; `boink_engine_close_action`): prints
+//!                                `close: event`, `close: ask "Discard unsaved changes?"` or
+//!                                `close: the app ends`; a window with no close button fails
+//!     status-item "KEY" "ITEM"... a choice in the menu of a `<status-item>` (MS-SI1; the path of
+//!                                titles); with no item, a click on one that has no menu
+//!     status                     the status items: key, icon, title and menu
+//!     dock                       the badge and progress of the Dock icon
+//!     reopen                     a click on the Dock icon (MS-H1): `<boink:window
+//!                                event="reopen">` hears it
+//!     expect-running             the app has not ended, and it has a window in sight or stays
+//!                                without one (a hidden window)
+//!     windows                    the windows in mount order (MS-W2): `window N "TITLE"` and the
+//!                                words `main`, `key`, `closable`, `edited`, `hidden`. A window
+//!                                that opens, or that `ctx.focus!` reaches, is the key window
+//!     quit                       Mod+Q: the steps of `boink_engine_quit_step`, each on a `quit:` line
+//!                                (`event`, `ask "..."`, `waiting`, `canceled`, `done`)
+//!     answer "TITLE"             Discard or Cancel on the sheet "Discard unsaved changes?"
 //!     scroll LOC FIRST COUNT     a lazy list: the places [FIRST, FIRST + COUNT) are mounted (the
 //!                                host's range; this host has no layout)
 //!     socket ID WHAT NUM "BYTES"  what the host tells of a WebSocket (`boink_engine_socket`)
+//!
+//! A `list` with `column` children is a table (MC-S18): its rows are its other element
+//! children, and a spec's `click` on a column (`role columnheader "TITLE"`) is a click on its
+//! header: `sort` at the list (`sortClick`). A list keeps the table's selection (MC-S19): a
+//! `click` on a row selects it (`:mods "Shift"` and `"Primary"` too, `rowClick`), `dblclick`
+//! activates it, `press "Enter"` activates the selected rows of the last list clicked, and
+//! `host "select-rows" "#ID" PLACE...` selects places that need not be mounted.
+//! With `reorder` on a list, `host "drag-row" "#ID" PLACE GAP` drags the row at PLACE before
+//! the row at GAP (MC-S20, `dragRowStep`): `reorder` at the list.
+//! `tiles` are a table too (MC-S22, Tiles.swift): each row is a tile, lazy as a list's rows, with
+//! the selection and activate of a list; spec roles `list` and `cell`.
+//! An `outline` is a table too (MC-S21, Outline.swift): its rows are the rows it shows, with the
+//! selection, activate and columns of a list. `press "ArrowRight"` and `"ArrowLeft"` at the
+//! outline of the last row click send `toggle` to the selected branch rows (`outlineKey`).
 //!     reply ID STATUS "BODY"     the host's answer of HTTP request ID (`boink_engine_http_done`);
 //!                                an answer of a request not waited for any more is dropped
 //!     left                       the outro of every leaving block ended (LEAVE order):
@@ -108,6 +140,8 @@ const scene = @import("scene_eval.zig");
 const host_parts = @import("parts.zig");
 const controls = @import("controls.zig");
 const text_mod = @import("text.zig");
+const spec_host = @import("spec_host.zig");
+const lifecycle = @import("lifecycle.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -115,6 +149,8 @@ pub const boink_test_entries = true;
 /// scripts/android-runtime.sh builds this root for Android, which has no GPU path here.
 pub const boink_gpu = !builtin.abi.isAndroid();
 pub const boink_gpu_load = boink_gpu;
+/// The SQLite kinds, on the amalgamation that build.zig compiles into this host.
+pub const boink_sqlite = true;
 /// The frame loop as on macOS: the steps `frame`, `frame-visible`, `frame-state`, `await-frame`.
 pub const boink_frames = boink_gpu;
 /// Zig panics go to `boink_host_fatal`, as in the Swift library.
@@ -192,9 +228,15 @@ extern fn boink_engine_nav_go(n: i32) u32;
 extern fn boink_engine_nav_push(url: [*]const u8, len: usize) void;
 extern fn boink_engine_nav_url(len: *usize) [*]const u8;
 extern fn boink_engine_nav_back() u32;
+extern fn boink_engine_leave_guards() u32;
+extern fn boink_engine_close_action(window: u32, guards: u32) u32;
+extern fn boink_engine_keep_running(windows: [*]const u32, n: usize, status_items: u32, dock_icon: u32) u32;
+extern fn boink_engine_quit_step(windows: [*]const u32, n: usize, guards: u32, index: *u32) u32;
+extern fn boink_engine_quit_work() u32;
 extern fn boink_engine_nav_tab(k: u32) u32;
 extern fn boink_engine_ask(from: *u32, to: *u32, text: *[*]const u8, len: *usize) u32;
 extern fn boink_engine_lazy_find(block: u64, slot: u32, key: [*]const u8, len: usize) u32;
+extern fn boink_engine_desktop_done(id: u32, status: u16, text: [*]const u8, len: usize) void;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -237,6 +279,7 @@ extern fn boink_engine_test_tape_why(turns: u64, len: *usize) [*]const u8;
 extern fn boink_engine_test_picture(name: [*]const u8, name_len: usize, path: [*:0]const u8, colours: *u32) u64;
 extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
 extern fn boink_engine_test_files_sim(on: u32) void;
+extern fn boink_engine_test_audio_level() f32;
 extern fn boink_engine_test_file_add(n: [*]const u8, nn: usize, m: [*]const u8, mn: usize, b: [*]const u8, bn: usize) u32;
 extern fn boink_engine_test_storage_get(k: [*]const u8, kn: usize, len: *usize) ?[*]const u8;
 extern fn boink_engine_test_saved(n: [*]const u8, nn: usize, len: *usize) ?[*]const u8;
@@ -256,6 +299,72 @@ export fn boink_host_http_cancel(_: u32) void {
 export fn boink_host_storage_write(_: [*]const u8, _: usize, _: [*]const u8, _: usize, _: u32) void {}
 export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) void {
     std.process.exit(3);
+}
+
+/// The clipboard (kinds 40 and 41): a text of this host's own, empty at the start, answered at
+/// once. The last write stays until the next one, as a system clipboard does.
+var CLIPBOARD: std.ArrayList(u8) = .empty;
+
+export fn boink_host_clipboard(_: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    if (op == 1) {
+        CLIPBOARD.clearRetainingCapacity();
+        CLIPBOARD.appendSlice(gpa, text[0..text_len]) catch oom();
+        return 200;
+    }
+    // An empty text reads as `Empty`, as on the web and macOS.
+    if (CLIPBOARD.items.len == 0) return 7;
+    out.* = CLIPBOARD.items.ptr;
+    out_len.* = CLIPBOARD.items.len;
+    return 200;
+}
+
+/// Notifications (kinds 180 and 182): a run records them in the engine; this host gets only
+/// those whose permission a spec staged as `ask`, and answers them later (`host-event
+/// "notification-permission"`), in the order asked.
+var HELD_QUESTIONS: std.ArrayList(u32) = .empty;
+
+export fn boink_host_desktop(id: u32, kind: u32, _: [*]const u8, _: usize) u32 {
+    if (kind != 180 and kind != 182) return 3;
+    HELD_QUESTIONS.append(gpa, id) catch oom();
+    return 0;
+}
+
+/// Media (kinds 160 to 169): a test run's engine answers from its stub (`svc_media.zig`: the
+/// captures, levels, recordings and their files, the permission), the same on both spec runners,
+/// so this entry is never reached.
+export fn boink_host_media(_: u32, _: u32, _: u64, _: [*]const u8, _: usize, _: *?[*]const u8, _: *usize) u32 {
+    std.process.exit(3);
+}
+
+/// Folder panels and bookmarks (kinds 190 and 195 to 197): no panel here, and a folder's
+/// bookmark is its path. The tokens stay until `forget!`, also over a `reload`.
+var BOOKMARKS: std.ArrayList([]const u8) = .empty;
+var BOOKMARK_ANSWER: std.ArrayList(u8) = .empty;
+
+export fn boink_host_folder(_: u32, op: u32, text_ptr: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32 {
+    // A spec picks in the engine (`host-answer "pick-folder"`); without a spec the user
+    // dismisses the panel.
+    if (op == 190) return 7;
+    const text = text_ptr[0..text_len];
+    const known: ?usize = for (BOOKMARKS.items, 0..) |path, n| {
+        if (std.mem.eql(u8, path, text)) break n;
+    } else null;
+    BOOKMARK_ANSWER.clearRetainingCapacity();
+    switch (op) {
+        195 => {
+            if (known == null) BOOKMARKS.append(gpa, gpa.dupe(u8, text) catch oom()) catch oom();
+            BOOKMARK_ANSWER.appendSlice(gpa, text) catch oom();
+        },
+        196 => {
+            if (known == null) return 7;
+            BOOKMARK_ANSWER.print(gpa, "0\t{s}", .{text}) catch oom();
+        },
+        197 => if (known) |n| gpa.free(BOOKMARKS.swapRemove(n)),
+        else => return 3,
+    }
+    out.* = BOOKMARK_ANSWER.items.ptr;
+    out_len.* = BOOKMARK_ANSWER.items.len;
+    return 200;
 }
 
 /// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
@@ -394,6 +503,13 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
     put("\n");
     flushOut();
     std.process.exit(3);
+}
+
+/// An element that takes files in an app whose grants do not allow them (the Mac applier's text).
+fn refuseElement(name: []const u8) noreturn {
+    var buf: [200]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, "<{s}> needs Grant.files in the grants of the app", .{name}) catch "an element needs Grant.files";
+    boink_host_fatal(message.ptr, message.len);
 }
 
 /// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
@@ -554,6 +670,16 @@ const Table = struct {
     /// The effect of the rows in `faded_out` (one spec per list).
     out_effect: anim.RowEffect = .fade,
     queue: std.ArrayList(TableChange) = .empty,
+    /// The table's selection (MC-S19, Lists.swift): the selected places, ascending. A user
+    /// change sets it (`rowClick`, `selectRowsStep`), and each batch end shows the app's
+    /// `selected` of the mounted rows over it (`showSelected`). Unlike AppKit's, the places do
+    /// not move with an insert or a removal: a spec selects again after one.
+    selected: std.ArrayList(u32) = .empty,
+    /// The place of the last click without Shift: where a Shift click's range starts.
+    anchor: ?u32 = null,
+    /// An outline's selected rows (handle, gen), so its selection moves with the rows as
+    /// AppKit's does when the outline loads them again (MC-S21, `OutlineBox.finish`).
+    held: std.ArrayList([2]u32) = .empty,
 };
 
 const Node = struct {
@@ -578,9 +704,51 @@ const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
 const Every = struct { block: u64, index: u32, period: i64, due: i64 };
 
-/// A `media` subscription: of `prefers-color-scheme` (step M20a) or of `app-state` (mobile). `last` is the value it was told
-/// last (dark, or in the background), null before its first report.
-const Media = struct { block: u64, index: u32, app_state: bool, last: ?bool = null };
+/// The accessibility settings a `media` subscription can name (MV-SV20, design 0010 3.8): the feature,
+/// its keyword when the setting is on, and the default keyword. Index 0 is reduced motion, whose
+/// state is `Sink.reduced` (the motion steps set it).
+const AccessFeature = struct { name: []const u8, on: []const u8, off: []const u8 };
+const ACCESS_FEATURES = [_]AccessFeature{
+    .{ .name = "prefers-reduced-motion", .on = "reduce", .off = "no-preference" },
+    .{ .name = "prefers-contrast", .on = "more", .off = "no-preference" },
+    .{ .name = "prefers-reduced-transparency", .on = "reduce", .off = "no-preference" },
+    .{ .name = "inverted-colors", .on = "inverted", .off = "none" },
+};
+
+/// What a `media` subscription reports: the system appearance, the app's state (mobile), or an
+/// index into ACCESS_FEATURES.
+const MediaFeature = union(enum) { scheme, app_state, access: usize };
+
+/// A `media` subscription. `last` is the keyword it was told last, null before its first report.
+const Media = struct { block: u64, index: u32, feature: MediaFeature, last: ?[]const u8 = null };
+
+/// A `<boink:region>` subscription (kind `boink:core.Region`). `told` is the wire it was told last
+/// (engine/svc_region.zig), null before its first report.
+const RegionSub = struct { block: u64, index: u32, told: ?[*]const u8 = null };
+
+extern fn boink_engine_test_region(id: [*]const u8, len: usize) bool;
+extern fn boink_engine_test_region_wire(len: *usize) [*]const u8;
+
+/// A `notification` subscription (`<boink:notification>`, core `Notify`).
+const ClickSub = struct { block: u64, index: u32 };
+const ReopenSub = struct { block: u64, index: u32 };
+
+/// A `paste` or `open` subscription (`<boink:paste>`, `<boink:open>`).
+const FileSub = struct { block: u64, index: u32 };
+
+/// A `<text>` with an `aria-live` attribute; `said` is its text after the last batch (owned),
+/// null until the batch that made it ends (Views.swift `announceIfLive`: a new label says nothing).
+const LiveText = struct { node: u32, gen: u32, said: ?[]const u8 = null };
+
+/// The names of the files that an `open-files` event keeps while no `open` subscription is
+/// mounted; more are refused.
+const MAX_KEPT_OPENS = 64;
+
+/// A text pasted where `<boink:paste>` listens that is longer is `too-large`.
+const MAX_PASTE_BYTES = 1 << 20;
+
+/// The clicks on notifications that are kept while no `notification` subscription is mounted.
+const MAX_KEPT_CLICKS = 16;
 
 /// A `title` subscription (`<boink:title>`, RT10): the text it sets; the last mounted one is the
 /// window's title.
@@ -624,6 +792,22 @@ const Sink = struct {
     /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
     /// the `scheme` step).
     medias: std.ArrayList(Media) = .empty,
+    /// The accessibility settings of ACCESS_FEATURES that are on, by index (index 0 is `reduced`).
+    access: [ACCESS_FEATURES.len]bool = @splat(false),
+    regions: std.ArrayList(RegionSub) = .empty,
+    /// The `notification` subscriptions, and the data (`ID\x00ACTION`) of the clicks not
+    /// yet delivered.
+    click_subs: std.ArrayList(ClickSub) = .empty,
+    /// The `<boink:window event="reopen">` subscriptions, which the step `reopen` fires.
+    reopen_subs: std.ArrayList(ReopenSub) = .empty,
+    live_texts: std.ArrayList(LiveText) = .empty,
+    clicks: std.ArrayList([]u8) = .empty,
+    /// The `paste` subscriptions in SUB order (the newest gets a paste), the `open`
+    /// subscriptions, and the setup files opened while none is mounted.
+    paste_subs: std.ArrayList(FileSub) = .empty,
+    open_subs: std.ArrayList(FileSub) = .empty,
+    kept_opens: std.ArrayList([]u8) = .empty,
+    refused_opens: usize = 0,
     /// The mounted `title` subscriptions in SUB order.
     titles: std.ArrayList(TitleSub) = .empty,
     /// The title that stopped last in this batch keeps its place: the title that starts next takes it.
@@ -646,12 +830,41 @@ const Sink = struct {
     /// first responder of the Swift host. The caret (bytes) is a text field's.
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// An input method's composition in the focused text field (MC-S9, the `ime` steps).
+    composition: ?Composition = null,
     /// The windowed list row that holds the focus (`focusin` sent, no `focusout` yet;
     /// Lists.swift `focused`).
     focus_row: [2]u32 = .{ NONE, 0 },
     /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
     /// (`pointer-move`; Hover.swift's `hovered`).
     hovered: std.ArrayList([2]u32) = .empty,
+    /// The mounted `dialog` and `sheet` elements (handle, gen) in mount order (`syncModals`).
+    modals: std.ArrayList([2]u32) = .empty,
+    /// The `window` elements that opened (handle, gen), in mount order: each told its opening
+    /// state (`openWindows`).
+    opened: std.ArrayList([2]u32) = .empty,
+    /// The windows in the order they came to the front (handle, gen): the last one that is
+    /// still mounted and visible is the key window (MS-W2, Windows.swift `raised`).
+    raised: std.ArrayList([2]u32) = .empty,
+    /// A `window` was mounted: the app ends when the last one goes (`syncWindows`).
+    had_windows: bool = false,
+    /// The `sidebar` and `inspector` elements (handle, gen) and whether each is collapsed now:
+    /// its `opening` at the mount, then each toggle (MS-SP1, `syncPanes`).
+    pane_states: std.ArrayList(PaneState) = .empty,
+    /// The close guard and the quit (MS-L1, lifecycle.zig): the host's sheet "Discard unsaved
+    /// changes?" while it is open, the windows the quit under way asked, and the quit's state.
+    question: ?Question = null,
+    /// The outcome of the last close request (`expect-held`): the window stays (an event, or
+    /// the sheet that is open or was canceled), or it closed.
+    close_held: bool = false,
+    quit_marks: std.ArrayList(QuitMark) = .empty,
+    /// The windows (handle, gen) that the user closed while the app stayed.
+    closed: std.ArrayList([2]u32) = .empty,
+    quit: QuitState = .none,
+    /// The quit under way waits for a dialog or sheet of the window it asked (`resumeQuit`).
+    quit_waits: bool = false,
+    /// The app ends when the `on_quit: Finish` work is done (`endApp`).
+    quit_finishing: bool = false,
     /// The pointers that are down (EV7, Pointer.swift `held`), the element that holds the pointer
     /// lock (handle, gen), and the variants of the two engine mutants (`BOINK_LINUX_MUTANT`:
     /// `click-before-action`, `capture-ignored`; scripts/spec-macos.sh).
@@ -688,6 +901,31 @@ const Sink = struct {
     /// `BOINK_LINUX_MUTANT=lazy-rows` (M11, scripts/spec-macos.sh): the table's row count of a lazy
     /// list is the rows mounted, not `len` (Lists.swift `numberOfRows`); `expect-rows` must fail.
     mutant_lazy_rows: bool = false,
+    /// `BOINK_LINUX_MUTANT=preedit-input` (MC-S9, scripts/spec-macos.sh): a preedit sends `input`
+    /// with the field's text, as `controlTextDidChange` did before the input method rule.
+    mutant_preedit_input: bool = false,
+    /// `BOINK_LINUX_MUTANT=menu-keys` (MS-M2, scripts/spec-macos.sh): a key that no `shortcut`
+    /// takes runs no menu item; keys.scm of examples/macos/menus must fail.
+    mutant_menu_keys: bool = false,
+    /// `BOINK_LINUX_MUTANT=sort-column` (MC-S18, scripts/spec-macos.sh): a header click reports
+    /// the column after the one clicked; sort.scm of examples/macos/table must fail.
+    mutant_sort_column: bool = false,
+    /// `BOINK_LINUX_MUTANT=places-unsorted` (MC-S19, scripts/spec-macos.sh): `selectionchange`
+    /// gives the places from the last; select.scm of examples/macos/table must fail.
+    mutant_places: bool = false,
+    /// The list of the last row click, `dblclick` or `select-rows` (handle, gen): a Return goes
+    /// to its table while no text field has the focus (MC-S19, `ListTable.keyDown`).
+    key_list: [2]u32 = .{ NONE, 0 },
+    /// The texts of the recovery sheets that are up, in order (MC-S10, `dropLostText`).
+    lost_texts: std.ArrayList([]u8) = .empty,
+    /// The text that the focused `token-field` or `editable-text` holds and the app has not
+    /// heard (MC-S11).
+    edit: ?FieldEdit = null,
+    /// The selection the user made in a field with the step `host "select"` (MC-S11).
+    selection: ?UserSelection = null,
+    /// `BOINK_LINUX_MUTANT=lost-silent` (MC-S10, scripts/spec-macos.sh): the REMOVE of a
+    /// composing field drops the text with no recovery sheet.
+    mutant_lost_silent: bool = false,
     /// The table of each `list` (Lists.swift `ListBox`), by the list's handle, and the AppKit
     /// table calls and diagnostics counted since the last action (`ak`, by `AK`).
     tables: std.AutoHashMapUnmanaged(u32, Table) = .empty,
@@ -718,7 +956,12 @@ const Sink = struct {
             s.mutant_focus_last = std.mem.eql(u8, m, "focus-last");
             s.mutant_blur = std.mem.eql(u8, m, "blur-silent");
             s.mutant_lazy_rows = std.mem.eql(u8, m, "lazy-rows");
+            s.mutant_preedit_input = std.mem.eql(u8, m, "preedit-input");
+            s.mutant_lost_silent = std.mem.eql(u8, m, "lost-silent");
             s.mutant_play_reduce = std.mem.eql(u8, m, "play-reduce");
+            s.mutant_menu_keys = std.mem.eql(u8, m, "menu-keys");
+            s.mutant_sort_column = std.mem.eql(u8, m, "sort-column");
+            s.mutant_places = std.mem.eql(u8, m, "places-unsorted");
         }
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
@@ -804,9 +1047,18 @@ const Sink = struct {
         while (k < o.len) k = s.apply(arena, o, k);
         s.endTitles();
         boink_engine_ops_clear();
+        syncModals(s);
+        syncWindows(s);
+        syncPanes(s);
+        syncToolbars(s);
+        syncStatusItems(s);
+        s.announceLiveTexts();
         // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
         // (each is a turn of its own, with its own sync).
         defer s.reportMedia();
+        defer s.reportRegions();
+        defer s.deliverClicks();
+        defer s.deliverOpens();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -823,20 +1075,49 @@ const Sink = struct {
         }
     }
 
-    /// Tell each `media` subscription its feature's value when it differs from what it was told
-    /// last (the first time always): `dark` or `light`, `background` or `active`. A subscription whose block is gone is dropped.
+    /// Record `announce MODE "TEXT"` for each live text that the batch changed.
+    fn announceLiveTexts(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.live_texts.items.len) {
+            const live = &s.live_texts.items[i];
+            const gone = s.nodes.items[live.node] == null or s.node(live.node).gen != live.gen;
+            if (gone) {
+                if (live.said) |said| gpa.free(said);
+                _ = s.live_texts.swapRemove(i);
+                continue;
+            }
+            i += 1;
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(gpa);
+            s.textInto(live.node, &text);
+            const said = live.said orelse {
+                live.said = gpa.dupe(u8, text.items) catch oom();
+                continue;
+            };
+            if (std.mem.eql(u8, said, text.items)) continue;
+            gpa.free(said);
+            live.said = gpa.dupe(u8, text.items) catch oom();
+            const mode = attrOf(s.node(live.node), "aria-live") orelse continue;
+            if (text.items.len == 0 or std.mem.eql(u8, mode, "off")) continue;
+            const line = std.fmt.allocPrint(gpa, "announce {s} \"{s}\"", .{ mode, text.items }) catch oom();
+            defer gpa.free(line);
+            spec_host.record(line);
+        }
+    }
+
+    /// Tell each `media` subscription its feature's keyword when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
     fn reportMedia(s: *Sink) void {
         var i: usize = 0;
         while (i < s.medias.items.len) {
             const m = s.medias.items[i];
-            const now = if (m.app_state) s.background else s.dark;
-            if (m.last != null and m.last.? == now) {
+            const now = mediaWord(s, m.feature);
+            if (m.last != null and std.mem.eql(u8, m.last.?, now)) {
                 i += 1;
                 continue;
             }
             s.medias.items[i].last = now;
-            const data: []const u8 = if (m.app_state) (if (now) "background" else "active") else if (now) "dark" else "light";
-            if (boink_engine_fire(m.block, m.index, data.ptr, data.len) != 0) {
+            if (boink_engine_fire(m.block, m.index, now.ptr, now.len) != 0) {
                 s.calls += boink_engine_test_calls();
                 // The turn's sync may have changed the list: start again (reports are idempotent).
                 s.sync();
@@ -844,6 +1125,70 @@ const Sink = struct {
             } else {
                 _ = s.medias.orderedRemove(i);
             }
+        }
+    }
+
+    /// Tell each `<boink:region>` subscription the region when it differs from what it was told
+    /// last (the first time always). A subscription whose block is gone is dropped.
+    fn reportRegions(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.regions.items.len) {
+            const r = s.regions.items[i];
+            var len: usize = 0;
+            const wire = boink_engine_test_region_wire(&len);
+            if (r.told == wire) {
+                i += 1;
+                continue;
+            }
+            s.regions.items[i].told = wire;
+            if (boink_engine_fire(r.block, r.index, wire, len) != 0) {
+                s.calls += boink_engine_test_calls();
+                // As `reportMedia`: the turn's sync may have changed the list.
+                s.sync();
+                i = 0;
+            } else {
+                _ = s.regions.orderedRemove(i);
+            }
+        }
+    }
+
+    /// Give each kept click to each `notification` subscription; with none mounted, keep them.
+    fn deliverClicks(s: *Sink) void {
+        while (s.clicks.items.len > 0 and s.click_subs.items.len > 0) {
+            // Taken off first: the turn's sync comes back here.
+            const data = s.clicks.orderedRemove(0);
+            defer gpa.free(data);
+            var i: usize = 0;
+            while (i < s.click_subs.items.len) : (i += 1) {
+                const sub = s.click_subs.items[i];
+                if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) continue;
+                s.calls += boink_engine_test_calls();
+                s.sync();
+            }
+        }
+    }
+
+    /// Give the kept opened files to each `open` subscription; with none mounted, keep them.
+    fn deliverOpens(s: *Sink) void {
+        if (s.open_subs.items.len == 0 or (s.kept_opens.items.len == 0 and s.refused_opens == 0)) return;
+        // Taken off first: the turn's sync comes back here.
+        var names = s.kept_opens;
+        s.kept_opens = .empty;
+        defer {
+            for (names.items) |n| gpa.free(n);
+            names.deinit(gpa);
+        }
+        const refused = s.refused_opens;
+        s.refused_opens = 0;
+        var payload: std.ArrayList(u8) = .empty;
+        defer payload.deinit(gpa);
+        fileLines(&payload, names.items, refused);
+        var i: usize = 0;
+        while (i < s.open_subs.items.len) : (i += 1) {
+            const sub = s.open_subs.items[i];
+            if (boink_engine_fire(sub.block, sub.index, payload.items.ptr, payload.items.len) == 0) continue;
+            s.calls += boink_engine_test_calls();
+            s.sync();
         }
     }
 
@@ -901,6 +1246,7 @@ const Sink = struct {
                 const t = s.tmpls.items[op.a] orelse std.debug.panic("sink: CLONE of template {d} before its TEMPLATE", .{op.a});
                 if (op.block == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
                 for (t.protos, 0..) |p, pi| {
+                    if (p.kind == ops.PROTO_ELEMENT and engine.grants.elementRefused(p.name)) refuseElement(p.name);
                     const attrs = gpa.dupe(PAttr, p.attrs) catch oom();
                     const set = gpa.alloc(bool, attrs.len) catch oom();
                     for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
@@ -911,7 +1257,10 @@ const Sink = struct {
                     if (s.anim_on and p.kind == ops.PROTO_ELEMENT and attrOf(s.node(h), "data-boink-play") != null)
                         s.made_loops.append(gpa, .{ h, s.node(h).gen }) catch oom();
                     if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
-                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "list")) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "text")) for (attrs) |a| {
+                        if (std.mem.eql(u8, a.name, "aria-live")) s.live_texts.append(gpa, .{ .node = h, .gen = s.node(h).gen }) catch oom();
+                    };
+                    if (p.kind == ops.PROTO_ELEMENT and isTableName(p.name)) s.tables.put(gpa, h, .{ .bulk = true }) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
                         s.tableInserted(h);
@@ -928,7 +1277,16 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.attrs[op.b].value = S.s2(arena, op);
                 n.set[op.b] = true;
+                // A write of `selection` replaces the user's (Selection.swift `applySelection`).
+                if (s.selection) |sel| if (sel.field[0] == op.a and std.mem.eql(u8, n.attrs[op.b].name, "selection")) {
+                    s.selection = null;
+                };
                 if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
+                // MC-S19: the list shows a row's new `selected` at the batch's end (Tables.swift
+                // `rowSelectedTouched`); an outline reads its rows again (MC-S21, `outlineRowTouched`).
+                if (std.mem.eql(u8, n.name, "row") and n.parent != NONE and isRowStateAttr(s.node(n.parent).name, n.attrs[op.b].name)) {
+                    if (s.tables.getPtr(n.parent)) |t| t.dirty = true;
+                }
             },
             ops.BOOL => {
                 const n = s.node(op.a);
@@ -938,8 +1296,21 @@ const Sink = struct {
             ops.SUB => {
                 s.subs += 1;
                 const kind = S.s1(arena, op);
-                if (std.mem.eql(u8, kind, "media")) {
-                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .app_state = std.mem.startsWith(u8, S.s2(arena, op), "app-state\n") }) catch oom();
+                if (std.mem.eql(u8, kind, "boink:core.Region")) {
+                    s.regions.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "media")) {
+                    s.medias.append(gpa, .{ .block = op.block, .index = op.c, .feature = mediaFeature(S.s2(arena, op)) }) catch oom();
+                } else if (std.mem.eql(u8, kind, "notification")) {
+                    s.click_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "window")) {
+                    // The only event is `reopen` (the schema checks).
+                    s.reopen_subs.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "paste") or std.mem.eql(u8, kind, "open")) {
+                    const paste = std.mem.eql(u8, kind, "paste");
+                    const element = if (paste) "boink:paste" else "boink:open";
+                    if (engine.grants.elementRefused(element)) refuseElement(element);
+                    const list = if (paste) &s.paste_subs else &s.open_subs;
+                    list.append(gpa, .{ .block = op.block, .index = op.c }) catch oom();
                 } else if (std.mem.eql(u8, kind, "title")) {
                     const t: TitleSub = .{ .block = op.block, .index = op.c, .text = gpa.dupe(u8, S.s2(arena, op)) catch oom() };
                     if (s.title_gone) |i| {
@@ -973,6 +1344,24 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.regions.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.regions.orderedRemove(i);
+                    break;
+                };
+                for ([_]*std.ArrayList(FileSub){ &s.paste_subs, &s.open_subs }) |list| {
+                    for (list.items, 0..) |f, i| if (f.block == op.block and f.index == op.c) {
+                        _ = list.orderedRemove(i);
+                        break;
+                    };
+                }
+                for (s.click_subs.items, 0..) |c, i| if (c.block == op.block and c.index == op.c) {
+                    _ = s.click_subs.orderedRemove(i);
+                    break;
+                };
+                for (s.reopen_subs.items, 0..) |r, i| if (r.block == op.block and r.index == op.c) {
+                    _ = s.reopen_subs.orderedRemove(i);
+                    break;
+                };
                 for (s.medias.items, 0..) |m, i| if (m.block == op.block and m.index == op.c) {
                     _ = s.medias.orderedRemove(i);
                     break;
@@ -1030,6 +1419,7 @@ const Sink = struct {
             },
             ops.REMOVE => {
                 const from = s.node(op.a).parent;
+                dropLostText(s, op.a, op.b);
                 const at = s.rowIndexes(from, op.a, op.b);
                 defer gpa.free(at);
                 const range = s.takeRange(op.a, op.b);
@@ -1051,6 +1441,7 @@ const Sink = struct {
                 var it = std.mem.tokenizeScalar(u8, arena[op.s1_off..][0..op.s1_len], ' ');
                 for (&f) |*x| x.* = std.fmt.parseInt(i64, it.next() orelse "0", 10) catch std.debug.panic("sink: a LAZY record with a bad number", .{});
                 const list = s.node(op.c).parent;
+                if (!isLazyTableName(s.node(list).name)) std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 const t = s.tables.getPtr(list) orelse std.debug.panic("sink: a LAZY record whose anchor {d} is not in a list", .{op.c});
                 t.lazy = .{
                     .block = op.block,
@@ -1194,7 +1585,7 @@ const Sink = struct {
         defer gpa.free(kids);
         var started = false;
         var on = false;
-        const table = std.mem.eql(u8, s.node(p).name, "list");
+        const table = isTableName(s.node(p).name);
         for (kids) |h| {
             if (h == first) on = true;
             // A table row plays no layer: the table fades it (Anim.swift).
@@ -1209,6 +1600,9 @@ const Sink = struct {
     fn tableRow(s: *Sink, op: AnimOp, h: u32, list: u32, base: u32) void {
         const n = s.node(h);
         if (n.kind != ops.PROTO_ELEMENT) return;
+        // An outline row and a tile have no intro and no outro (Anim.swift): the outline and the
+        // tiles load their rows again.
+        if (!std.mem.eql(u8, s.node(list).name, "list")) return;
         const t = s.tables.getPtr(list) orelse return;
         const own = n.base == base;
         switch (op) {
@@ -1263,7 +1657,7 @@ const Sink = struct {
         for (s.node(list).kids.items) |k| {
             if (k == first) on = true;
             if (on) out.append(gpa, at) catch oom();
-            at += 1;
+            if (!isColumn(s.node(k))) at += 1;
             if (k == last) break;
         }
         return out.toOwnedSlice(gpa) catch oom();
@@ -1278,6 +1672,8 @@ const Sink = struct {
 
     /// `ListBox.inserted`: row `h` went into its parent.
     fn tableInserted(s: *Sink, h: u32) void {
+        // A column is no row: the table's header changes (Tables.swift `syncColumns`).
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(s.node(h).parent) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1288,6 +1684,7 @@ const Sink = struct {
 
     /// `ListBox.removed`: row `h`, which was table row `row` of `list`, went.
     fn tableRemoved(s: *Sink, list: u32, h: u32, row: u64) void {
+        if (isColumn(s.node(h))) return;
         const t = s.tables.getPtr(list) orelse return;
         if (!t.realized) return;
         t.dirty = true;
@@ -1372,6 +1769,7 @@ const Sink = struct {
             }
             const t = s.tables.getPtr(l).?;
             t.dirty = false;
+            if (std.mem.eql(u8, s.node(l).name, "outline")) checkOutline(s, l);
             if (t.bulk and !t.windowed and t.lazy != null) t.windowed = true;
             if (t.bulk) {
                 t.queue.clearRetainingCapacity();
@@ -1396,11 +1794,44 @@ const Sink = struct {
             } else if (t.bulk) {
                 s.tick(.reload);
             }
+            const is_outline = std.mem.eql(u8, s.node(l).name, "outline");
+            if (is_outline) placeHeld(s, l, t);
+            s.showSelected(l, t);
+            if (is_outline) holdSelected(s, l, t);
             t.realized = true;
             t.bulk = false;
             t.changes = 0;
             t.fade_in.clearRetainingCapacity();
             t.faded_out.clearRetainingCapacity();
+        }
+    }
+
+    /// `ListBox.showSelected`: each mounted row with a `selected` attribute is selected or not as
+    /// it says; every other place keeps the table's selection. `none` selects nothing; `single`
+    /// keeps one place, the first the app selects.
+    fn showSelected(s: *Sink, l: u32, t: *Table) void {
+        const mode = selectionMode(s.node(l));
+        if (mode == .none) {
+            t.selected.clearRetainingCapacity();
+            return;
+        }
+        var mounted: std.ArrayList([2]u32) = .empty;
+        defer mounted.deinit(gpa);
+        mountedPlaces(s, l, &mounted);
+        var chosen: ?u32 = null;
+        for (mounted.items) |m| {
+            const said = Sink.attrOf(s.node(m[0]), "selected") orelse continue;
+            if (std.mem.eql(u8, said, "true")) {
+                placePut(&t.selected, m[1]);
+                if (chosen == null) chosen = m[1];
+            } else {
+                placeDrop(&t.selected, m[1]);
+            }
+        }
+        if (mode == .single and t.selected.items.len > 1) {
+            const one = chosen orelse t.selected.items[0];
+            t.selected.clearRetainingCapacity();
+            t.selected.append(gpa, one) catch oom();
         }
     }
 
@@ -1479,7 +1910,7 @@ const Sink = struct {
         defer mounted.deinit(gpa);
         for (s.node(l).kids.items) |h| {
             const n = s.node(h);
-            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (!isTableRow(n)) continue;
             if (!n.leaving) {
                 mounted.append(gpa, h) catch oom();
                 continue;
@@ -1779,6 +2210,12 @@ const Sink = struct {
             const f = s.frames.get(h) orelse return "";
             return if (f.gen == n.gen) f.forms else "";
         }
+        return s.drawScene(n);
+    }
+
+    /// The forms of surface node `n` with the sources as they are now.
+    fn drawScene(s: *Sink, n: *const Node) []u8 {
+        s.sources.audio_level = boink_engine_test_audio_level();
         return scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources);
     }
 
@@ -1791,7 +2228,7 @@ const Sink = struct {
         for (list.items) |h| {
             const n = s.node(h);
             if (!displayPaced(n)) continue;
-            s.frames.put(gpa, h, .{ .gen = n.gen, .forms = scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources) }) catch oom();
+            s.frames.put(gpa, h, .{ .gen = n.gen, .forms = s.drawScene(n) }) catch oom();
         }
     }
 
@@ -1933,8 +2370,11 @@ const Sink = struct {
             }
             return;
         }
+        // A menu's items are not text of the view around it (MS-M2), nor a toolbar's (MS-TB1).
+        if (n.kind == ops.PROTO_ELEMENT and (holdsMenu(n.name) or std.mem.eql(u8, n.name, "toolbar"))) return;
         gap.* = true;
-        for (n.kids.items) |k| s.textWalk(k, out, gap);
+        // Nor are a dialog's and a sheet's (MS-D1), nor a popover's (MS-P1).
+        for (n.kids.items) |k| if (!isModal(s.node(k)) and !isPopover(s.node(k))) s.textWalk(k, out, gap);
         gap.* = true;
     }
 
@@ -1958,12 +2398,29 @@ const Sink = struct {
     fn nameOf(s: *Sink, h: u32) []const u8 {
         const n = s.node(h);
         if (ariaLabel(n)) |name| return name;
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if (std.mem.eql(u8, n.name, "window")) return attrOf(n, "title") orelse "";
+        if (std.mem.eql(u8, n.name, "dialog")) return attrOf(n, "title") orelse "";
+        // A popover has no name but its `aria-label`.
+        if (isPopover(n)) return "";
+        // A menu's name is its title, a standard menu's the menu's (NSMenu `title`).
+        if (holdsMenu(n.name)) return menuTitle(n);
+        // An element with a title that holds others is named by the title, not by their text.
+        if (isTitled(n.name)) if (attrOf(n, "title")) |title| return title;
         var out: std.ArrayList(u8) = .empty;
         s.textInto(h, &out);
         if (out.items.len > 0) return out.items;
         if (attrOf(n, "title")) |title| return title;
         if (std.mem.eql(u8, n.name, "image")) return attrOf(n, "symbol") orelse "";
         return "";
+    }
+
+    /// The window's title (Applier.swift): the main window's `title` (the first `window` in
+    /// mount order), else the text of the last mounted `<boink:title>`, else empty.
+    fn windowTitle(s: *Sink) []const u8 {
+        const first = mainWindow(s);
+        if (first != 0) if (attrOf(s.node(first), "title")) |title| return title;
+        return if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
     }
 
     fn findAll(s: *Sink, h: u32, tag: []const u8, text: ?[]const u8, out: *std.ArrayList(u32)) void {
@@ -1976,6 +2433,8 @@ const Sink = struct {
     /// The first element at or under `h`, in the tree's order, that takes the focus; NONE.
     fn firstFocusable(s: *Sink, h: u32) u32 {
         const n = s.node(h);
+        // A toolbar's search field is not in the window's key view loop (MS-TB1).
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "toolbar")) return NONE;
         if (h != 0 and takesFocus(n)) return h;
         for (n.kids.items) |k| {
             const f = s.firstFocusable(k);
@@ -2082,6 +2541,13 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, tag, text, &found);
+    var k_shown: usize = 0;
+    for (found.items) |h| {
+        if (inWaitingModal(s, h)) continue;
+        found.items[k_shown] = h;
+        k_shown += 1;
+    }
+    found.shrinkRetainingCapacity(k_shown);
     if (nth) |k| {
         if (k >= found.items.len) {
             print("FAIL: {s} @{d}: {d} found\n", .{ tag, k, found.items.len });
@@ -2202,21 +2668,373 @@ fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
 /// with no Command and no Control key is left to a text field or text area that has the
 /// focus (the text-entry rule, Shortcuts.swift `hearKey`).
 fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    // The keys of a composition are the input method's (Shortcuts.swift `composingKeys`).
+    if (liveComposition(s) != null) return;
+    if (try editKey(s, word)) return;
     // Escape ends the pointer lock (the key monitor of Shortcuts.swift `hear`).
     if (s.locked[0] != NONE and std.mem.eql(u8, word, "escape")) return endLock(s);
+    if (std.mem.eql(u8, word, "escape") and try closePopoverAsked(s)) return;
+    const front = frontModal(s);
+    if (front != NONE and try modalKey(s, front, word)) return;
+    // A focused field behind a dialog or sheet is not the key window's.
     if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
-        alive(s, s.focus)) return;
+        alive(s, s.focus) and !isBlocked(s, s.focus[0])) return;
     var found: std.ArrayList(u32) = .empty;
     defer found.deinit(gpa);
     s.findAll(0, "shortcut", null, &found);
+    // A `shortcut` that lists the word takes it, with or without a handler (Shortcuts.swift).
+    var taken = false;
     for (found.items) |h| {
+        // A `shortcut` in a window applies while that window is the key window (MS-W2).
+        if (isBlocked(s, h) or !inKeyWindow(s, h)) continue;
         const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
         var it = std.mem.tokenizeScalar(u8, keys, ' ');
         const listed = while (it.next()) |k| {
             if (std.mem.eql(u8, k, word)) break true;
         } else false;
+        taken = taken or listed;
         if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
     }
+    // Return goes to the table of the last row click after the key monitor (MC-S19), and Right
+    // and Left to an outline (MC-S21).
+    if (!taken and std.mem.eql(u8, word, "return") and try activateSelected(s)) return;
+    if (!taken and (std.mem.eql(u8, word, "right") or std.mem.eql(u8, word, "left")) and try outlineKey(s, std.mem.eql(u8, word, "right"))) return;
+    // AppKit gives the key to the menu bar after the key monitor (MS-M2).
+    if (!taken and !s.mutant_menu_keys) try menuKey(s, word);
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs and sheets (MS-D1, design 0010 mac-shell 3.8), the model of Dialogs.swift: the
+// ones on one window wait in mount order, one up at a time, and what is behind it waits.
+// ---------------------------------------------------------------------------
+
+fn isModal(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and (std.mem.eql(u8, n.name, "dialog") or std.mem.eql(u8, n.name, "sheet"));
+}
+
+/// Where the elements outside every window, dialog and sheet are: the main window.
+fn mainSurface(s: *Sink) u32 {
+    return mainWindow(s);
+}
+
+/// The window, dialog or sheet that `h` is in.
+fn surfaceOf(s: *Sink, h: u32) u32 {
+    var cur = s.node(h).parent;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) {
+        const n = s.node(cur);
+        if (isModal(n) or std.mem.eql(u8, n.name, "window")) return cur;
+    }
+    return mainSurface(s);
+}
+
+/// The first mounted dialog or sheet on `surface`, or NONE.
+fn headModal(s: *Sink, surface: u32) u32 {
+    for (s.modals.items) |m| if (alive(s, m) and surfaceOf(s, m[0]) == surface) return m[0];
+    return NONE;
+}
+
+/// Whether the dialog or sheet `h` is the one up on its window, and so is a sheet that holds it.
+fn isFront(s: *Sink, h: u32) bool {
+    const under = surfaceOf(s, h);
+    if (headModal(s, under) != h) return false;
+    return !isModal(s.node(under)) or isFront(s, under);
+}
+
+/// Whether a locator cannot see `h`: it is, or is in, a dialog or sheet that waits.
+fn inWaitingModal(s: *Sink, h: u32) bool {
+    var cur = h;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) if (isWaitingModal(s, cur)) return true;
+    return false;
+}
+
+fn isWaitingModal(s: *Sink, h: u32) bool {
+    return h != 0 and isModal(s.node(h)) and !isFront(s, h);
+}
+
+/// Whether `h` is behind a dialog or sheet.
+fn isBlocked(s: *Sink, h: u32) bool {
+    return s.modals.items.len > 0 and headModal(s, surfaceOf(s, h)) != NONE;
+}
+
+/// The topmost dialog or sheet of the key window, or NONE.
+fn frontModal(s: *Sink) u32 {
+    var front: u32 = NONE;
+    var on = keyWindow(s);
+    while (headModal(s, on) != NONE) {
+        front = headModal(s, on);
+        on = front;
+    }
+    return front;
+}
+
+/// The batch's end: the dialogs and sheets that went leave the queue, the new ones join it in
+/// the tree's order, and a dialog that is up has 1 to 3 buttons.
+fn syncModals(s: *Sink) void {
+    var k: usize = 0;
+    while (k < s.modals.items.len) {
+        if (alive(s, s.modals.items[k])) k += 1 else _ = s.modals.orderedRemove(k);
+    }
+    joinModals(s, 0);
+    for (s.modals.items) |m| {
+        const n = s.node(m[0]);
+        if (!std.mem.eql(u8, n.name, "dialog") or !isFront(s, m[0])) continue;
+        var buttons: usize = 0;
+        for (n.kids.items) |kid| buttons += @intFromBool(std.mem.eql(u8, s.node(kid).name, "button"));
+        if (buttons >= 1 and buttons <= 3) continue;
+        var buf: [64]u8 = undefined;
+        const message = std.fmt.bufPrint(&buf, "a <dialog> has 1 to 3 buttons, this one has {d}", .{buttons}) catch unreachable;
+        boink_host_fatal(message.ptr, message.len);
+    }
+}
+
+fn joinModals(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (h != 0 and isModal(n)) {
+        const known = for (s.modals.items) |m| {
+            if (m[0] == h and m[1] == n.gen) break true;
+        } else false;
+        if (!known) s.modals.append(gpa, .{ h, n.gen }) catch oom();
+    }
+    for (n.kids.items) |kid| joinModals(s, kid);
+}
+
+fn isEnabled(n: *const Node) bool {
+    return !std.mem.eql(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+}
+
+/// The first enabled `button` with `role={Cancel}` in `h`, not in a dialog or sheet in it.
+fn cancelButton(s: *Sink, h: u32) u32 {
+    for (s.node(h).kids.items) |kid| {
+        const n = s.node(kid);
+        if (isModal(n)) continue;
+        if (std.mem.eql(u8, n.name, "button") and std.mem.eql(u8, Sink.attrOf(n, "role") orelse "", "cancel") and isEnabled(n)) return kid;
+        const found = cancelButton(s, kid);
+        if (found != NONE) return found;
+    }
+    return NONE;
+}
+
+/// A button pressed by a key: its `click` (a form's `submit` for a submit button).
+fn activateButton(s: *Sink, h: u32) Bad!void {
+    if (Sink.attrOf(s.node(h), "submit") != null) {
+        _ = try controlActs(s, h, .{});
+        return;
+    }
+    const wire = pointerWire(s, .{}, 1, 0, 1, 0, false);
+    defer gpa.free(wire);
+    var chain = pathOf(s, h);
+    defer chain.deinit(gpa);
+    _ = try bubble(s, chain.items, "click", wire, null);
+}
+
+/// A key while `front` is up (Dialogs.swift `modalKey`): true when it is taken.
+fn modalKey(s: *Sink, front: u32, word: []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    if (eq(u8, word, "escape") or eq(u8, word, "cmd+period")) {
+        const cancel = cancelButton(s, front);
+        if (cancel != NONE) try activateButton(s, cancel) else if (s.route(front, "close") != null) try send(s, front, "close", "close");
+        return true;
+    }
+    if (!eq(u8, word, "return") or !eq(u8, s.node(front).name, "dialog")) return false;
+    for (s.node(front).kids.items) |kid| {
+        if (!eq(u8, s.node(kid).name, "button")) continue;
+        if (isEnabled(s.node(kid))) try activateButton(s, kid);
+        return true;
+    }
+    return false;
+}
+
+// Popovers (MS-P1, design 0010 mac-shell 3.12). A `popover` is a node like any other: the
+// Swift host shows it in an NSPopover (Popovers.swift). Its content is no text of the element
+// around it, and Escape asks it to close.
+
+fn isPopover(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "popover");
+}
+
+/// Escape sends `close` to the last mounted popover that has `onclose`; true when one did. A
+/// popover behind a dialog or sheet, or in one that waits, is not asked.
+fn closePopoverAsked(s: *Sink) Bad!bool {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "popover", null, &found);
+    var i = found.items.len;
+    while (i > 0) {
+        i -= 1;
+        const h = found.items[i];
+        if (s.route(h, "close") == null or isBlocked(s, h) or inWaitingModal(s, h)) continue;
+        try send(s, h, "close", "close");
+        return true;
+    }
+    return false;
+}
+
+/// An action step needs an element that no dialog or sheet covers.
+fn checkNotBlocked(s: *Sink, h: u32) Bad!void {
+    if (isBlocked(s, h)) return failf("{s} waits behind a dialog or sheet", .{s.node(h).name});
+}
+
+// ---------------------------------------------------------------------------
+// Menus (MS-M2, design 0010 mac-shell 3.5). `menu-bar`, `menu`, `context-menu` and
+// `menu-button` hold `menu-item`s; the Swift host makes NSMenus of them (Menus.swift). Here
+// the steps `menu`, `context-menu` and `menu-button` choose an item by its path of titles,
+// and a key that no `shortcut` takes runs the enabled menu-bar item with those keys.
+// ---------------------------------------------------------------------------
+
+/// The elements that hold menu items: their items are no text of a view.
+fn holdsMenu(tag: []const u8) bool {
+    for ([_][]const u8{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }) |t| if (std.mem.eql(u8, tag, t)) return true;
+    return false;
+}
+
+/// The title of a `menu`: its `title`, else the title of the standard menu of its `slot`
+/// (`App` for the app menu, whose real title is the app's name).
+fn menuTitle(n: *const Node) []const u8 {
+    if (Sink.attrOf(n, "title")) |title| return title;
+    const slot = Sink.attrOf(n, "slot") orelse return "";
+    const titles = [_][2][]const u8{ .{ "app", "App" }, .{ "file", "File" }, .{ "edit", "Edit" }, .{ "view", "View" }, .{ "window", "Window" }, .{ "help", "Help" } };
+    for (titles) |t| if (std.mem.eql(u8, t[0], slot)) return t[1];
+    return "";
+}
+
+fn isEditStandard(word: []const u8) bool {
+    for ([_][]const u8{ "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }) |w| if (std.mem.eql(u8, word, w)) return true;
+    return false;
+}
+
+/// A menu item AppKit lets the user choose: not `enabled=false`, and with an action (an
+/// `onclick` or a `standard` command); an item with neither is grey, as an NSMenuItem with
+/// no action.
+fn menuItemEnabled(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    // Behind a dialog or sheet only the edit commands run (Menus.swift).
+    if (isBlocked(s, h) and !isEditStandard(Sink.attrOf(n, "standard") orelse "")) return false;
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return false;
+    return s.route(h, "click") != null or Sink.attrOf(n, "standard") != null;
+}
+
+/// The menu item at the end of `path` in the menus of `holders`: menu titles, then the
+/// item's title. Each menu with a title of the path is searched, so the menus of one slot
+/// and of several menu bars merge, as in the bar.
+fn menuItemAt(s: *Sink, holders: []const u32, path: []const []const u8) Bad!u32 {
+    var level: std.ArrayList(u32) = .empty;
+    defer level.deinit(gpa);
+    level.appendSlice(gpa, holders) catch oom();
+    for (path, 0..) |title, k| {
+        const is_item = k + 1 == path.len;
+        var next: std.ArrayList(u32) = .empty;
+        for (level.items) |h| for (s.node(h).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind != ops.PROTO_ELEMENT) continue;
+            if (is_item and std.mem.eql(u8, n.name, "menu-item") and std.mem.eql(u8, s.nameOf(kid), title)) {
+                next.deinit(gpa);
+                return kid;
+            }
+            if (!is_item and std.mem.eql(u8, n.name, "menu") and std.mem.eql(u8, menuTitle(n), title)) next.append(gpa, kid) catch oom();
+        };
+        if (is_item or next.items.len == 0) {
+            next.deinit(gpa);
+            return failf("no {s} \"{s}\" in the menu", .{ if (is_item) "item" else "submenu", title });
+        }
+        level.deinit(gpa);
+        level = next;
+    }
+    return error.BadStep;
+}
+
+/// The user chooses the menu item `h`: it sends `click`. A disabled item cannot be chosen. A
+/// `standard` item with no `onclick` does the host's command, which this host does not have.
+fn chooseMenuItem(s: *Sink, h: u32) Bad!void {
+    if (!menuItemEnabled(s, h)) return failf("the menu item \"{s}\" is disabled", .{s.nameOf(h)});
+    if (s.route(h, "click") == null) return;
+    return send(s, h, "click", "");
+}
+
+/// The `menu-bar` elements that the menu bar shows: those outside every window and those of
+/// the key window (MS-M3).
+fn keyBars(s: *Sink, bars: *std.ArrayList(u32)) void {
+    s.findAll(0, "menu-bar", null, bars);
+    var k: usize = 0;
+    while (k < bars.items.len) {
+        if (inKeyWindow(s, bars.items[k])) k += 1 else _ = bars.orderedRemove(k);
+    }
+}
+
+/// `menu "TITLE"... "ITEM"`: an item of the menu bar, chosen.
+fn chooseInBar(s: *Sink, path: []const []const u8) Bad!void {
+    // Edit > Find... is the host's own item, there while a toolbar has a search field.
+    if (path.len == 2 and std.mem.eql(u8, path[0], "Edit") and std.mem.eql(u8, path[1], "Find...")) return findInToolbar(s);
+    // View > Show Sidebar and the other pane items are the host's, there while the key window
+    // has the pane (MS-SP1).
+    if (try togglePaneInBar(s, path)) return;
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    keyBars(s, &bars);
+    return chooseMenuItem(s, try menuItemAt(s, bars.items, path));
+}
+
+/// `context-menu LOC "ITEM"...`: the innermost context menu at `h` (a `context-menu` child of
+/// `h` or of an element above it, as `NSView.menu` of the nearest view that has one).
+fn chooseInContextMenu(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    var at = h;
+    while (at != NONE) : (at = s.node(at).parent) {
+        for (s.node(at).kids.items) |kid| {
+            const n = s.node(kid);
+            if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "context-menu"))
+                return chooseMenuItem(s, try menuItemAt(s, &.{kid}, path));
+        }
+        if (at == 0) break;
+    }
+    return failf("no context menu at {s} or above it", .{s.node(h).name});
+}
+
+/// `menu-button LOC "ITEM"...`: the pull-down menu of the menu button `h`.
+fn chooseInMenuButton(s: *Sink, h: u32, path: []const []const u8) Bad!void {
+    const n = s.node(h);
+    if (!std.mem.eql(u8, n.name, "menu-button") and !std.mem.eql(u8, n.name, "toolbar-menu")) return failf("{s} is not a menu button", .{n.name});
+    if (Sink.attrOf(n, "enabled")) |e| if (std.mem.eql(u8, e, "false")) return failf("the menu button \"{s}\" is disabled", .{s.nameOf(h)});
+    return chooseMenuItem(s, try menuItemAt(s, &.{h}, path));
+}
+
+/// A key that no `shortcut` took: the first enabled menu item of a menu bar whose `keys` is
+/// the word runs (NSMenu key equivalents). A disabled one takes the key and does nothing.
+fn menuKey(s: *Sink, word: []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    keyBars(s, &bars);
+    var items: std.ArrayList(u32) = .empty;
+    defer items.deinit(gpa);
+    for (bars.items) |b| s.findAll(b, "menu-item", null, &items);
+    for (items.items) |h| {
+        const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
+        if (!std.mem.eql(u8, keys, word)) continue;
+        if (!menuItemEnabled(s, h)) return;
+        return chooseMenuItem(s, h);
+    }
+}
+
+/// The state of a menu-bar item for `expect-menu-item`: `enabled` or `disabled`, `checked` or
+/// `unchecked`.
+fn expectMenuItem(s: *Sink, state: []const u8, path: []const []const u8) Bad!void {
+    var bars: std.ArrayList(u32) = .empty;
+    defer bars.deinit(gpa);
+    keyBars(s, &bars);
+    const h = try menuItemAt(s, bars.items, path);
+    const eq = std.mem.eql;
+    const got: []const u8 = if (eq(u8, state, "enabled") or eq(u8, state, "disabled"))
+        (if (menuItemEnabled(s, h)) "enabled" else "disabled")
+    else if (eq(u8, state, "checked") or eq(u8, state, "unchecked"))
+        (if (checked(s.node(h))) "checked" else "unchecked")
+    else
+        return error.BadStep;
+    if (!eq(u8, got, state)) return failf("the item is {s}", .{got});
+}
+
+/// The quoted words of `w`, without their quotes; at least `min` of them.
+fn quotedPath(w: []const []const u8, min: usize, buf: [][]const u8) Bad![]const []const u8 {
+    if (w.len < min or w.len > buf.len) return error.BadStep;
+    for (0..w.len) |k| buf[k] = try text1(w, k);
+    return buf[0..w.len];
 }
 
 /// The element of `h` (handle, gen) is still mounted.
@@ -2391,7 +3209,8 @@ fn pathOf(s: *Sink, h: u32) std.ArrayList([2]u32) {
     while (cur != NONE and cur != 0) {
         const n = s.node(cur);
         out.append(gpa, .{ cur, n.gen }) catch oom();
-        cur = n.parent;
+        // A dialog or sheet is a window of its own.
+        cur = if (isModal(n)) NONE else n.parent;
     }
     return out;
 }
@@ -2440,6 +3259,29 @@ fn endLock(s: *Sink) Bad!void {
 }
 
 /// The calls the engine made in the turn that ended (`Ctx.release_pointer!`, `unlock_pointer!`).
+/// A `window` that opened in the last turn hears its opening state (`state`, else `normal`),
+/// one turn, as the Swift host sends it after the window's first layout (Windows.swift). It
+/// comes to the front, so it is the key window, unless it is hidden.
+fn openWindows(s: *Sink) Bad!void {
+    var k: usize = 0;
+    while (k < s.opened.items.len) {
+        if (alive(s, s.opened.items[k])) k += 1 else _ = s.opened.orderedRemove(k);
+    }
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    for (found.items) |h| {
+        const e = [2]u32{ h, s.node(h).gen };
+        const known = for (s.opened.items) |o| {
+            if (std.meta.eql(o, e)) break true;
+        } else false;
+        if (known) continue;
+        s.opened.append(gpa, e) catch oom();
+        if (isVisible(s, h)) raise(s, h);
+        if (s.route(h, "state") != null) try send(s, h, "state", Sink.attrOf(s.node(h), "state") orelse "normal");
+    }
+}
+
 fn afterTurn(s: *Sink) Bad!void {
     while (POINTER_N > 0) {
         const c = POINTER_CALLS[0];
@@ -2468,6 +3310,7 @@ fn afterTurn(s: *Sink) Bad!void {
         if (kind == 5) try focusBySelector(s, text[0..len]);
         if (kind == 6) scrollTo(s, text[0..len]);
     }
+    try openWindows(s);
 }
 
 /// The first lazy list at or in the first element `sel` matches (`#id`, else a tag name), or NONE.
@@ -2526,11 +3369,56 @@ fn scrollTo(s: *Sink, text: []const u8) void {
     s.rangeLazy(l, start, start + size);
 }
 
+/// A date, time or color picker: it tells of a new value with `change`, not `input`.
+fn isPicker(name: []const u8) bool {
+    for ([_][]const u8{ "date-picker", "time-picker", "color-picker" }) |p| if (std.mem.eql(u8, name, p)) return true;
+    return false;
+}
+
+/// The elements named by their `title`, not by the text of what they hold.
+fn isTitled(name: []const u8) bool {
+    for ([_][]const u8{ "group-box", "disclosure", "tab" }) |t| if (std.mem.eql(u8, name, t)) return true;
+    return false;
+}
+
+/// Whether what `h` holds is out of sight, so no locator finds it: a closed disclosure, a page of
+/// `<tabs>` that is not selected.
+fn hidesKids(s: *Sink, h: u32) bool {
+    const n = s.node(h);
+    if (std.mem.eql(u8, n.name, "tab")) return selectedTab(s, n.parent) != h;
+    return std.mem.eql(u8, n.name, "disclosure") and !std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true");
+}
+
+/// The tab of `tabs` that shows: the first whose title is the `value`, else the first one.
+fn selectedTab(s: *Sink, tabs: u32) u32 {
+    const value = Sink.attrOf(s.node(tabs), "value");
+    var first: u32 = NONE;
+    for (s.node(tabs).kids.items) |k| {
+        const kid = s.node(k);
+        if (!std.mem.eql(u8, kid.name, "tab")) continue;
+        if (first == NONE) first = k;
+        const title = Sink.attrOf(kid, "title") orelse "";
+        if (value) |v| if (std.mem.eql(u8, title, v)) return k;
+    }
+    return first;
+}
+
+/// The opposite of a disclosure's `open`: what a click on its triangle sends.
+fn toggled(n: *const Node) []const u8 {
+    return if (std.mem.eql(u8, Sink.attrOf(n, "open") orelse "false", "true")) "false" else "true";
+}
+
+/// A one-line text field, which `type`, `fill` and the caret steps edit.
+fn isTextField(name: []const u8) bool {
+    for ([_][]const u8{ "text-field", "search-field", "combo-box", "toolbar-search" }) |f| if (std.mem.eql(u8, name, f)) return true;
+    return false;
+}
+
 /// An element a focus request may reach: the controls that take the first responder.
 fn focusTarget(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
     const eq = std.mem.eql;
-    if (!(eq(u8, n.name, "text-field") or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider"))) return false;
+    if (!(isTextField(n.name) or eq(u8, n.name, "text-area") or eq(u8, n.name, "checkbox") or eq(u8, n.name, "dropdown") or eq(u8, n.name, "segmented") or eq(u8, n.name, "picker") or eq(u8, n.name, "slider") or eq(u8, n.name, "switch") or eq(u8, n.name, "stepper") or eq(u8, n.name, "radio") or isPicker(n.name))) return false;
     return !eq(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
 }
 
@@ -2539,7 +3427,7 @@ fn focusTarget(n: *const Node) bool {
 fn findBySelector(s: *Sink, h: u32, sel: []const u8, last: bool, found: *u32) void {
     if (found.* != NONE and !last) return;
     const n = s.node(h);
-    if (h != 0 and focusTarget(n)) {
+    if (h != 0 and (focusTarget(n) or isWindow(n))) {
         const hit = if (sel.len > 1 and sel[0] == '#')
             std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", sel[1..])
         else if (std.mem.eql(u8, sel, "[invalid]"))
@@ -2552,12 +3440,16 @@ fn findBySelector(s: *Sink, h: u32, sel: []const u8, last: bool, found: *u32) vo
 }
 
 /// `ctx.focus!(selector)` (`first\nSELECTOR` or `last\nSELECTOR`): the first or last matching
-/// element becomes the first responder (the Swift host's `focusBySelector`).
+/// element becomes the first responder (the Swift host's `focusBySelector`). Its window comes
+/// to the front and is the key window, unless it is hidden (MS-W2); a `window` matches too.
 fn focusBySelector(s: *Sink, text: []const u8) Bad!void {
     const nl = std.mem.indexOfScalar(u8, text, '\n') orelse return;
     var found: u32 = NONE;
     findBySelector(s, 0, text[nl + 1 ..], s.mutant_focus_last or std.mem.eql(u8, text[0..nl], "last"), &found);
-    if (found != NONE and !hasFocus(s, found)) try moveFocus(s, found);
+    if (found == NONE) return;
+    const w = windowOf(s, found);
+    if (w != NONE and !isHidden(s, w)) raise(s, w);
+    if (found != w and !hasFocus(s, found)) try moveFocus(s, found);
 }
 
 /// The pointer moves onto `h`: the hover chain, unless the pointer is captured or locked.
@@ -2612,7 +3504,7 @@ fn ptrDown(s: *Sink, h: u32, o: Ptr) Bad!u32 {
 }
 
 fn isControl(name: []const u8) bool {
-    for ([_][]const u8{ "button", "checkbox", "slider", "dropdown", "segmented", "picker", "file-button" }) |c| if (std.mem.eql(u8, name, c)) return true;
+    for ([_][]const u8{ "button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "picker", "file-button", "link", "disclosure", "date-picker", "time-picker", "color-picker" }) |c| if (std.mem.eql(u8, name, c)) return true;
     return false;
 }
 
@@ -2628,7 +3520,8 @@ fn commonAncestor(s: *Sink, a: [2]u32, b: u32) ?[2]u32 {
 }
 
 /// A control's own action at the release: a button's `click` (a form's `submit` for a submit
-/// button), a checkbox's `change` to the opposite of its state.
+/// button), a link's `click` and `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`, a disclosure's
+/// `toggle`.
 fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
     const n = s.node(h);
     if (std.mem.eql(u8, n.name, "button")) {
@@ -2642,8 +3535,30 @@ fn controlActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
         defer gpa.free(w);
         return @intFromBool(try fire(s, h, "click", w));
     }
-    if (std.mem.eql(u8, n.name, "checkbox")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
+    if (std.mem.eql(u8, n.name, "link")) return linkActs(s, h, o);
+    if (std.mem.eql(u8, n.name, "disclosure")) return @intFromBool(try fire(s, h, "toggle", toggled(n)));
+    if (std.mem.eql(u8, n.name, "radio")) return @intFromBool(try fire(s, h, "change", "true"));
+    if (std.mem.eql(u8, n.name, "checkbox") or std.mem.eql(u8, n.name, "switch")) return @intFromBool(try fire(s, h, "change", if (checked(n)) "false" else "true"));
     return 0;
+}
+
+/// A link's `click`, then its `href`: a path from `/` is a push of the route (Groups.swift
+/// `follow`). Another URL opens with the system, which this host has none of.
+fn linkActs(s: *Sink, h: u32, o: Ptr) Bad!u32 {
+    // The click handler can remove the link: the href is read first.
+    const href = gpa.dupe(u8, Sink.attrOf(s.node(h), "href") orelse "") catch oom();
+    defer gpa.free(href);
+    const w = pointerWire(s, o, 1, 0, if (o.clicks == 0) 1 else o.clicks, 0, false);
+    defer gpa.free(w);
+    var ran: u32 = @intFromBool(try fire(s, h, "click", w));
+    if (std.mem.startsWith(u8, href, "/") and !std.mem.startsWith(u8, href, "//")) {
+        boink_engine_nav_push(href.ptr, href.len);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        try afterTurn(s);
+        ran += 1;
+    } else if (href.len > 0) ran += 1;
+    return ran;
 }
 
 fn ptrUp(s: *Sink, h: u32, o: Ptr) Bad!u32 {
@@ -2773,7 +3688,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
 /// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
 fn focusField(s: *Sink, h: u32) Bad![]const u8 {
     const n = s.node(h);
-    if (!std.mem.eql(u8, n.name, "text-field")) {
+    if (!isTextField(n.name)) {
         print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
         return error.Failed;
     }
@@ -2794,7 +3709,7 @@ fn hasFocus(s: *Sink, h: u32) bool {
 /// a window's key view loop reaches without Full Keyboard Access).
 fn takesFocus(n: *const Node) bool {
     if (n.kind != ops.PROTO_ELEMENT) return false;
-    if (!std.mem.eql(u8, n.name, "text-field") and !std.mem.eql(u8, n.name, "text-area")) return false;
+    if (!isTextField(n.name) and !std.mem.eql(u8, n.name, "text-area") and !std.mem.eql(u8, n.name, "token-field")) return false;
     const enabled = Sink.attrOf(n, "enabled") orelse "true";
     return !std.mem.eql(u8, enabled, "false");
 }
@@ -2821,12 +3736,17 @@ fn windowedRow(s: *Sink, h: u32) u32 {
 /// engine keeps the focused row mounted (the `pin` of the schema's `window`).
 fn moveFocus(s: *Sink, to: u32) Bad!void {
     const old = s.focus;
+    // The field that loses the focus keeps the composed text (`controlTextDidEndEditing`).
+    if (old[0] != to) {
+        try endComposition(s, true);
+        try commitEdit(s);
+    }
     try moveFocusTo(s, to);
     // FM11: a text field or text area that stops being the first responder sends `blur`
     // (`controlTextDidEndEditing`, `textDidEndEditing`; Views.swift).
     if (!s.mutant_blur and old[0] != NONE and old[0] != to and alive(s, old) and s.route(old[0], "blur") != null) {
         const name = s.node(old[0]).name;
-        if (std.mem.eql(u8, name, "text-field") or std.mem.eql(u8, name, "text-area")) try send(s, old[0], "blur", "");
+        if (isTextField(name) or std.mem.eql(u8, name, "text-area") or std.mem.eql(u8, name, "token-field")) try send(s, old[0], "blur", "");
     }
 }
 
@@ -2855,6 +3775,1089 @@ fn moveFocusTo(s: *Sink, to: u32) Bad!void {
     }
     if (alive(s, old) and windowedRow(s, old[0]) == old[0] and s.route(old[0], "focusout") != null) try send(s, old[0], "focusout", "");
     if (alive(s, next) and s.route(next[0], "focusin") != null) try send(s, next[0], "focusin", "");
+}
+
+// ---------------------------------------------------------------------------
+// Input method compositions (MC-S9, TextEditing.swift)
+// ---------------------------------------------------------------------------
+
+/// An input method's composition in the focused text field: the preedit sits at the caret of
+/// the field's text from before. While it is under way the field sends no `input`, and a value
+/// the engine writes is the model's only (the Swift host holds it): the field shows `before`
+/// with the preedit. Its end is one `input` (a commit) or none (a cancel); after it the field
+/// shows the engine's value (`value`), which is the held one when no newer write came.
+const Composition = struct {
+    field: [2]u32,
+    before: []u8,
+    at: usize,
+    preedit: []u8,
+
+    fn deinit(c: *Composition) void {
+        gpa.free(c.before);
+        gpa.free(c.preedit);
+    }
+
+    /// The text the field shows (the caller frees it).
+    fn shown(c: *const Composition) []u8 {
+        return c.with(c.preedit);
+    }
+
+    /// The text from before with `text` at the caret (the caller frees it).
+    fn with(c: *const Composition, text: []const u8) []u8 {
+        return std.mem.concat(gpa, u8, &.{ c.before[0..c.at], text, c.before[c.at..] }) catch oom();
+    }
+};
+
+/// The composition, unless its field went away (the composition goes with it).
+fn liveComposition(s: *Sink) ?*Composition {
+    if (s.composition) |*c| {
+        if (alive(s, c.field)) return c;
+        c.deinit();
+        s.composition = null;
+    }
+    return null;
+}
+
+/// The composition ends: with `commit`, its preedit is the text, sent as one `input`; else
+/// it is canceled, and the field shows the engine's value again.
+fn endComposition(s: *Sink, commit: bool) Bad!void {
+    const c = liveComposition(s) orelse return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (!commit) return;
+    const text = done.shown();
+    defer gpa.free(text);
+    s.caret = done.at + done.preedit.len;
+    if (s.route(done.field[0], "input") != null) try send(s, done.field[0], "input", text);
+}
+
+// ---------------------------------------------------------------------------
+// Token fields, editable labels and the caret (MC-S11; TokenInput.swift, EditableText.swift,
+// Selection.swift)
+// ---------------------------------------------------------------------------
+
+/// The text a focused field holds that the app has not heard: a `token-field`'s half-typed
+/// token, or an `editable-text`'s draft with the text its edit began with.
+const FieldEdit = struct {
+    field: [2]u32,
+    before: []u8,
+    text: std.ArrayList(u8),
+
+    fn deinit(e: *FieldEdit) void {
+        gpa.free(e.before);
+        e.text.deinit(gpa);
+    }
+};
+
+/// The scalar offsets the user selected, until the app writes a `selection`.
+const UserSelection = struct { field: [2]u32, start: u64, end: u64 };
+
+/// The edit, unless its field went away.
+fn liveEdit(s: *Sink) ?*FieldEdit {
+    if (s.edit) |*e| {
+        if (alive(s, e.field)) return e;
+        e.deinit();
+        s.edit = null;
+    }
+    return null;
+}
+
+/// The edit of field `h`, begun now if there is none.
+fn editOf(s: *Sink, h: u32, begins_with: []const u8) *FieldEdit {
+    if (liveEdit(s)) |e| if (e.field[0] == h) return e;
+    if (s.edit) |*e| e.deinit();
+    var text: std.ArrayList(u8) = .empty;
+    text.appendSlice(gpa, begins_with) catch oom();
+    s.edit = .{ .field = .{ h, s.node(h).gen }, .before = gpa.dupe(u8, begins_with) catch oom(), .text = text };
+    return &s.edit.?;
+}
+
+/// Send `change` with the field's tokens and those of `typed` (split at commas and line ends),
+/// when they differ from the tokens it has.
+fn sendTokens(s: *Sink, h: u32, keep: []const u8, typed: []const u8) Bad!void {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    list.appendSlice(gpa, keep) catch oom();
+    var it = std.mem.tokenizeAny(u8, typed, ",\n");
+    while (it.next()) |part| {
+        const token = std.mem.trim(u8, part, " \t\r");
+        if (token.len == 0) continue;
+        if (list.items.len > 0) list.append(gpa, '\n') catch oom();
+        list.appendSlice(gpa, token) catch oom();
+    }
+    const have = Sink.attrOf(s.node(h), "value") orelse "";
+    if (std.mem.eql(u8, have, list.items) or s.route(h, "change") == null) return;
+    try send(s, h, "change", list.items);
+}
+
+/// Text typed into a token field: what a comma or a line end closes is a token, the rest stays.
+fn typeTokens(s: *Sink, h: u32, text: []const u8) Bad!void {
+    const e = editOf(s, h, "");
+    e.text.appendSlice(gpa, text) catch oom();
+    const cut = std.mem.lastIndexOfAny(u8, e.text.items, ",\n") orelse return;
+    const closed = gpa.dupe(u8, e.text.items[0..cut]) catch oom();
+    defer gpa.free(closed);
+    e.text.replaceRange(gpa, 0, cut + 1, "") catch oom();
+    try sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", closed);
+}
+
+/// The field's edit ends with a commit (Return, the loss of the focus).
+fn commitEdit(s: *Sink) Bad!void {
+    const e = liveEdit(s) orelse return;
+    var done = e.*;
+    s.edit = null;
+    defer done.deinit();
+    const h = done.field[0];
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) return sendTokens(s, h, Sink.attrOf(s.node(h), "value") orelse "", done.text.items);
+    if (!std.mem.eql(u8, done.text.items, done.before) and s.route(h, "change") != null) try send(s, h, "change", done.text.items);
+}
+
+/// Return and Escape in a field with an edit. True: the field took the key.
+fn editKey(s: *Sink, word: []const u8) Bad!bool {
+    const e = liveEdit(s) orelse return false;
+    if (std.mem.eql(u8, word, "return")) {
+        try commitEdit(s);
+        return true;
+    }
+    if (!std.mem.eql(u8, word, "escape") or std.mem.eql(u8, s.node(e.field[0]).name, "token-field")) return false;
+    e.deinit();
+    s.edit = null;
+    return true;
+}
+
+fn isEditableText(s: *Sink, h: u32) bool {
+    return std.mem.eql(u8, s.node(h).name, "editable-text");
+}
+
+/// A click on an editable label: its edit begins (unless `enabled={false}`).
+fn beginEdit(s: *Sink, h: u32) Bad!bool {
+    if (std.mem.eql(u8, Sink.attrOf(s.node(h), "enabled") orelse "true", "false")) return false;
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    _ = editOf(s, h, Sink.attrOf(s.node(h), "value") orelse "");
+    return true;
+}
+
+/// `fill` of a token field (its tokens) or an editable label (the draft of its edit). False:
+/// another element.
+fn fillEdit(s: *Sink, h: u32, text: []const u8) Bad!bool {
+    if (std.mem.eql(u8, s.node(h).name, "token-field")) {
+        try sendTokens(s, h, "", text);
+        return true;
+    }
+    if (!isEditableText(s, h)) return false;
+    if (!try beginEdit(s, h)) return true;
+    const e = &s.edit.?;
+    e.text.clearRetainingCapacity();
+    e.text.appendSlice(gpa, text) catch oom();
+    return true;
+}
+
+/// The offsets of `word` (`START,END`), inside `value`'s scalars.
+fn selectionOf(word: []const u8, value: []const u8) Bad![2]u64 {
+    var it = std.mem.splitScalar(u8, word, ',');
+    const a = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const b = std.fmt.parseInt(u64, it.next() orelse return error.BadStep, 10) catch return error.BadStep;
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ @min(a, b, count), @min(@max(a, b), count) };
+}
+
+/// The field's selection: the user's while the app wrote none since, else the app's, else
+/// the caret at the end.
+fn shownSelection(s: *Sink, h: u32) Bad![2]u64 {
+    const n = s.node(h);
+    const attr = Sink.attrOf(n, "selection") orelse "";
+    const value = Sink.attrOf(n, "value") orelse "";
+    if (s.selection) |sel| {
+        if (sel.field[0] == h and alive(s, sel.field)) return .{ sel.start, sel.end };
+    }
+    if (attr.len > 0) return selectionOf(attr, value);
+    const count: u64 = std.unicode.utf8CountCodepoints(value) catch value.len;
+    return .{ count, count };
+}
+
+/// `host "select" "#ID" A B`: the user selects the scalars A to B of the field `id`;
+/// `host "expect" "selection" "#ID" A B` reads the field's selection. False for another host
+/// line. The Spec.swift `selectionStep` twin.
+fn selectionStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    const eq = std.mem.eql;
+    const expects = rest.len == 5 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "selection");
+    if (!expects and !(rest.len == 4 and eq(u8, try text1(rest, 0), "select"))) return false;
+    const at: usize = if (expects) 2 else 1;
+    const h = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, at), .nth = null });
+    const word = std.fmt.allocPrint(gpa, "{s},{s}", .{ try text1(rest, at + 1), try text1(rest, at + 2) }) catch oom();
+    defer gpa.free(word);
+    const n = s.node(h);
+    const value = Sink.attrOf(n, "value") orelse "";
+    const wanted = try selectionOf(word, value);
+    if (expects) {
+        const got = try shownSelection(s, h);
+        if (got[0] != wanted[0] or got[1] != wanted[1]) return failf("selection: got {d} {d}", .{ got[0], got[1] });
+        return true;
+    }
+    if (!takesFocus(n) or eq(u8, n.name, "token-field")) return failf("{s} is no text field or text area", .{n.name});
+    if (!hasFocus(s, h)) try moveFocus(s, h);
+    s.resetCounts();
+    s.selection = .{ .field = .{ h, s.node(h).gen }, .start = wanted[0], .end = wanted[1] };
+    if (s.route(h, "selectionchange") != null) {
+        const told = std.fmt.allocPrint(gpa, "{d},{d}", .{ wanted[0], wanted[1] }) catch oom();
+        defer gpa.free(told);
+        try send(s, h, "selectionchange", told);
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The close guard and the quit (MS-L1, App.swift and Windows.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A `close:` or `quit:` line of the step list's transcript; a spec reads the state with
+/// `expect-held` and `expect-quit`.
+fn lifeLine(line: []const u8) void {
+    if (!SPEC) put(line);
+}
+
+/// The host's sheet "Discard unsaved changes?" on a window (handle, gen), for a close request
+/// or for a quit.
+const Question = struct { window: [2]u32, quit: bool };
+/// A window that the quit under way asked (handle, gen): `lifecycle.WIN_ASKED`, and
+/// `WIN_DISCARDED` after a Discard.
+const QuitMark = struct { window: [2]u32, flags: u32 };
+/// `expect-quit`: no quit was asked (`none`), one waits for the user (`waiting`), the last one
+/// was canceled, or the app ended (`done`: a quit, or the close of the main window).
+const QuitState = enum { none, waiting, canceled, done };
+
+/// The windows in mount order: the `window` elements that opened, then the new ones in the
+/// tree's order, else the implicit window (node 0). The first is the main window.
+fn windowList(s: *Sink, out: *std.ArrayList(u32)) void {
+    for (s.opened.items) |o| if (alive(s, o)) out.append(gpa, o[0]) catch oom();
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    for (found.items) |h| if (std.mem.indexOfScalar(u32, out.items, h) == null) out.append(gpa, h) catch oom();
+    if (out.items.len == 0) out.append(gpa, 0) catch oom();
+}
+
+fn mainWindow(s: *Sink) u32 {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    return list.items[0];
+}
+
+fn isWindow(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "window");
+}
+
+/// A window is on the screen unless its `visible` is false.
+fn isHidden(s: *Sink, h: u32) bool {
+    return h != 0 and std.mem.eql(u8, Sink.attrOf(s.node(h), "visible") orelse "true", "false");
+}
+
+/// A window is on the screen unless it is hidden, or the user closed it and the app stayed
+/// (`closeByUser`). The implicit window is not shown once a `<window>` was mounted.
+fn isVisible(s: *Sink, h: u32) bool {
+    if (h == 0 and s.had_windows) return false;
+    return !isHidden(s, h) and closedIndex(s, h) == null;
+}
+
+fn closedIndex(s: *Sink, h: u32) ?usize {
+    const id = [2]u32{ h, s.node(h).gen };
+    for (s.closed.items, 0..) |c, k| if (std.meta.eql(c, id)) return k;
+    return null;
+}
+
+/// Window `h` comes to the front: it is the key window now.
+fn raise(s: *Sink, h: u32) void {
+    if (closedIndex(s, h)) |k| _ = s.closed.orderedRemove(k);
+    const e = [2]u32{ h, s.node(h).gen };
+    for (s.raised.items, 0..) |r, k| if (std.meta.eql(r, e)) {
+        _ = s.raised.orderedRemove(k);
+        break;
+    };
+    s.raised.append(gpa, e) catch oom();
+}
+
+/// The key window: the last window raised that is still mounted and visible, else the main
+/// window.
+fn keyWindow(s: *Sink) u32 {
+    var k = s.raised.items.len;
+    while (k > 0) {
+        k -= 1;
+        const r = s.raised.items[k];
+        if (alive(s, r) and isWindow(s.node(r[0])) and isVisible(s, r[0])) return r[0];
+    }
+    return mainWindow(s);
+}
+
+/// The `window` that `h` is in, through its dialogs and sheets; NONE outside every window.
+fn windowOf(s: *Sink, h: u32) u32 {
+    var cur = h;
+    while (cur != NONE and cur != 0) : (cur = s.node(cur).parent) if (isWindow(s.node(cur))) return cur;
+    return NONE;
+}
+
+/// A `shortcut` or a `menu-bar` inside a window counts while that window is the key window;
+/// one outside every window counts in each (design 0010 mac-shell 3.5 and 3.7).
+fn inKeyWindow(s: *Sink, h: u32) bool {
+    const w = windowOf(s, h);
+    return w == NONE or w == keyWindow(s);
+}
+
+/// The batch's end (Windows.swift `syncWindows`): while a `window` is mounted, an element
+/// with a view outside every window is a host stop; the app ends when the last window goes.
+fn syncWindows(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "window", null, &found);
+    if (found.items.len == 0) {
+        if (s.had_windows and s.quit != .done and !s.quit_finishing and !keepsRunning(s)) {
+            lifeLine("windows: the app ends\n");
+            endApp(s);
+        }
+        return;
+    }
+    s.had_windows = true;
+    for (s.node(0).kids.items) |kid| {
+        const n = s.node(kid);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "app")) {
+            for (n.kids.items) |top| stopOutside(s, top);
+        } else stopOutside(s, kid);
+    }
+}
+
+// Toolbars (MS-TB1, design 0010 mac-shell 3.6). The Swift host makes an NSToolbar of each
+// `toolbar`, on the window it is in (Toolbar.swift); here the `toolbar` step prints the items
+// of each window's toolbar, and `menu "Edit" "Find..."` focuses the search field.
+
+/// The window of the toolbar `t`: the window it is in, else the main window.
+fn toolbarWindow(s: *Sink, t: u32) u32 {
+    const w = windowOf(s, t);
+    return if (w == NONE) mainWindow(s) else w;
+}
+
+/// The toolbar of window `w`, or NONE.
+fn toolbarOf(s: *Sink, w: u32) u32 {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "toolbar", null, &found);
+    for (found.items) |t| if (toolbarWindow(s, t) == w) return t;
+    return NONE;
+}
+
+/// The batch's end (Toolbar.swift `syncToolbars`): a window has at most one toolbar, and a
+/// toolbar at most one search field.
+fn syncToolbars(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "toolbar", null, &found);
+    for (found.items, 0..) |t, k| for (found.items[0..k]) |before| {
+        if (toolbarWindow(s, t) != toolbarWindow(s, before)) continue;
+        const message = "<toolbar>: a window has one toolbar; this window has two";
+        boink_host_fatal(message.ptr, message.len);
+    };
+    for (found.items) |t| {
+        var searches: std.ArrayList(u32) = .empty;
+        defer searches.deinit(gpa);
+        s.findAll(t, "toolbar-search", null, &searches);
+        if (searches.items.len < 2) continue;
+        const message = "<toolbar>: a toolbar has at most one <toolbar-search>";
+        boink_host_fatal(message.ptr, message.len);
+    }
+}
+
+fn findInToolbar(s: *Sink) Bad!void {
+    const t = toolbarOf(s, keyWindow(s));
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    if (t != NONE) s.findAll(t, "toolbar-search", null, &found);
+    if (found.items.len == 0) return failf("no item \"Find...\" in the menu", .{});
+    try checkNotBlocked(s, found.items[0]);
+    if (!hasFocus(s, found.items[0])) try moveFocus(s, found.items[0]);
+}
+
+/// `toolbar`: the toolbar of each window in mount order, with its items as AppKit shows them.
+fn printToolbars(s: *Sink) void {
+    var windows: std.ArrayList(u32) = .empty;
+    defer windows.deinit(gpa);
+    windowList(s, &windows);
+    for (windows.items, 0..) |w, i| {
+        const t = toolbarOf(s, w);
+        if (t == NONE) continue;
+        const bar = s.node(t);
+        print("toolbar window {d} style {s} display {s}\n", .{ i, Sink.attrOf(bar, "style") orelse "automatic", Sink.attrOf(bar, "display") orelse "standard" });
+        for (bar.kids.items) |h| printToolbarItem(s, h);
+    }
+}
+
+fn printToolbarItem(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT) return;
+    const enabled = !isBlocked(s, h) and !std.mem.eql(u8, Sink.attrOf(n, "enabled") orelse "true", "false");
+    const state = if (enabled) " enabled\n" else " disabled\n";
+    if (std.mem.eql(u8, n.name, "toolbar-button")) {
+        put("  button ");
+        quoted(s.textOf(h));
+        put(state);
+    } else if (std.mem.eql(u8, n.name, "toolbar-menu")) {
+        put("  menu ");
+        quoted(menuTitle(n));
+        put(state);
+    } else if (std.mem.eql(u8, n.name, "toolbar-search")) {
+        put("  search ");
+        quoted(Sink.attrOf(n, "placeholder") orelse "");
+        put(" value ");
+        quoted(Sink.attrOf(n, "value") orelse "");
+        if (hasFocus(s, h)) put(" focused");
+        put("\n");
+    } else if (std.mem.eql(u8, n.name, "toolbar-space")) {
+        print("  space {s}\n", .{Sink.attrOf(n, "kind") orelse "fixed"});
+    } else if (std.mem.eql(u8, n.name, "toolbar-toggle")) {
+        print("  toggle {s}\n", .{Sink.attrOf(n, "pane") orelse "sidebar"});
+    }
+}
+
+// Split views and panes (MS-SP1, design 0010 mac-shell 3.13). The Swift host makes an
+// NSSplitView of each `split` and an NSSplitViewController of each `panes` (Panes.swift); here
+// the batch's end checks their children as it does, `split` prints the splits, `panes` the panes
+// of each window, and `menu "View" "Hide Sidebar"` (or Show, or Inspector) toggles a pane of the
+// key window.
+
+const PaneState = struct { pane: [2]u32, collapsed: bool };
+
+/// The element children of `h` that have a view in its place (Hover.swift `shownNode`).
+fn viewKids(s: *Sink, h: u32, out: *std.ArrayList(u32)) void {
+    for (s.node(h).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind != ops.PROTO_ELEMENT or isModal(n) or isPopover(n) or holdsMenu(n.name)) continue;
+        if (std.mem.eql(u8, n.name, "menu-button")) {
+            out.append(gpa, k) catch oom();
+            continue;
+        }
+        var viewless = false;
+        for ([_][]const u8{ "window", "menu-item", "toolbar", "dock-tile", "sidebar", "inspector" }) |t| viewless = viewless or std.mem.eql(u8, n.name, t);
+        if (!viewless) out.append(gpa, k) catch oom();
+    }
+}
+
+fn paneFatal(comptime f: []const u8, args: anytype) void {
+    var buf: [200]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, f, args) catch unreachable;
+    boink_host_fatal(message.ptr, message.len);
+}
+
+/// The batch's end (Panes.swift `syncPanes`): a `split` has exactly two views; a `panes` is
+/// the one view of its window or of the app, with at most one sidebar and one inspector; each
+/// new pane is collapsed as its `opening` says.
+fn syncPanes(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    var kids: std.ArrayList(u32) = .empty;
+    defer kids.deinit(gpa);
+    s.findAll(0, "split", null, &found);
+    for (found.items) |h| {
+        kids.clearRetainingCapacity();
+        viewKids(s, h, &kids);
+        if (kids.items.len != 2) paneFatal("<split> has {d} children: it takes exactly two (put more in a stack)", .{kids.items.len});
+    }
+    found.clearRetainingCapacity();
+    s.findAll(0, "panes", null, &found);
+    for (found.items) |h| {
+        const parent = s.node(h).parent;
+        if (parent != 0 and !isWindow(s.node(parent))) paneFatal("<panes> is in a <{s}>: it is the one view of a <window> or of the app", .{s.node(parent).name});
+        kids.clearRetainingCapacity();
+        viewKids(s, parent, &kids);
+        for (kids.items) |k| if (k != h and !std.mem.eql(u8, s.node(k).name, "shortcut")) paneFatal("<{s}> is beside a <panes>: a <panes> is the one view of its window", .{s.node(k).name});
+        for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+            var count: usize = 0;
+            for (s.node(h).kids.items) |k| {
+                if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.node(k).name, pane)) count += 1;
+            }
+            if (count > 1) paneFatal("<panes> has {d} <{s}> children: it takes at most one", .{ count, pane });
+        }
+    }
+    var k = s.pane_states.items.len;
+    while (k > 0) {
+        k -= 1;
+        if (!alive(s, s.pane_states.items[k].pane)) _ = s.pane_states.orderedRemove(k);
+    }
+    for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+        found.clearRetainingCapacity();
+        s.findAll(0, pane, null, &found);
+        for (found.items) |h| {
+            if (paneState(s, h) != null) continue;
+            const collapsed = std.mem.eql(u8, Sink.attrOf(s.node(h), "opening") orelse "shown", "collapsed");
+            s.pane_states.append(gpa, .{ .pane = .{ h, s.node(h).gen }, .collapsed = collapsed }) catch oom();
+        }
+    }
+}
+
+fn paneState(s: *Sink, h: u32) ?*PaneState {
+    for (s.pane_states.items) |*p| if (p.pane[0] == h and p.pane[1] == s.node(h).gen) return p;
+    return null;
+}
+
+/// The `panes` of window `w` (0: the implicit window), or NONE.
+fn panesOf(s: *Sink, w: u32) u32 {
+    for (s.node(w).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "panes")) return k;
+    }
+    return NONE;
+}
+
+/// The `sidebar` or `inspector` (`pane`) of the panes `p`, or NONE.
+fn paneOf(s: *Sink, p: u32, pane: []const u8) u32 {
+    for (s.node(p).kids.items) |k| {
+        const n = s.node(k);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, pane)) return k;
+    }
+    return NONE;
+}
+
+/// `split`: each split in the tree's order, with its axis, its divider and the size of its
+/// first pane: its `first-size` (the Swift host measures it), or `auto` without one.
+fn printSplits(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "split", null, &found);
+    for (found.items, 0..) |h, i| {
+        const n = s.node(h);
+        print("split {d} axis {s} divider {s} first {s}\n", .{ i, Sink.attrOf(n, "axis") orelse "side-by-side", Sink.attrOf(n, "divider") orelse "thin", Sink.attrOf(n, "first-size") orelse "auto" });
+    }
+}
+
+/// `panes`: the panes of each window in mount order, with each side pane shown or collapsed.
+fn printPanes(s: *Sink) void {
+    var windows: std.ArrayList(u32) = .empty;
+    defer windows.deinit(gpa);
+    windowList(s, &windows);
+    for (windows.items, 0..) |w, i| {
+        const p = panesOf(s, w);
+        if (p == NONE) continue;
+        print("panes window {d}", .{i});
+        for ([_][]const u8{ "sidebar", "inspector" }) |pane| {
+            const h = paneOf(s, p, pane);
+            if (h == NONE) continue;
+            const collapsed = if (paneState(s, h)) |st| st.collapsed else false;
+            print(" {s} {s}", .{ pane, if (collapsed) "collapsed" else "shown" });
+        }
+        put("\n");
+    }
+}
+
+/// `menu "View" "Hide Sidebar"` and the other three: the items of the View menu while the key
+/// window has that pane, titled by its state now (Panes.swift `validatePaneItem`); false for
+/// another path.
+fn togglePaneInBar(s: *Sink, path: []const []const u8) Bad!bool {
+    if (path.len != 2 or !std.mem.eql(u8, path[0], "View")) return false;
+    const items = [_]struct { title: []const u8, pane: []const u8, collapsed: bool }{
+        .{ .title = "Show Sidebar", .pane = "sidebar", .collapsed = true },
+        .{ .title = "Hide Sidebar", .pane = "sidebar", .collapsed = false },
+        .{ .title = "Show Inspector", .pane = "inspector", .collapsed = true },
+        .{ .title = "Hide Inspector", .pane = "inspector", .collapsed = false },
+    };
+    for (items) |item| {
+        if (!std.mem.eql(u8, path[1], item.title)) continue;
+        const p = panesOf(s, keyWindow(s));
+        const h = if (p == NONE) NONE else paneOf(s, p, item.pane);
+        const state = if (h == NONE) null else paneState(s, h);
+        const st = state orelse return failf("no item \"{s}\" in the menu", .{item.title});
+        if (st.collapsed != item.collapsed) return failf("no item \"{s}\" in the menu", .{item.title});
+        st.collapsed = !st.collapsed;
+        return true;
+    }
+    return false;
+}
+
+// Status items and the Dock tile (MS-SI1, design 0010 mac-shell 3.11; StatusItems.swift).
+// The step `status-item KEY "TITLE"...` chooses from an item's menu; `status` and `dock` print
+// what the menu bar and the Dock show.
+
+fn statusKey(n: *const Node) []const u8 {
+    return Sink.attrOf(n, "key") orelse "main";
+}
+
+fn hasMenu(s: *Sink, h: u32) bool {
+    for (s.node(h).kids.items) |kid| {
+        const n = s.node(kid);
+        if (n.kind != ops.PROTO_ELEMENT) continue;
+        for ([_][]const u8{ "menu-item", "menu", "divider" }) |t| if (std.mem.eql(u8, n.name, t)) return true;
+    }
+    return false;
+}
+
+/// The batch's end: no two status items have one key.
+fn syncStatusItems(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "status-item", null, &found);
+    for (found.items, 0..) |h, k| for (found.items[0..k]) |before| {
+        const key = statusKey(s.node(h));
+        if (!std.mem.eql(u8, key, statusKey(s.node(before)))) continue;
+        var buf: [160]u8 = undefined;
+        const message = std.fmt.bufPrint(&buf, "<status-item>: two items have the key \"{s}\"", .{key}) catch "<status-item>: two items have one key";
+        boink_host_fatal(message.ptr, message.len);
+    };
+}
+
+/// `status-item "KEY" "TITLE"... "ITEM"`: an item of the menu of the status item with that
+/// key. With no path, a click on an item that has no menu.
+fn chooseInStatusItem(s: *Sink, key: []const u8, path: []const []const u8) Bad!void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "status-item", null, &found);
+    for (found.items) |h| {
+        if (!std.mem.eql(u8, statusKey(s.node(h)), key)) continue;
+        if (path.len > 0) return chooseMenuItem(s, try menuItemAt(s, &.{h}, path));
+        if (hasMenu(s, h)) return failf("the status item \"{s}\" has a menu: name an item", .{key});
+        try checkNotBlocked(s, h);
+        return send(s, h, "click", "");
+    }
+    return failf("no status item \"{s}\"", .{key});
+}
+
+/// `status`: the status items in tree order, each with what the menu bar shows and its menu.
+fn printStatusItems(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "status-item", null, &found);
+    for (found.items) |h| {
+        const n = s.node(h);
+        put("status-item ");
+        quoted(statusKey(n));
+        put(" icon ");
+        quoted(Sink.attrOf(n, "icon") orelse "");
+        put(" title ");
+        quoted(Sink.attrOf(n, "title") orelse "");
+        put(if (hasMenu(s, h)) " menu\n" else " button\n");
+        printStatusMenu(s, h, 1);
+    }
+}
+
+fn printStatusMenu(s: *Sink, h: u32, depth: usize) void {
+    for (s.node(h).kids.items) |kid| {
+        const n = s.node(kid);
+        if (n.kind != ops.PROTO_ELEMENT) continue;
+        for (0..depth) |_| put("  ");
+        if (std.mem.eql(u8, n.name, "divider")) {
+            put("divider\n");
+        } else if (std.mem.eql(u8, n.name, "menu-item")) {
+            put("item ");
+            quoted(s.nameOf(kid));
+            put(if (menuItemEnabled(s, kid)) " enabled" else " disabled");
+            if (checked(n)) put(" checked");
+            put("\n");
+        } else {
+            put("menu ");
+            quoted(menuTitle(n));
+            put("\n");
+            printStatusMenu(s, kid, depth + 1);
+        }
+    }
+}
+
+/// `dock`: the badge and the progress of the Dock icon, of the `dock-tile` mounted last.
+fn printDock(s: *Sink) void {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "dock-tile", null, &found);
+    const n = if (found.getLastOrNull()) |h| s.node(h) else null;
+    put("dock badge ");
+    quoted(if (n) |x| Sink.attrOf(x, "badge") orelse "" else "");
+    print(" progress {s}\n", .{if (n) |x| Sink.attrOf(x, "progress") orelse "idle" else "idle"});
+}
+
+/// The elements with no view that may be outside every window.
+const viewless_tops = [_][]const u8{ "window", "app", "menu-bar", "toolbar", "status-item", "dock-tile", "shortcut", "dialog", "sheet" };
+
+fn stopOutside(s: *Sink, h: u32) void {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT) return;
+    for (viewless_tops) |t| if (std.mem.eql(u8, n.name, t)) return;
+    var buf: [160]u8 = undefined;
+    const message = std.fmt.bufPrint(&buf, "<{s}> is outside every <window>: while a <window> is mounted, each view must be in one", .{n.name}) catch unreachable;
+    boink_host_fatal(message.ptr, message.len);
+}
+
+/// `windows`: a line for each window in mount order, with its title and its state words.
+fn printWindows(s: *Sink) void {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    const key = keyWindow(s);
+    print("windows {d}\n", .{list.items.len});
+    for (list.items, 0..) |h, i| {
+        print("  window {d} ", .{i});
+        quoted(if (h == 0) s.windowTitle() else Sink.attrOf(s.node(h), "title") orelse "");
+        if (i == 0) put(" main");
+        if (h == key) put(" key");
+        if (hasCloseButton(s, h, i == 0)) put(" closable");
+        const edited = windowFlags(s, h, i == 0) & lifecycle.WIN_EDITED != 0 or (i == 0 and boink_engine_leave_guards() > 0);
+        if (edited) put(" edited");
+        if (!isVisible(s, h)) put(" hidden");
+        put("\n");
+    }
+}
+
+/// The close button: on the main window, and on another window that has `onclose` (a window
+/// without it closes when the app unmounts it, design 0010 mac-shell 3.7).
+fn hasCloseButton(s: *Sink, h: u32, is_main: bool) bool {
+    return is_main or s.route(h, "close") != null;
+}
+
+/// The `BOINK_WIN_*` flags of window `h` (Windows.swift `windowFlags`).
+fn windowFlags(s: *Sink, h: u32, is_main: bool) u32 {
+    const id = [2]u32{ h, s.node(h).gen };
+    var flags: u32 = 0;
+    if (is_main) flags |= lifecycle.WIN_MAIN;
+    if (h == keyWindow(s)) flags |= lifecycle.WIN_KEY;
+    if (h != 0) {
+        if (s.route(h, "close") != null) flags |= lifecycle.WIN_ONCLOSE;
+        if (Sink.attrOf(s.node(h), "edited")) |e| if (std.mem.eql(u8, e, "true")) {
+            flags |= lifecycle.WIN_EDITED;
+        };
+    }
+    if (s.question) |q| if (std.meta.eql(q.window, id)) {
+        flags |= lifecycle.WIN_ASKING;
+    };
+    if (isHidden(s, h)) flags |= lifecycle.WIN_HIDDEN;
+    if (headModal(s, h) != NONE) flags |= lifecycle.WIN_ASKING;
+    for (s.quit_marks.items) |m| if (std.meta.eql(m.window, id)) {
+        flags |= m.flags;
+    };
+    return flags;
+}
+
+fn markQuit(s: *Sink, id: [2]u32, flag: u32) void {
+    for (s.quit_marks.items) |*m| if (std.meta.eql(m.window, id)) {
+        m.flags |= flag;
+        return;
+    };
+    s.quit_marks.append(gpa, .{ .window = id, .flags = flag }) catch oom();
+}
+
+/// A close request on window `h` (the close button, Mod+W, File > Close Window): a `close:`
+/// line with what the host does. A recovery sheet holds it (MC-S10), and so does a dialog or
+/// sheet of the window (MS-D1). Only a window with a close button can ask.
+fn closeWindow(s: *Sink, h: u32) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.question != null) return failf("the sheet \"Discard unsaved changes?\" is open", .{});
+    const is_main = h == mainWindow(s);
+    if (!hasCloseButton(s, h, is_main)) return failf("the window \"{s}\" has no close button: it has no onclose", .{Sink.attrOf(s.node(h), "title") orelse ""});
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("close: held by the recovery sheet\n");
+        s.close_held = true;
+        return;
+    }
+    if (headModal(s, h) != NONE) {
+        lifeLine("close: held by a dialog or sheet\n");
+        s.close_held = true;
+        return;
+    }
+    const flags = windowFlags(s, h, is_main);
+    const action: lifecycle.CloseAction = @fromBackingInt(@intCast(boink_engine_close_action(flags, boink_engine_leave_guards())));
+    switch (action) {
+        .event => {
+            lifeLine("close: event\n");
+            s.close_held = true;
+            try send(s, h, "close", "close");
+        },
+        .ask => {
+            lifeLine("close: ask \"Discard unsaved changes?\"\n");
+            s.close_held = true;
+            s.question = .{ .window = .{ h, s.node(h).gen }, .quit = false };
+        },
+        .close => closeByUser(s, h),
+    }
+}
+
+/// The window `h` closes by the user's close button (or Discard on its sheet). Closing the
+/// only window ends the app, unless a status item keeps it (`applicationShouldTerminate
+/// AfterLastWindowClosed`); closing the main window of several ends it too.
+fn closeByUser(s: *Sink, h: u32) void {
+    s.close_held = false;
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    if (list.items.len == 1 and keepsRunning(s)) {
+        lifeLine("close: the window closes\n");
+        s.closed.append(gpa, .{ h, s.node(h).gen }) catch oom();
+        return;
+    }
+    lifeLine("close: the app ends\n");
+    endApp(s);
+}
+
+/// Nothing holds the quit any more: the app ends, or first waits for the `on_quit: Finish`
+/// work (App.swift `FinishingWork`).
+fn endApp(s: *Sink) void {
+    s.quit_finishing = boink_engine_quit_work() > 0;
+    s.quit = if (s.quit_finishing) .waiting else .done;
+    if (s.quit_finishing) lifeLine("quit: finishing work\n");
+}
+
+/// Quit (Mod+Q): the steps of `boink_engine_quit_step`, each on a `quit:` line, until one
+/// waits for the user or ends the quit. A recovery sheet refuses it (MC-S10).
+fn startQuit(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (s.quit == .waiting) return failf("a quit is under way", .{});
+    s.quit_marks.clearRetainingCapacity();
+    if (s.lost_texts.items.len > 0) {
+        lifeLine("quit: canceled by the recovery sheet\n");
+        s.quit = .canceled;
+        return;
+    }
+    s.quit = .waiting;
+    try stepQuit(s);
+}
+
+/// After each step: a quit that waits for a dialog or sheet goes on when none is left on the
+/// windows it asked (Windows.swift: the window's `didEndSheetNotification`).
+fn resumeQuit(s: *Sink) Bad!void {
+    if (s.quit_finishing) {
+        if (boink_engine_quit_work() > 0) return;
+        lifeLine("quit: done\n");
+        s.quit_finishing = false;
+        s.quit = .done;
+        return;
+    }
+    if (!s.quit_waits or s.question != null) return;
+    for (s.quit_marks.items) |m| if (alive(s, m.window) and headModal(s, m.window[0]) != NONE) return;
+    try stepQuit(s);
+}
+
+fn stepQuit(s: *Sink) Bad!void {
+    s.quit_waits = false;
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    while (true) {
+        list.clearRetainingCapacity();
+        flags.clearRetainingCapacity();
+        windowList(s, &list);
+        for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+        var index: u32 = 0;
+        const next: lifecycle.QuitStep = @fromBackingInt(@intCast(boink_engine_quit_step(flags.items.ptr, flags.items.len, boink_engine_leave_guards(), &index)));
+        const h = list.items[index];
+        switch (next) {
+            .done => {
+                endApp(s);
+                if (!s.quit_finishing) lifeLine("quit: done\n");
+                return;
+            },
+            .cancel => {
+                lifeLine("quit: canceled\n");
+                // The host shows the window that holds the quit.
+                if (h != 0) raise(s, h);
+                s.quit = .canceled;
+                return;
+            },
+            .wait => {
+                lifeLine("quit: waiting\n");
+                s.quit_waits = true;
+                return;
+            },
+            .event => {
+                lifeLine("quit: event\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                // The host shows the window it asks, and makes it key.
+                if (h != 0) raise(s, h);
+                try send(s, h, "close", "quit");
+            },
+            .ask => {
+                lifeLine("quit: ask \"Discard unsaved changes?\"\n");
+                markQuit(s, .{ h, s.node(h).gen }, lifecycle.WIN_ASKED);
+                if (h != 0) raise(s, h);
+                s.question = .{ .window = .{ h, s.node(h).gen }, .quit = true };
+                return;
+            },
+        }
+    }
+}
+
+/// A button of the sheet "Discard unsaved changes?": Discard closes the window (the app ends)
+/// or, in a quit, counts it as not edited; Cancel keeps it. A quit then takes its next step.
+fn answerQuestion(s: *Sink, title: []const u8) Bad!void {
+    const q = s.question orelse return failf("no question is open", .{});
+    const discard = std.mem.eql(u8, title, "Discard");
+    if (!discard and !std.mem.eql(u8, title, "Cancel")) return failf("the question has the buttons Discard and Cancel, not \"{s}\"", .{title});
+    s.question = null;
+    if (q.quit) {
+        if (discard) markQuit(s, q.window, lifecycle.WIN_DISCARDED);
+        return stepQuit(s);
+    }
+    if (discard) closeByUser(s, q.window[0]);
+}
+
+// ---------------------------------------------------------------------------
+// Keep running and reopen (MS-H1, App.swift; lifecycle.zig decides)
+// ---------------------------------------------------------------------------
+
+/// A click on the Dock icon (`applicationShouldHandleReopen`): each `reopen` subscription
+/// hears it, one turn each. A subscription whose block is gone is dropped.
+fn reopen(s: *Sink) void {
+    // AppKit shows the closed implicit window again (App.swift).
+    if (!s.had_windows) if (closedIndex(s, 0)) |k| {
+        _ = s.closed.orderedRemove(k);
+    };
+    var i: usize = 0;
+    while (i < s.reopen_subs.items.len) {
+        const sub = s.reopen_subs.items[i];
+        const data = "reopen";
+        if (boink_engine_fire(sub.block, sub.index, data.ptr, data.len) == 0) {
+            _ = s.reopen_subs.orderedRemove(i);
+            continue;
+        }
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        i += 1;
+    }
+}
+
+fn hasWindowInSight(s: *Sink) bool {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    for (list.items) |h| if (isVisible(s, h)) return true;
+    return false;
+}
+
+/// How many `<status-item>`s are mounted.
+fn statusItemCount(s: *Sink) u32 {
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "status-item", null, &found);
+    return @intCast(found.items.len);
+}
+
+/// Whether the app stays with no window in sight (`boink_engine_keep_running`; a test host has
+/// a Dock icon).
+fn keepsRunning(s: *Sink) bool {
+    var list: std.ArrayList(u32) = .empty;
+    defer list.deinit(gpa);
+    windowList(s, &list);
+    var flags: std.ArrayList(u32) = .empty;
+    defer flags.deinit(gpa);
+    // With no `<window>` mounted, the implicit window is no hidden one.
+    if (!s.had_windows or !std.mem.eql(u32, list.items, &.{0})) {
+        for (list.items, 0..) |h, i| flags.append(gpa, windowFlags(s, h, i == 0)) catch oom();
+    }
+    return boink_engine_keep_running(flags.items.ptr, flags.items.len, statusItemCount(s), 1) != 0;
+}
+
+/// `expect-running`: the app has not ended, and it has a window in sight or stays without one.
+fn expectRunning(s: *Sink) Bad!void {
+    if (s.quit == .done) return failf("the app has ended", .{});
+    if (!hasWindowInSight(s) and !keepsRunning(s)) return failf("no window is in sight and nothing keeps the app", .{});
+}
+
+// ---------------------------------------------------------------------------
+// The recovery sheet (MC-S10, TextEditing.swift `LostText`)
+// ---------------------------------------------------------------------------
+
+const lost_text_message = "The text that you were editing is no longer in the window.";
+
+/// Whether node `h` goes with the REMOVE of the siblings `first ... last`.
+fn goesWith(s: *Sink, h: u32, first: u32, last: u32) bool {
+    const parent = s.node(first).parent;
+    var at = h;
+    while (at != 0 and at != NONE and s.node(at).parent != parent) at = s.node(at).parent;
+    if (at == 0 or at == NONE) return false;
+    const i = s.indexIn(parent, at);
+    return i >= s.indexIn(parent, first) and i <= s.indexIn(parent, last);
+}
+
+/// A `lost text "..."` line records the recovery sheet that offers `text`, which it keeps.
+fn showLostText(s: *Sink, text: []u8) void {
+    put("lost text ");
+    quoted(text);
+    put("\n");
+    s.lost_texts.append(gpa, text) catch oom();
+}
+
+/// Before the REMOVE of the siblings `first ... last`: the text of a field in them that the app
+/// has not heard would go with it (a composition, a token that is still typed, a changed draft
+/// of an editable label), so a recovery sheet offers it.
+fn dropLostText(s: *Sink, first: u32, last: u32) void {
+    if (liveEdit(s)) |e| if (goesWith(s, e.field[0], first, last)) {
+        var done = e.*;
+        s.edit = null;
+        defer done.deinit();
+        const token = std.mem.eql(u8, s.node(done.field[0]).name, "token-field");
+        const unheard = if (token) done.text.items.len > 0 else !std.mem.eql(u8, done.text.items, done.before);
+        if (unheard) showLostText(s, gpa.dupe(u8, done.text.items) catch oom());
+    };
+    const c = liveComposition(s) orelse return;
+    if (!goesWith(s, c.field[0], first, last)) return;
+    var done = c.*;
+    s.composition = null;
+    defer done.deinit();
+    if (s.mutant_lost_silent) return;
+    showLostText(s, done.shown());
+}
+
+/// A step at the recovery sheet, found by its labels: its message (`expect-visible`,
+/// `expect-absent`, `expect-count`) and its buttons (`click (label "Discard")` or
+/// `"Copy Text"`, of the first sheet). False for any other step or locator.
+fn lostTextStep(s: *Sink, verb: []const u8, l: Loc, args: []const []const u8) Bad!bool {
+    if (l.by != .label) return false;
+    const eq = std.mem.eql;
+    const sheets = s.lost_texts.items.len;
+    if (eq(u8, verb, "click")) {
+        if (sheets == 0 or !(eq(u8, l.arg, "Discard") or eq(u8, l.arg, "Copy Text"))) return false;
+        s.resetCounts();
+        gpa.free(s.lost_texts.orderedRemove(0));
+        return true;
+    }
+    if (!eq(u8, l.arg, lost_text_message)) return false;
+    if (eq(u8, verb, "expect-absent")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 0) return failf("{d} found", .{sheets});
+    } else if (eq(u8, verb, "expect-count")) {
+        if (args.len != 1) return error.BadStep;
+        try expectNum("count", sheets, try num(args[0]));
+    } else if (eq(u8, verb, "expect-visible")) {
+        if (args.len != 0) return error.BadStep;
+        if (sheets != 1) return failf("label \"{s}\": {d} found, 1 expected", .{ l.arg, sheets });
+    } else return false;
+    return true;
+}
+
+/// `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`: an input
+/// method at the focused text field. A preedit starts or changes the composition and sends
+/// nothing; an empty one cancels it. A commit (or a cleared preedit and a commit in one pass,
+/// which is one commit) puts TEXT in place of the preedit and sends one `input`. CURSOR, the
+/// caret in the preedit, has no effect here.
+fn imeStep(s: *Sink, rest: []const []const u8) Bad!void {
+    if (rest.len < 2 or !isQuoted(rest[1])) return error.BadStep;
+    const eq = std.mem.eql;
+    const action = rest[0];
+    const text = rest[1][1..];
+    const preedit = eq(u8, action, "preedit");
+    if (rest.len != 2 and !(preedit and rest.len == 3)) return error.BadStep;
+    if (!preedit and !eq(u8, action, "commit") and !eq(u8, action, "clear-commit")) return error.BadStep;
+    if (!alive(s, s.focus) or !takesFocus(s.node(s.focus[0]))) return failf("no text field or text area has the focus", .{});
+    s.resetCounts();
+    if (eq(u8, s.node(s.focus[0]).name, "token-field")) {
+        if (!eq(u8, action, "commit")) return failf("a token-field takes `ime commit` only here", .{});
+        return typeTokens(s, s.focus[0], text);
+    }
+    if (liveComposition(s) == null) {
+        const value = Sink.attrOf(s.node(s.focus[0]), "value") orelse "";
+        s.composition = .{ .field = s.focus, .before = gpa.dupe(u8, value) catch oom(), .at = @min(s.caret, value.len), .preedit = &.{} };
+    }
+    const c = &s.composition.?;
+    gpa.free(c.preedit);
+    c.preedit = gpa.dupe(u8, text) catch oom();
+    if (!preedit) return endComposition(s, true);
+    if (text.len == 0) return endComposition(s, false);
+    if (s.mutant_preedit_input) {
+        const shown = c.shown();
+        defer gpa.free(shown);
+        try send(s, c.field[0], "input", shown);
+    }
 }
 
 /// After a start: the first element that takes the focus, in the tree's order, gets it, as
@@ -2904,6 +4907,11 @@ fn left(s: *Sink, late: bool) Bad!void {
 }
 
 fn step(s: *Sink, w: []const []const u8) Bad!void {
+    try stepAct(s, w);
+    try resumeQuit(s);
+}
+
+fn stepAct(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
     if (eq(u8, verb, "host-parts")) {
@@ -2943,6 +4951,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "app-state")) {
@@ -3225,6 +5234,65 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const l = try locate(s, w[2 .. w.len - 1]);
         if (2 + l.used + 1 != w.len) return error.BadStep;
         try send(s, l.h, w[1], w[w.len - 1][1..]);
+    } else if (eq(u8, verb, "close-window")) {
+        // MS-L1: the close button of the main window; MS-W2: `close-window N`, of window N in
+        // mount order (as `windows` lists them).
+        if (w.len > 2) return error.BadStep;
+        var list: std.ArrayList(u32) = .empty;
+        defer list.deinit(gpa);
+        windowList(s, &list);
+        const at = if (w.len == 2) std.fmt.parseInt(usize, w[1], 10) catch return error.BadStep else 0;
+        if (at >= list.items.len) return failf("there is no window {d}: {d} are open", .{ at, list.items.len });
+        try closeWindow(s, list.items[at]);
+    } else if (eq(u8, verb, "windows")) {
+        // MS-W2: the windows in mount order.
+        if (w.len != 1) return error.BadStep;
+        printWindows(s);
+    } else if (eq(u8, verb, "status-item")) {
+        // `status-item "KEY" "ITEM"...`, or `status-item "KEY"` for a click.
+        if (w.len < 2 or !isQuoted(w[1])) return error.BadStep;
+        var buf: [16][]const u8 = undefined;
+        try chooseInStatusItem(s, w[1][1..], try quotedPath(w[2..], 0, &buf));
+    } else if (eq(u8, verb, "status")) {
+        if (w.len != 1) return error.BadStep;
+        printStatusItems(s);
+    } else if (eq(u8, verb, "dock")) {
+        if (w.len != 1) return error.BadStep;
+        printDock(s);
+    } else if (eq(u8, verb, "toolbar")) {
+        // MS-TB1: the toolbars of the windows.
+        if (w.len != 1) return error.BadStep;
+        printToolbars(s);
+    } else if (eq(u8, verb, "split")) {
+        // MS-SP1: the split views.
+        if (w.len != 1) return error.BadStep;
+        printSplits(s);
+    } else if (eq(u8, verb, "panes")) {
+        // MS-SP1: the panes of the windows.
+        if (w.len != 1) return error.BadStep;
+        printPanes(s);
+    } else if (eq(u8, verb, "quit")) {
+        if (w.len != 1) return error.BadStep;
+        try startQuit(s);
+    } else if (eq(u8, verb, "answer")) {
+        // `answer "TITLE"`: a button of the sheet "Discard unsaved changes?".
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try answerQuestion(s, w[1][1..]);
+    } else if (eq(u8, verb, "menu")) {
+        // MS-M2: `menu "TITLE"... "ITEM"`, an item of the menu bar.
+        var buf: [16][]const u8 = undefined;
+        try chooseInBar(s, try quotedPath(w[1..], 2, &buf));
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`: the locator is the tag
+        // and its text, then the path.
+        const l = try locate(s, w[1..]);
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(w[1 + l.used ..], 1, &buf);
+        if (eq(u8, verb, "menu-button")) try chooseInMenuButton(s, l.h, path) else try chooseInContextMenu(s, l.h, path);
+    } else if (eq(u8, verb, "press")) {
+        // `press "WORD"`: a key in the words of Shortcuts.swift (`cmd+n`).
+        if (w.len != 2 or !isQuoted(w[1])) return error.BadStep;
+        try hearKey(s, w[1][1..]);
     } else {
         // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
         const Verb = struct { name: []const u8, event: []const u8, data: bool };
@@ -3250,7 +5318,22 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         } else if (eq(u8, verb, "toggle")) {
             data = if (checked(s.node(l.h))) "false" else "true";
         }
-        try send(s, l.h, v.event, data);
+        var event = v.event;
+        if (eq(u8, verb, "fill") and try fillEdit(s, l.h, data)) return;
+        if (eq(u8, verb, "click") and eq(u8, s.node(l.h).name, "toolbar-button") and !isEnabled(s.node(l.h)))
+            return failf("the toolbar button \"{s}\" is disabled", .{s.textOf(l.h)});
+        if (eq(u8, verb, "click") and isEditableText(s, l.h)) {
+            _ = try beginEdit(s, l.h);
+            return;
+        }
+        if (eq(u8, verb, "fill") and isPicker(s.node(l.h).name)) event = "change";
+        // A disclosure's `toggle` is its own event.
+        if (eq(u8, verb, "toggle") and eq(u8, s.node(l.h).name, "disclosure")) {
+            event = "toggle";
+            data = toggled(s.node(l.h));
+        }
+        try checkNotBlocked(s, l.h);
+        try send(s, l.h, event, data);
     }
 }
 
@@ -3311,7 +5394,7 @@ fn devLoop(s: *Sink, ms: i64) void {
 
 /// The steps that change nothing and have no `=` line.
 fn quietStep(verb: []const u8) bool {
-    for ([_][]const u8{ "dump", "render", "select", "caret", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    for ([_][]const u8{ "dump", "render", "select", "caret", "windows", "toolbar", "status", "dock", "split", "panes", "dev", "local-storage", "session-storage", "expect-storage", "expect-no-storage" }) |q| if (std.mem.eql(u8, verb, q)) return true;
     return false;
 }
 
@@ -3325,17 +5408,44 @@ const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
 /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
 fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
-    if (eq(u8, role, "button")) return &.{ "button", "file-button" };
+    if (eq(u8, role, "button")) return &.{ "button", "file-button", "menu-button", "toolbar-button", "toolbar-menu" };
+    if (eq(u8, role, "toolbar")) return &.{"toolbar"};
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
-    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
+    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area", "token-field" };
     if (eq(u8, role, "slider")) return &.{"slider"};
-    if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
-    if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
+    if (eq(u8, role, "switch")) return &.{"switch"};
+    if (eq(u8, role, "radio")) return &.{"radio"};
+    if (eq(u8, role, "group")) return &.{ "vstack", "hstack", "group-box" };
+    if (eq(u8, role, "spinbutton")) return &.{"stepper"};
+    if (eq(u8, role, "combobox")) return &.{ "dropdown", "combo-box" };
+    if (eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "searchbox")) return &.{ "search-field", "toolbar-search" };
+    if (eq(u8, role, "radiogroup")) return &.{"segmented"};
+    if (eq(u8, role, "tablist")) return &.{ "segmented", "tabs" };
+    if (eq(u8, role, "tab")) return &.{"tab"};
     if (eq(u8, role, "progressbar")) return &.{"progress"};
+    if (eq(u8, role, "link")) return &.{"link"};
+    if (eq(u8, role, "meter")) return &.{"meter"};
     if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
     if (eq(u8, role, "separator")) return &.{"divider"};
-    if (eq(u8, role, "list")) return &.{"list"};
+    // MC-S22: tiles are a list to VoiceOver, each tile a cell.
+    if (eq(u8, role, "list")) return &.{ "list", "tiles" };
     if (eq(u8, role, "listitem")) return &.{"row"};
+    if (eq(u8, role, "cell")) return &.{"row"};
+    // MC-S18: a `list` with columns is a table; a column is its header.
+    if (eq(u8, role, "table") or eq(u8, role, "grid")) return &.{"list"};
+    if (eq(u8, role, "row")) return &.{"row"};
+    if (eq(u8, role, "columnheader")) return &.{"column"};
+    // MC-S21: an outline is a tree, its rows are its items.
+    if (eq(u8, role, "tree")) return &.{"outline"};
+    if (eq(u8, role, "treeitem")) return &.{"row"};
+    if (eq(u8, role, "window")) return &.{"window"};
+    if (eq(u8, role, "dialog")) return &.{"dialog"};
+    if (eq(u8, role, "sheet")) return &.{"sheet"};
+    if (eq(u8, role, "popover")) return &.{"popover"};
+    if (eq(u8, role, "menubar")) return &.{"menu-bar"};
+    if (eq(u8, role, "menu")) return &.{ "menu", "context-menu" };
+    if (eq(u8, role, "menuitem")) return &.{"menu-item"};
     return null;
 }
 
@@ -3370,6 +5480,10 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
         .css => return if (l.arg.len > 1 and l.arg[0] == '#') std.mem.eql(u8, Sink.attrOf(n, "id") orelse "\x00", l.arg[1..]) else std.mem.eql(u8, n.name, l.arg),
         .role => {
             const tags = roleTags(l.name) orelse return false;
+            // A tree's item is a row of an outline (MC-S21), not of a list.
+            if (std.mem.eql(u8, l.name, "treeitem") and (n.parent == NONE or !std.mem.eql(u8, s.node(n.parent).name, "outline"))) return false;
+            // A cell is a tile (MC-S22), not a row of a list.
+            if (std.mem.eql(u8, l.name, "cell") and (n.parent == NONE or !std.mem.eql(u8, s.node(n.parent).name, "tiles"))) return false;
             for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.nameOf(h), l.arg);
             return false;
         },
@@ -3390,7 +5504,9 @@ fn specMatch(s: *Sink, h: u32, l: Loc) bool {
 }
 
 fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
+    if (isWaitingModal(s, h)) return;
     if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
+    if (hidesKids(s, h)) return;
     for (s.node(h).kids.items) |k| specAll(s, k, l, out);
 }
 
@@ -3482,18 +5598,394 @@ fn listRows(s: *Sink, h: u32) u64 {
         // A lazy list (WN): the table has one row for each place (the mutant: one for each mounted row).
         if (!s.mutant_lazy_rows) return lz.len + t.leavers;
         var mounted: u64 = 0;
-        for (s.node(h).kids.items) |k| if (s.node(k).kind == ops.PROTO_ELEMENT) {
+        for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
             mounted += 1;
         };
         return mounted;
     };
     var total: u64 = 0;
-    for (s.node(h).kids.items) |k| {
-        const c = s.node(k);
-        if (c.kind != ops.PROTO_ELEMENT) continue;
+    for (s.node(h).kids.items) |k| if (isTableRow(s.node(k))) {
         total += 1;
-    }
+    };
     return total;
+}
+
+/// A child of a `list` that is one table row: an element, but not a `column` (MC-S18).
+fn isTableRow(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and !isColumn(n);
+}
+
+/// A `column` of a table (MC-S18): a header of its `list`, no row.
+fn isColumn(n: *const Node) bool {
+    return n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "column");
+}
+
+/// An element whose children are table rows: a `list`, an `outline` (MC-S21), or `tiles`
+/// (MC-S22, Tiles.swift: each row is a tile, with the selection and activate of a list).
+fn isTableName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "outline") or std.mem.eql(u8, name, "tiles");
+}
+
+/// A table element that can hold a lazy each: a `list`, or `tiles` (MC-S22).
+fn isLazyTableName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "list") or std.mem.eql(u8, name, "tiles");
+}
+
+/// An attribute of a row that its table reads at the batch's end: `selected`, and in an
+/// outline the tree's `depth`, `branch` and `open` (Outline.swift `outlineRowAttributes`).
+fn isRowStateAttr(table: []const u8, attr: []const u8) bool {
+    if (std.mem.eql(u8, attr, "selected")) return true;
+    if (!std.mem.eql(u8, table, "outline")) return false;
+    return std.mem.eql(u8, attr, "depth") or std.mem.eql(u8, attr, "branch") or std.mem.eql(u8, attr, "open");
+}
+
+/// A click on the header of `column` (Tables.swift `pressColumn`): `sort` at its list with the
+/// column's place among the list's columns, ascending unless the list's `sort` is ascending
+/// on this column already. A column with `sortable` false, or a list without `onsort`, sends
+/// nothing.
+fn sortClick(s: *Sink, column: u32) Bad!void {
+    const list = s.node(column).parent;
+    if (list == NONE or !isTableName(s.node(list).name)) return failf("the column is not in a list", .{});
+    if (std.mem.eql(u8, Sink.attrOf(s.node(column), "sortable") orelse "true", "false")) return failf("the column is not sortable", .{});
+    var place: u32 = 0;
+    for (s.node(list).kids.items) |k| {
+        if (k == column) break;
+        if (std.mem.eql(u8, s.node(k).name, "column")) place += 1;
+    }
+    if (s.mutant_sort_column) place += 1;
+    var buf: [32]u8 = undefined;
+    const ascending = std.fmt.bufPrint(&buf, "asc:{d}", .{place}) catch unreachable;
+    const flipped = std.mem.eql(u8, Sink.attrOf(s.node(list), "sort") orelse "none", ascending);
+    var word: [32]u8 = undefined;
+    const data = std.fmt.bufPrint(&word, "{s}:{d}", .{ if (flipped) "desc" else "asc", place }) catch unreachable;
+    return send(s, list, "sort", data);
+}
+
+// ---------------------------------------------------------------------------
+// The selection model of a list (MC-S19, Lists.swift): `selection` on the list, `selected` on a
+// row, `select` and `activate` at a row, `selectionchange` at the list with the places.
+// ---------------------------------------------------------------------------
+
+const SelectionMode = enum { none, single, multiple };
+
+/// The list's `selection` (`Mac.list_selection_word`); `single` when it has none.
+fn selectionMode(list: *const Node) SelectionMode {
+    const word = Sink.attrOf(list, "selection") orelse return .single;
+    if (std.mem.eql(u8, word, "none")) return .none;
+    if (std.mem.eql(u8, word, "multiple")) return .multiple;
+    return .single;
+}
+
+/// The mounted rows of `list` that do not wait for their outro, with their places, in order
+/// (Lists.swift `mountedRows` and `places(ofRows:)`): a row that waits for its outro is no place.
+/// A lazy list's rows have the table rows of `lazyPlaces`, less the leaving rows before them.
+fn mountedPlaces(s: *Sink, list: u32, out: *std.ArrayList([2]u32)) void {
+    const t = s.tables.getPtr(list) orelse return;
+    if (t.lazy != null) {
+        for (t.places.items) |p| {
+            if (s.node(p[0]).leaving) continue;
+            var before: u32 = 0;
+            for (t.places.items) |q| if (q[1] < p[1] and s.node(q[0]).leaving) {
+                before += 1;
+            };
+            out.append(gpa, .{ p[0], p[1] - before }) catch oom();
+        }
+        return;
+    }
+    var place: u32 = 0;
+    for (s.node(list).kids.items) |k| {
+        const n = s.node(k);
+        if (!isTableRow(n) or n.leaving) continue;
+        out.append(gpa, .{ k, place }) catch oom();
+        place += 1;
+    }
+}
+
+/// The place of row `h` of `list`, or null when it waits for its outro.
+fn rowPlace(s: *Sink, list: u32, h: u32) ?u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, list, &mounted);
+    for (mounted.items) |m| if (m[0] == h) return m[1];
+    return null;
+}
+
+/// The mounted row of `list` at `place`, or NONE.
+fn rowAtPlace(s: *Sink, list: u32, place: u32) u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, list, &mounted);
+    for (mounted.items) |m| if (m[1] == place) return m[0];
+    return NONE;
+}
+
+/// The number of places of `list`: its table rows less the rows that wait for their outro.
+fn placeCount(s: *Sink, list: u32) u64 {
+    const t = s.tables.get(list) orelse return 0;
+    if (t.lazy) |lz| return lz.len;
+    var count: u64 = 0;
+    for (s.node(list).kids.items) |k| {
+        if (isTableRow(s.node(k)) and !s.node(k).leaving) count += 1;
+    }
+    return count;
+}
+
+fn placeHas(places: []const u32, place: u32) bool {
+    return std.mem.indexOfScalar(u32, places, place) != null;
+}
+
+/// Put `place` in the ascending list `places`, unless it is there.
+fn placePut(places: *std.ArrayList(u32), place: u32) void {
+    var at: usize = 0;
+    while (at < places.items.len and places.items[at] < place) at += 1;
+    if (at < places.items.len and places.items[at] == place) return;
+    places.insert(gpa, at, place) catch oom();
+}
+
+fn placeDrop(places: *std.ArrayList(u32), place: u32) void {
+    if (std.mem.indexOfScalar(u32, places.items, place)) |at| _ = places.orderedRemove(at);
+}
+
+/// A click on row `row` of a list (Lists.swift `select(row:extend:toggle:)`): the row alone;
+/// with `multiple`, Shift (`:mods "Shift"`) adds the places from the last click to it, and
+/// Command (`:mods "Primary"`) puts it in or takes it out. `none` selects nothing.
+fn rowClick(s: *Sink, row: u32, o: Ptr) Bad!void {
+    if (o.mods & ~@as(u32, 3) != 0) return error.BadStep;
+    const list = s.node(row).parent;
+    if (list == NONE or s.tables.get(list) == null) return failf("the row is not in a list", .{});
+    s.key_list = .{ list, s.node(list).gen };
+    const mode = selectionMode(s.node(list));
+    if (mode == .none) return;
+    const place = rowPlace(s, list, row) orelse return failf("the row waits for its outro", .{});
+    const t = s.tables.getPtr(list).?;
+    var next = t.selected.clone(gpa) catch oom();
+    defer next.deinit(gpa);
+    const several = mode == .multiple;
+    if (several and o.mods & 2 != 0 and t.anchor != null) {
+        const from = t.anchor.?;
+        var p = @min(from, place);
+        while (p <= @max(from, place)) : (p += 1) placePut(&next, p);
+    } else {
+        t.anchor = place;
+        if (several and o.mods & 1 != 0) {
+            if (placeHas(next.items, place)) placeDrop(&next, place) else placePut(&next, place);
+        } else {
+            next.clearRetainingCapacity();
+            next.append(gpa, place) catch oom();
+        }
+    }
+    return tellSelection(s, list, if (placeHas(next.items, place)) row else NONE, next.items);
+}
+
+/// The user changed the selection of `list` to `next` (Lists.swift `tableViewSelectionDidChange`):
+/// nothing when it is the same; else `select` at `row` (the row the table names; NONE: none),
+/// then `selectionchange` at the list with the places as the user left them.
+fn tellSelection(s: *Sink, list: u32, row: u32, next: []const u32) Bad!void {
+    const t = s.tables.getPtr(list).?;
+    if (std.mem.eql(u32, t.selected.items, next)) return;
+    t.selected.clearRetainingCapacity();
+    t.selected.appendSlice(gpa, next) catch oom();
+    if (std.mem.eql(u8, s.node(list).name, "outline")) holdSelected(s, list, t);
+    var word: std.ArrayList(u8) = .empty;
+    defer word.deinit(gpa);
+    for (next, 0..) |_, i| {
+        const place = if (s.mutant_places) next[next.len - 1 - i] else next[i];
+        if (i > 0) word.append(gpa, ' ') catch oom();
+        word.print(gpa, "{d}", .{place}) catch oom();
+    }
+    const list_id: [2]u32 = .{ list, s.node(list).gen };
+    if (row != NONE and s.route(row, "select") != null) try send(s, row, "select", "");
+    if (alive(s, list_id) and s.route(list, "selectionchange") != null) try send(s, list, "selectionchange", word.items);
+}
+
+/// `activate` at the mounted row at each of `places` that hears it, in order (Lists.swift
+/// `activate(rows:)`); false when none does.
+fn activatePlaces(s: *Sink, list: u32, places: []const u32) Bad!bool {
+    var sent = false;
+    for (places) |place| {
+        const row = rowAtPlace(s, list, place);
+        if (row == NONE or s.route(row, "activate") == null) continue;
+        try send(s, row, "activate", "");
+        sent = true;
+    }
+    return sent;
+}
+
+/// Return at the list of the last row click (Tables.swift `ListTable.keyDown`): each selected
+/// row activates; false when none hears `activate`.
+fn activateSelected(s: *Sink) Bad!bool {
+    if (!alive(s, s.key_list)) return false;
+    const list = s.key_list[0];
+    const t = s.tables.getPtr(list) orelse return false;
+    const places = gpa.dupe(u32, t.selected.items) catch oom();
+    defer gpa.free(places);
+    return activatePlaces(s, list, places);
+}
+
+// ---------------------------------------------------------------------------
+// An outline (MC-S21, Outline.swift): the rows it shows in pre-order, each with its `depth`;
+// a `branch` row is `open` or not, and the app owns it.
+// ---------------------------------------------------------------------------
+
+fn rowFlag(n: *const Node, name: []const u8) bool {
+    return std.mem.eql(u8, Sink.attrOf(n, name) orelse "false", "true");
+}
+
+/// `OutlineBox.indexRows`: a row is at most one deeper than the row before it, and a row is
+/// under an open branch. Else the Swift host stops (`fatal`), and so does this one.
+fn checkOutline(s: *Sink, l: u32) void {
+    // For each level above the row: whether its row is an open branch.
+    var open: std.ArrayList(bool) = .empty;
+    defer open.deinit(gpa);
+    var place: u32 = 0;
+    for (s.node(l).kids.items) |k| {
+        const n = s.node(k);
+        if (!isTableRow(n) or n.leaving) continue;
+        const word = Sink.attrOf(n, "depth") orelse "0";
+        const depth = std.fmt.parseInt(u32, word, 10) catch std.debug.panic("sink: outline {d}: row {d} has depth {s}", .{ l, place, word });
+        if (depth > open.items.len) std.debug.panic("sink: outline {d}: row {d} has depth {s}: a row is at most one deeper than the row before it", .{ l, place, word });
+        open.shrinkRetainingCapacity(depth);
+        if (open.items.len > 0 and !open.items[open.items.len - 1]) std.debug.panic("sink: outline {d}: row {d} is under a row that is not an open branch", .{ l, place });
+        open.append(gpa, rowFlag(n, "branch") and rowFlag(n, "open")) catch oom();
+        place += 1;
+    }
+}
+
+/// Keep the rows of the outline's selected places (`held`).
+fn holdSelected(s: *Sink, l: u32, t: *Table) void {
+    t.held.clearRetainingCapacity();
+    for (t.selected.items) |place| {
+        const row = rowAtPlace(s, l, place);
+        if (row != NONE) t.held.append(gpa, .{ row, s.node(row).gen }) catch oom();
+    }
+}
+
+/// The selected places are those of the held rows that are still shown, where they are now.
+fn placeHeld(s: *Sink, l: u32, t: *Table) void {
+    t.selected.clearRetainingCapacity();
+    for (t.held.items) |r| {
+        if (!alive(s, r)) continue;
+        if (rowPlace(s, l, r[0])) |place| placePut(&t.selected, place);
+    }
+}
+
+/// `toggle` at outline row `row` with `open`, when it is a branch that is not so already and it
+/// hears `toggle` (`OutlineBox.ask`). False: nothing sent.
+fn askToggle(s: *Sink, row: u32, open: bool) Bad!bool {
+    const n = s.node(row);
+    if (!rowFlag(n, "branch") or rowFlag(n, "open") == open) return false;
+    if (s.route(row, "toggle") == null) return false;
+    try send(s, row, "toggle", if (open) "true" else "false");
+    return true;
+}
+
+/// The row before the row at `place` of outline `l` that is one depth less, or NONE.
+fn parentRow(s: *Sink, l: u32, place: u32) u32 {
+    var mounted: std.ArrayList([2]u32) = .empty;
+    defer mounted.deinit(gpa);
+    mountedPlaces(s, l, &mounted);
+    const rowDepth = struct {
+        fn of(n: *const Node) u32 {
+            return std.fmt.parseInt(u32, Sink.attrOf(n, "depth") orelse "0", 10) catch 0;
+        }
+    }.of;
+    var at: usize = 0;
+    while (at < mounted.items.len and mounted.items[at][1] != place) at += 1;
+    if (at == mounted.items.len) return NONE;
+    const depth = rowDepth(s.node(mounted.items[at][0]));
+    while (at > 0) {
+        at -= 1;
+        if (rowDepth(s.node(mounted.items[at][0])) < depth) return mounted.items[at][0];
+    }
+    return NONE;
+}
+
+/// Right (`open`) or Left at the outline of the last row click (`OutlineTable.keyDown`,
+/// `OutlineBox.discloseSelected`): each selected branch that is not so already hears `toggle`;
+/// Left with none to close selects the parent of the first selected row, as a click on it.
+/// False when the last row click was not in an outline or no row is selected.
+fn outlineKey(s: *Sink, open: bool) Bad!bool {
+    if (!alive(s, s.key_list)) return false;
+    const l = s.key_list[0];
+    if (!std.mem.eql(u8, s.node(l).name, "outline")) return false;
+    const t = s.tables.getPtr(l) orelse return false;
+    if (t.selected.items.len == 0) return false;
+    const places = gpa.dupe(u32, t.selected.items) catch oom();
+    defer gpa.free(places);
+    const list_id = s.key_list;
+    var asked = false;
+    for (places) |place| {
+        if (!alive(s, list_id)) break;
+        const row = rowAtPlace(s, l, place);
+        if (row != NONE and try askToggle(s, row, open)) asked = true;
+    }
+    if (!open and !asked and alive(s, list_id)) {
+        const parent = parentRow(s, l, places[0]);
+        if (parent != NONE) try rowClick(s, parent, .{});
+    }
+    return true;
+}
+
+/// `host "select-rows" "#ID" PLACE...` (Lists.swift `select(places:)`): the user selects the
+/// places of the list `id`, a lazy list's places that are not mounted too, as Command-A or a
+/// Shift click past the mounted rows does. `select` goes to the row at the last place when it
+/// is mounted (AppKit's `selectedRow`). False for another host line. The Spec.swift
+/// `selectRowsStep` twin.
+fn selectRowsStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    if (rest.len < 2 or !std.mem.eql(u8, try text1(rest, 0), "select-rows")) return false;
+    const list = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, 1), .nth = null });
+    if (!isTableName(s.node(list).name)) return failf("{s} is not a list", .{s.node(list).name});
+    var next: std.ArrayList(u32) = .empty;
+    defer next.deinit(gpa);
+    for (rest[2..], 2..) |_, i| {
+        const place = std.fmt.parseInt(u32, try text1(rest, i), 10) catch return error.BadStep;
+        placePut(&next, place);
+    }
+    const mode = selectionMode(s.node(list));
+    if (rest.len > 3 and mode != .multiple) return failf("the list takes one selected row (selection is not multiple)", .{});
+    if (next.items.len > 0 and next.items[next.items.len - 1] >= placeCount(s, list)) return failf("the list has no place {d}", .{next.items[next.items.len - 1]});
+    s.key_list = .{ list, s.node(list).gen };
+    if (mode == .none) return true;
+    s.resetCounts();
+    const last = if (next.items.len > 0) rowAtPlace(s, list, next.items[next.items.len - 1]) else NONE;
+    try tellSelection(s, list, last, next.items);
+    return true;
+}
+
+/// `host "drag-row" "#ID" PLACE GAP` (MC-S20, Tables.swift): the user drags the row at PLACE of
+/// the list `id` and drops it before the row at GAP. The press selects the row unless it is
+/// selected, the drag takes all selected rows, and the list hears `reorder` with their places
+/// and GAP, both in the list before the move. False for another host line. The Spec.swift
+/// `dragRowStep` twin.
+fn dragRowStep(s: *Sink, rest: []const []const u8) Bad!bool {
+    if (rest.len != 4 or !std.mem.eql(u8, try text1(rest, 0), "drag-row")) return false;
+    const list = try specOne(s, .{ .by = .css, .name = "css", .arg = try text1(rest, 1), .nth = null });
+    if (!std.mem.eql(u8, s.node(list).name, "list")) return failf("{s} is not a list", .{s.node(list).name});
+    if (Sink.attrOf(s.node(list), "reorder") == null) return failf("the list has no reorder", .{});
+    const place = std.fmt.parseInt(u32, try text1(rest, 2), 10) catch return error.BadStep;
+    const gap = std.fmt.parseInt(u32, try text1(rest, 3), 10) catch return error.BadStep;
+    if (gap > placeCount(s, list)) return failf("the list has no place {d}", .{gap});
+    const row = rowAtPlace(s, list, place);
+    if (row == NONE) return failf("the list has no mounted row at place {d}", .{place});
+    const list_id: [2]u32 = .{ list, s.node(list).gen };
+    s.key_list = list_id;
+    s.resetCounts();
+    const pressed = [_]u32{place};
+    if (selectionMode(s.node(list)) != .none and !placeHas(s.tables.get(list).?.selected.items, place)) {
+        s.tables.getPtr(list).?.anchor = place;
+        try tellSelection(s, list, row, &pressed);
+    }
+    if (!alive(s, list_id) or s.route(list, "reorder") == null) return true;
+    const selected = s.tables.get(list).?.selected.items;
+    var word: std.ArrayList(u8) = .empty;
+    defer word.deinit(gpa);
+    for (if (placeHas(selected, place)) selected else &pressed, 0..) |p, i| {
+        if (i > 0) word.append(gpa, ' ') catch oom();
+        word.print(gpa, "{d}", .{p}) catch oom();
+    }
+    word.print(gpa, "\t{d}", .{gap}) catch oom();
+    try send(s, list, "reorder", word.items);
+    return true;
 }
 
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
@@ -3569,6 +6061,11 @@ fn awaitWork(s: *Sink) Bad!void {
 }
 
 fn specStep(s: *Sink, w: []const []const u8) Bad!void {
+    try specAct(s, w);
+    try resumeQuit(s);
+}
+
+fn specAct(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
     const rest = w[1..];
@@ -3661,6 +6158,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.calls += boink_engine_test_calls();
         s.sync();
         try focusFirst(s);
+        try openWindows(s);
         return;
     }
     if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
@@ -3685,17 +6183,55 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" has \"{s}\"", .{ name, g[0..n] });
         return;
     }
+    if (eq(u8, verb, "host-answer")) {
+        // `host-answer "NAME" "TEXT" [:status N] [:hold]` (spec_host.zig).
+        if (rest.len < 2) return error.BadStep;
+        var answer = spec_host.Answer{ .status = 200, .text = try text1(rest, 1), .hold = false };
+        var k: usize = 2;
+        while (k < rest.len) : (k += 1) {
+            if (eq(u8, rest[k], ":hold")) {
+                answer.hold = true;
+            } else if (eq(u8, rest[k], ":status") and k + 1 < rest.len) {
+                k += 1;
+                answer.status = std.math.cast(u16, try num(rest[k])) orelse return error.BadStep;
+            } else return error.BadStep;
+        }
+        spec_host.stage(try text1(rest, 0), answer);
+        return;
+    }
+    if (eq(u8, verb, "host-event")) {
+        if (rest.len != 2) return error.BadStep;
+        return hostEvent(s, try text1(rest, 0), try text1(rest, 1));
+    }
+    if (eq(u8, verb, "expect-host")) {
+        if (rest.len > 1) return error.BadStep;
+        if (rest.len == 0) {
+            if (spec_host.unexpected()) |r| return failf("the host has the request {s}", .{r});
+            return;
+        }
+        const want = try text1(rest, 0);
+        if (spec_host.expect(want)) return;
+        const got = spec_host.unexpected() orelse return failf("no request \"{s}\": the log is empty", .{want});
+        return failf("no request \"{s}\"; the oldest one is {s}", .{ want, got });
+    }
     if (eq(u8, verb, "host")) {
         // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`.
         if (rest.len == 1 and eq(u8, try text1(rest, 0), "sim")) return;
+        if (try selectionStep(s, rest)) return;
+        if (try selectRowsStep(s, rest)) return;
+        if (try dragRowStep(s, rest)) return;
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect") and eq(u8, try text1(rest, 1), "running")) {
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum("running tasks", boink_engine_test_tasks(), want);
         }
-        // `host "expect" "fork-copies" "N"`, `"job-copies"`: lists the job glue copied (F8).
+        // `host "expect" "fork-copies" "N"`, `"job-copies"`: lists the job glue copied (F8);
+        // `"job-heaps"`, `"job-heap-bytes"`: the heaps of jobs and services (SV28).
         if (rest.len == 3 and eq(u8, try text1(rest, 0), "expect")) {
             const what = try text1(rest, 1);
-            const which: u32 = if (eq(u8, what, "fork-copies")) 0 else if (eq(u8, what, "job-copies")) 1 else return error.BadStep;
+            const names = [_][]const u8{ "fork-copies", "job-copies", "job-heaps", "job-heap-bytes" };
+            const which: u32 = for (names, 0..) |n, i| {
+                if (eq(u8, what, n)) break @intCast(i);
+            } else return error.BadStep;
             const want = std.fmt.parseInt(u64, try text1(rest, 2), 10) catch return error.BadStep;
             return expectNum(what, boink_engine_test_copies(which), want);
         }
@@ -3723,9 +6259,9 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectNum("subs", s.subs, want);
     }
     if (eq(u8, verb, "expect-document-title")) {
-        // `expect-document-title "T"`: the window's title, the text of the last mounted `<boink:title>`.
+        // `expect-document-title "T"`: the main window's title (`windowTitle`).
         if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
-        const got: []const u8 = if (s.titles.items.len == 0) "" else s.titles.items[s.titles.items.len - 1].text;
+        const got = s.windowTitle();
         if (!eq(u8, got, rest[0][1..])) return failf("the title is \"{s}\"", .{got});
         return;
     }
@@ -3778,6 +6314,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
             return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
         return;
     }
+    if (eq(u8, verb, "ime")) return imeStep(s, rest);
     if (eq(u8, verb, "scheme")) {
         // `scheme dark|light`: the system appearance changes; each `media` subscription is told.
         if (rest.len != 1 or !(eq(u8, rest[0], "dark") or eq(u8, rest[0], "light"))) return error.BadStep;
@@ -3791,6 +6328,66 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
         s.loopsReduced();
         return;
+    }
+    // The close guard and the quit (MS-L1): `close-window` (the main window) and its outcome
+    // `expect-held`, `quit`, `answer-question "TITLE"` and `expect-quit STATE`.
+    if (eq(u8, verb, "close-window")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return closeWindow(s, mainWindow(s));
+    }
+    if (eq(u8, verb, "expect-held")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = try text1(rest, 0);
+        const got = if (s.close_held) "close" else "none";
+        if (!eq(u8, got, want)) return failf("the outcome is \"{s}\"", .{got});
+        return;
+    }
+    if (eq(u8, verb, "quit")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return startQuit(s);
+    }
+    if (eq(u8, verb, "answer-question")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        return answerQuestion(s, try text1(rest, 0));
+    }
+    if (eq(u8, verb, "expect-quit")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = std.meta.stringToEnum(QuitState, rest[0]) orelse return error.BadStep;
+        if (s.quit != want) return failf("the quit is {s}", .{@tagName(s.quit)});
+        return;
+    }
+    if (eq(u8, verb, "reopen")) {
+        if (rest.len != 0) return error.BadStep;
+        if (s.quit == .done) return failf("the app has ended", .{});
+        s.resetCounts();
+        return reopen(s);
+    }
+    if (eq(u8, verb, "expect-running")) {
+        if (rest.len != 0) return error.BadStep;
+        return expectRunning(s);
+    }
+    // Menus (MS-M2): `menu "TITLE"... "ITEM"` chooses an item of the menu bar;
+    // `expect-menu-item STATE "TITLE"... "ITEM"` reads one.
+    if (eq(u8, verb, "menu")) {
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(rest, 2, &buf);
+        s.resetCounts();
+        return chooseInBar(s, path);
+    }
+    if (eq(u8, verb, "status-item")) {
+        if (rest.len < 1 or !isQuoted(rest[0])) return error.BadStep;
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(rest[1..], 0, &buf);
+        s.resetCounts();
+        return chooseInStatusItem(s, rest[0][1..], path);
+    }
+    if (eq(u8, verb, "expect-menu-item")) {
+        if (rest.len < 1) return error.BadStep;
+        var buf: [16][]const u8 = undefined;
+        return expectMenuItem(s, rest[0], try quotedPath(rest[1..], 2, &buf));
     }
     if (eq(u8, verb, "press")) {
         // A chord at the focus (C4): `press focused "Meta+n"`. The locator form is not read.
@@ -3836,6 +6433,7 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
+    if (try lostTextStep(s, verb, l, args)) return;
     // Checks that need no single element.
     if (eq(u8, verb, "expect-absent")) {
         if (args.len != 0) return error.BadStep;
@@ -3857,6 +6455,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return expectStr(s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-value")) {
         if (args.len != 1) return error.BadStep;
+        // A composing field shows its text from before with the preedit at the caret.
+        if (liveComposition(s)) |c| if (c.field[0] == h) {
+            const shown = c.shown();
+            defer gpa.free(shown);
+            return expectStr(shown, try text1(args, 0));
+        };
+        if (liveEdit(s)) |e| if (e.field[0] == h and isEditableText(s, h)) return expectStr(e.text.items, try text1(args, 0));
+        if (eq(u8, n.name, "token-field")) {
+            // The tokens, as a list in words.
+            const joined = std.mem.replaceOwned(u8, gpa, Sink.attrOf(n, "value") orelse "", "\n", ", ") catch oom();
+            defer gpa.free(joined);
+            return expectStr(joined, try text1(args, 0));
+        }
         return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-attr")) {
         if (args.len != 2) return error.BadStep;
@@ -3899,15 +6510,36 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return;
     }
     // Actions: one event at the element.
+    try checkNotBlocked(s, h);
     s.resetCounts();
     if (eq(u8, verb, "click")) {
-        // A click on a table row selects it; any other element gets the pointer's click (EV7).
-        if (eq(u8, n.name, "row")) return send(s, h, "select", "");
+        // A click on a table row selects it (MC-S19: Shift and Command too); any other element
+        // gets the pointer's click (EV7).
+        if (eq(u8, n.name, "row")) return rowClick(s, h, try parsePtr(args));
+        if (eq(u8, n.name, "column")) return sortClick(s, h);
+        if (isEditableText(s, h)) {
+            _ = try beginEdit(s, h);
+            return;
+        }
         return ptrClick(s, h, try parsePtr(args));
+    } else if (eq(u8, verb, "dblclick")) {
+        // A double click on a table row (MC-S19): the click selects it, the table's
+        // `doubleAction` activates it.
+        if (args.len != 0) return error.BadStep;
+        if (!eq(u8, n.name, "row") or n.parent == NONE or s.tables.get(n.parent) == null) return failf("the macOS runner double clicks a list row only, not {s}", .{n.name});
+        const row: [2]u32 = .{ h, n.gen };
+        try rowClick(s, h, .{});
+        if (!alive(s, row) or s.route(h, "activate") == null) return failf("no activate handler on the row", .{});
+        return send(s, h, "activate", "");
     } else if (eq(u8, verb, "context-click")) {
         var o = try parsePtr(args);
         o.button = 3;
         return ptrClick(s, h, o);
+    } else if (eq(u8, verb, "context-menu") or eq(u8, verb, "menu-button")) {
+        // MS-M2: `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
+        var buf: [16][]const u8 = undefined;
+        const path = try quotedPath(args, 1, &buf);
+        return if (eq(u8, verb, "menu-button")) chooseInMenuButton(s, h, path) else chooseInContextMenu(s, h, path);
     } else if (eq(u8, verb, "pointer-down")) {
         _ = try ptrDown(s, h, try parsePtr(args));
         return;
@@ -3940,16 +6572,26 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         return send(s, h, "submit", "");
     } else if (eq(u8, verb, "fill")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "input", try text1(args, 0));
+        if (try fillEdit(s, h, try text1(args, 0))) return;
+        return send(s, h, if (isPicker(n.name)) "change" else "input", try text1(args, 0));
     } else if (eq(u8, verb, "select-option")) {
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "change", try text1(args, 0));
+        const picked = try text1(args, 0);
+        // A combo box's pick is its text too (the Swift host's `comboBoxSelectionDidChange`).
+        if (eq(u8, n.name, "combo-box")) {
+            if (s.route(h, "input") != null) try send(s, h, "input", picked);
+            if (s.route(h, "change") == null) return;
+        }
+        return send(s, h, "change", picked);
     } else if (eq(u8, verb, "slide")) {
-        // The slider takes the value inside its range, as an NSSlider does, and sends `input`.
+        // The slider takes the value inside its range and on its `step`, as the Swift host's
+        // `onScale` does, and sends `input`.
         if (args.len != 1) return error.BadStep;
         const lo = std.fmt.parseFloat(f64, Sink.attrOf(n, "min") orelse "0") catch 0;
         const hi = std.fmt.parseFloat(f64, Sink.attrOf(n, "max") orelse "100") catch 100;
-        const v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        var v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        const by = std.fmt.parseFloat(f64, Sink.attrOf(n, "step") orelse "0") catch 0;
+        if (by > 0) v = lo + @round((v - lo) / by) * by;
         var buf: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{d}", .{@as(i64, @intFromFloat(@round(@min(@max(v, lo), hi))))}) catch return error.BadStep;
         return send(s, h, "input", text);
@@ -3982,17 +6624,19 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
 /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's files
 /// get handles in the engine (`boink_engine_test_file_add`; past 64 live they are refused)
 /// and the element gets its `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME`
-/// lines (as the Swift host's open panel and drop give it).
+/// lines (as the Swift host's open panel and drop give it). On a button with `folder` the
+/// NAME is a setup folder.
 fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     if (names.len == 0) return error.BadStep;
     const want = if (dropped) "drop-zone" else "file-button";
     if (!std.mem.eql(u8, s.node(h).name, want)) return failf("{s} needs a {s}, got {s}", .{ if (dropped) "drop" else "files", want, s.node(h).name });
     var lines: std.ArrayList(u8) = .empty;
     defer lines.deinit(gpa);
+    const folder = std.mem.eql(u8, Sink.attrOf(s.node(h), "folder") orelse "", "true");
     var refused: usize = 0;
     for (names) |w| {
         if (!isQuoted(w)) return error.BadStep;
-        const f = for (SETUP_FILES.items) |x| {
+        const f: SetupFile = if (folder) .{ .name = w[1..], .mime = "inode/directory", .text = "" } else for (SETUP_FILES.items) |x| {
             if (std.mem.eql(u8, x.name, w[1..])) break x;
         } else return failf("no file \"{s}\" in the setup", .{w[1..]});
         const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);
@@ -4008,7 +6652,222 @@ fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
     return send(s, h, "files", payload.items);
 }
 
-const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "local-storage", "session-storage" };
+/// The setup file `name`.
+fn setupFile(name: []const u8) ?SetupFile {
+    for (SETUP_FILES.items) |x| if (std.mem.eql(u8, x.name, name)) return x;
+    return null;
+}
+
+/// Give the setup files `names` handles, and write the refused count, then
+/// `ID\tSIZE\tMIME\tNAME` lines (core `Ctx.picked`) to `out`. `refused` counts those
+/// refused before.
+fn fileLines(out: *std.ArrayList(u8), names: []const []const u8, refused: usize) void {
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(gpa);
+    var total_refused = refused;
+    for (names) |name| {
+        const f = setupFile(name) orelse unreachable;
+        const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);
+        if (id == 0) {
+            total_refused += 1;
+            continue;
+        }
+        lines.print(gpa, "\n{d}\t{d}\t{s}\t{s}", .{ id, f.text.len, f.mime, f.name }) catch oom();
+    }
+    out.print(gpa, "{d}{s}", .{ total_refused, lines.items }) catch oom();
+}
+
+/// The names of `data`, tab-separated, each a file of the setup.
+fn setupNames(data: []const u8) Bad![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, data, '\t');
+    while (it.next()) |name| {
+        if (setupFile(name) == null) return failf("no file \"{s}\" in the setup", .{name});
+        names.append(gpa, name) catch oom();
+    }
+    return names.toOwnedSlice(gpa) catch oom();
+}
+
+/// `host-event "paste-text" "TEXT"` (`"paste-text N"`: TEXT N times) and `host-event
+/// "paste-files" "NAME\tNAME"`: the user pastes where no text field takes it. The newest
+/// `paste` subscription gets it.
+fn pasteEvent(s: *Sink, what: []const u8, times: ?[]const u8, data: []const u8) Bad!void {
+    var payload: std.ArrayList(u8) = .empty;
+    defer payload.deinit(gpa);
+    if (std.mem.eql(u8, what, "paste-text")) {
+        const n = if (times) |t| std.fmt.parseInt(usize, t, 10) catch return error.BadStep else 1;
+        if (data.len * n > MAX_PASTE_BYTES) {
+            payload.appendSlice(gpa, "too-large") catch oom();
+        } else {
+            payload.appendSlice(gpa, "text\n") catch oom();
+            for (0..n) |_| payload.appendSlice(gpa, data) catch oom();
+        }
+    }
+    const names = if (std.mem.eql(u8, what, "paste-files")) try setupNames(data) else &.{};
+    defer gpa.free(names);
+    s.resetCounts();
+    // A paste that nothing listens to is lost: no handles.
+    const sub = s.paste_subs.getLastOrNull() orelse return;
+    if (names.len > 0) {
+        payload.appendSlice(gpa, "files\n") catch oom();
+        fileLines(&payload, names, 0);
+    }
+    if (boink_engine_fire(sub.block, sub.index, payload.items.ptr, payload.items.len) == 0) return;
+    s.calls += boink_engine_test_calls();
+    s.sync();
+}
+
+/// `host-event "open-files" "NAME\tNAME"`: Finder or the Dock opens files with the app.
+fn openEvent(s: *Sink, data: []const u8) Bad!void {
+    const names = try setupNames(data);
+    defer gpa.free(names);
+    for (names) |name| {
+        if (s.kept_opens.items.len == MAX_KEPT_OPENS) {
+            s.refused_opens += 1;
+            continue;
+        }
+        s.kept_opens.append(gpa, gpa.dupe(u8, name) catch oom()) catch oom();
+    }
+    s.resetCounts();
+    s.deliverOpens();
+    // As App.swift `openFiles`: with no window in sight and no `open` subscription, `reopen`
+    // lets the app mount one.
+    if (s.open_subs.items.len == 0 and !hasWindowInSight(s)) reopen(s);
+}
+
+/// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+const HOST_EVENTS = [_][]const u8{ "paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "drag-out", "quit" };
+
+/// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+/// its subscriptions hear; with none, the event changes nothing.
+fn hostEvent(s: *Sink, name: []const u8, data: []const u8) Bad!void {
+    var parts = std.mem.splitScalar(u8, name, ' ');
+    const head = parts.first();
+    for (HOST_EVENTS) |known| {
+        if (std.mem.eql(u8, head, known)) break;
+    } else return failf("the test host has no event \"{s}\"", .{head});
+    if (std.mem.eql(u8, head, "paste-text") or std.mem.eql(u8, head, "paste-files")) return pasteEvent(s, head, parts.next(), data);
+    if (std.mem.eql(u8, head, "open-files")) return openEvent(s, data);
+    if (std.mem.eql(u8, head, "drag-out")) return dragOutEvent(s, parts.next(), data);
+    if (std.mem.eql(u8, head, "media")) return mediaEvent(s, data);
+    if (std.mem.eql(u8, head, "region")) return regionEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-click")) return clickEvent(s, data);
+    if (std.mem.eql(u8, head, "notification-permission")) return permissionEvent(s, data);
+    if (std.mem.eql(u8, head, "quit")) return startQuit(s);
+}
+
+/// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>` and
+/// drops it in another place. With the channel `cancel` (`drag-out cancel`), the drag ends
+/// without a drop, so no `dragged` is sent.
+fn dragOutEvent(s: *Sink, channel: ?[]const u8, name: []const u8) Bad!void {
+    if (channel) |c| if (!std.mem.eql(u8, c, "cancel")) return failf("drag-out has no channel \"{s}\"", .{c});
+    const h = dragSourceOf(s, name) orelse return failf("no drag-source holds a file \"{s}\"", .{name});
+    const line = std.fmt.allocPrint(gpa, "drag file {s}", .{name}) catch oom();
+    defer gpa.free(line);
+    spec_host.record(line);
+    s.resetCounts();
+    if (channel == null and s.route(h, "dragged") != null) return send(s, h, "dragged", "");
+}
+
+/// The mounted `<drag-source>` whose `file` handle has the name `name`.
+fn dragSourceOf(s: *Sink, name: []const u8) ?u32 {
+    for (s.nodes.items, 0..) |slot, h| {
+        const n = slot orelse continue;
+        if (n.parent == NONE or !std.mem.eql(u8, n.name, "drag-source")) continue;
+        const id = std.fmt.parseInt(u64, Sink.attrOf(&n, "file") orelse continue, 10) catch continue;
+        const file = engine.store.find(id) orelse continue;
+        if (std.mem.eql(u8, file.name, name)) return @intCast(h);
+    }
+    return null;
+}
+
+/// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
+fn regionEvent(s: *Sink, id: []const u8) Bad!void {
+    s.resetCounts();
+    if (!boink_engine_test_region(id.ptr, id.len)) return failf("the test host has no region \"{s}\"", .{id});
+    s.reportRegions();
+}
+
+/// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+/// notification `ID`, or its action.
+fn clickEvent(s: *Sink, data: []const u8) Bad!void {
+    if (s.clicks.items.len == MAX_KEPT_CLICKS) return failf("the host keeps at most {d} clicks", .{MAX_KEPT_CLICKS});
+    const tab = std.mem.indexOfScalar(u8, data, '\t');
+    const id = data[0 .. tab orelse data.len];
+    const action = if (tab) |t| data[t + 1 ..] else "";
+    const click = std.mem.concat(gpa, u8, &.{ id, "\x00", action }) catch oom();
+    s.clicks.append(gpa, click) catch oom();
+    s.resetCounts();
+    s.deliverClicks();
+}
+
+/// `host-event "notification-permission" "granted|denied"`: the user answers the oldest open
+/// question of the system.
+fn permissionEvent(s: *Sink, data: []const u8) Bad!void {
+    const granted = std.mem.eql(u8, data, "granted");
+    if (!granted and !std.mem.eql(u8, data, "denied")) return failf("a permission is granted or denied, not \"{s}\"", .{data});
+    if (HELD_QUESTIONS.items.len == 0) return failf("no notification question is open", .{});
+    s.resetCounts();
+    boink_engine_desktop_done(HELD_QUESTIONS.orderedRemove(0), if (granted) 200 else 5, "", 0);
+    s.sync();
+}
+
+/// The `media` feature that a subscription's argument names (its first line).
+fn mediaFeature(text: []const u8) MediaFeature {
+    const name = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
+    if (std.mem.eql(u8, name, "prefers-color-scheme")) return .scheme;
+    if (std.mem.eql(u8, name, "app-state")) return .app_state;
+    return .{ .access = accessFeature(name) orelse std.debug.panic("sink: media feature {s} is not one the test host has", .{name}) };
+}
+
+/// The index of an accessibility setting of ACCESS_FEATURES by its name.
+fn accessFeature(name: []const u8) ?usize {
+    for (ACCESS_FEATURES, 0..) |f, i| {
+        if (std.mem.eql(u8, f.name, name)) return i;
+    }
+    return null;
+}
+
+/// The keyword of a `media` feature now.
+fn mediaWord(s: *const Sink, feature: MediaFeature) []const u8 {
+    return switch (feature) {
+        .scheme => if (s.dark) "dark" else "light",
+        .app_state => if (s.background) "background" else "active",
+        .access => |i| {
+            const on = if (i == 0) s.reduced else s.access[i];
+            return if (on) ACCESS_FEATURES[i].on else ACCESS_FEATURES[i].off;
+        },
+    };
+}
+
+/// `host-event "media" "FEATURE VALUE"`: a change of a system setting.
+fn mediaEvent(s: *Sink, data: []const u8) Bad!void {
+    const eq = std.mem.eql;
+    s.resetCounts();
+    if (eq(u8, data, "prefers-color-scheme dark") or eq(u8, data, "prefers-color-scheme light")) {
+        s.dark = std.mem.endsWith(u8, data, "dark");
+        s.reportMedia();
+        return;
+    }
+    const space = std.mem.indexOfScalar(u8, data, ' ') orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const feature = accessFeature(data[0..space]) orelse return failf("the test host has no media setting \"{s}\"", .{data});
+    const value = data[space + 1 ..];
+    const on = if (eq(u8, value, ACCESS_FEATURES[feature].on))
+        true
+    else if (eq(u8, value, ACCESS_FEATURES[feature].off))
+        false
+    else
+        return failf("the test host has no media setting \"{s}\"", .{data});
+    if (feature == 0) {
+        s.reduced = on;
+        s.loopsReduced();
+    } else {
+        s.access[feature] = on;
+    }
+    s.reportMedia();
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage" };
 
 const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
 
@@ -4057,6 +6916,7 @@ fn runSpec(text: []const u8) u8 {
             // Swift host does the same).
             if (std.mem.eql(u8, w[0], "initial-location") and w.len == 2 and isQuoted(w[1])) route = w[1][1..];
             if (std.mem.eql(u8, w[0], "file") and w.len == 4) SETUP_FILES.append(gpa, .{ .name = w[1][1..], .mime = w[2][1..], .text = w[3][1..] }) catch oom();
+            if (std.mem.eql(u8, w[0], "folder") and !addFolder(w[1..])) return badLine(line_no);
             if ((std.mem.eql(u8, w[0], "local-storage") or std.mem.eql(u8, w[0], "session-storage")) and w.len == 3) {
                 const k, const v = .{ w[1][1..], w[2][1..] };
                 boink_engine_storage_put(@intFromBool(std.mem.eql(u8, w[0], "session-storage")), k.ptr, k.len, v.ptr, v.len);
@@ -4105,6 +6965,17 @@ fn runSpec(text: []const u8) u8 {
     }
     print("passed {d} of {d}\n", .{ list.items.len, list.items.len });
     return 0;
+}
+
+/// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (`spec_host.zig`).
+fn addFolder(w: []const []const u8) bool {
+    if (w.len % 2 != 1) return false;
+    for (w) |x| if (!isQuoted(x)) return false;
+    const name = w[0][1..];
+    if (w.len == 1) spec_host.addFolderFile(name, "", "");
+    var k: usize = 1;
+    while (k < w.len) : (k += 2) spec_host.addFolderFile(name, w[k][1..], w[k + 1][1..]);
+    return true;
 }
 
 fn badLine(line_no: usize) u8 {

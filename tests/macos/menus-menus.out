@@ -1,0 +1,96 @@
+> start
+= TEMPLATE 3 PROTO 44 ATTRDEF 18 HANDLER 10 SLOT 3 CLONE 5 TEXT 9 ATTR 10 | views 29 calls 21 blocks 5
+> key-window
+window key
+> menu-bar
+menu "menus"
+  item "About menus"
+  separator
+  menu "Services"
+  separator
+  item "Hide menus" cmd+h
+  item "Hide Others" option+cmd+h
+  item "Show All"
+  separator
+  item "Quit menus" cmd+q
+menu "File"
+  item "New Note" cmd+n enabled
+  separator
+  item "Delete All" shift+cmd+delete enabled
+  separator
+  item "Close Window" cmd+w enabled
+menu "Edit"
+  item "Undo" cmd+z disabled
+  item "Redo" shift+cmd+z disabled
+  separator
+  item "Cut" cmd+x disabled
+  item "Copy" cmd+c disabled
+  item "Paste" cmd+v disabled
+  item "Delete" disabled
+  item "Select All" cmd+a disabled
+menu "View"
+  item "Enter Full Screen" fn+f enabled
+menu "Go"
+  item "Back" cmd+[ disabled
+  item "Forward" cmd+] disabled
+menu "Note"
+  item "Pinned" cmd+p enabled
+  item "Clear Log" cmd+k enabled
+  menu "Sort By"
+    item "Date" enabled checked
+    item "Title" enabled
+menu "Window"
+  item "Minimize" cmd+m enabled
+  item "Zoom" enabled
+  separator
+  item "Bring All to Front"
+menu "Help"
+> menu "Note" "Pinned"
+= TEXT 1 ATTR 1 | views 0 calls 2 blocks 5
+> menu "Note" "Sort By" "Title"
+= TEXT 1 ATTR 2 | views 0 calls 3 blocks 5
+> menu "File" "Delete All"
+= TEXT 1 ATTR 2 REMOVE 2 | views 0 calls 3 blocks 3
+> menu-bar
+menu "menus"
+  item "About menus"
+  separator
+  menu "Services"
+  separator
+  item "Hide menus" cmd+h
+  item "Hide Others" option+cmd+h
+  item "Show All"
+  separator
+  item "Quit menus" cmd+q
+menu "File"
+  item "New Note" cmd+n enabled
+  separator
+  item "Delete All" shift+cmd+delete disabled
+  separator
+  item "Close Window" cmd+w enabled
+menu "Edit"
+  item "Undo" cmd+z disabled
+  item "Redo" shift+cmd+z disabled
+  separator
+  item "Cut" cmd+x disabled
+  item "Copy" cmd+c disabled
+  item "Paste" cmd+v disabled
+  item "Delete" disabled
+  item "Select All" cmd+a disabled
+menu "View"
+  item "Enter Full Screen" fn+f enabled
+menu "Go"
+  item "Back" cmd+[ disabled
+  item "Forward" cmd+] disabled
+menu "Note"
+  item "Pinned" cmd+p disabled checked
+  item "Clear Log" cmd+k enabled
+  menu "Sort By"
+    item "Date" enabled
+    item "Title" enabled checked
+menu "Window"
+  item "Minimize" cmd+m enabled
+  item "Zoom" enabled
+  separator
+  item "Bring All to Front"
+menu "Help"

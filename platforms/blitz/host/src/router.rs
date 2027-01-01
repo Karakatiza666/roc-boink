@@ -119,16 +119,17 @@ impl Drop for Router<'_> {
 
 /// The flags of a listener (`Listener`): its handler's modifiers, from the top bits of the ON
 /// op's handler word (compile.zig `Handler.wire`): `|prevent` and `|stop` (JF4, bits 30 and 31),
-/// `|lock`, a samples reader and `|capture` (EV3, bits 27 to 29).
+/// `|lock`, a samples reader and `|capture` (EV3, bits 27 to 29), `|outside` (bit 26).
 pub const PREVENT: u8 = 1;
 pub const STOP: u8 = 2;
 pub const LOCK: u8 = 4;
 pub const SAMPLES: u8 = 8;
 pub const CAPTURE: u8 = 16;
+pub const OUTSIDE: u8 = 32;
 
 /// The listener flags of an ON op's handler word.
 pub fn listener_flags(word: u32) -> u8 {
-    (word >> 30) as u8 | (((word >> 27) & 7) as u8) << 2
+    (word >> 30) as u8 | (((word >> 27) & 7) as u8) << 2 | (((word >> 26) & 1) as u8) << 5
 }
 
 const TEXT_TYPES: [&str; 13] = ["text", "search", "email", "url", "tel", "password", "number", "date", "month", "week", "time", "datetime-local", "color"];
@@ -309,6 +310,10 @@ impl Router<'_> {
         for n in chain {
             let Some(ls) = self.listeners.get(n) else { continue };
             let Some(&(_, b, h, flags)) = ls.iter().find(|(e, ..)| e == event) else { continue };
+            // A `|outside` handler runs for the events elsewhere only (`record_outside`).
+            if flags & OUTSIDE != 0 {
+                continue;
+            }
             self.out.push(Pending::Dispatch { event: event.to_string(), block: b, handler: h, data: data(*n, flags), answers, at: Some(*n) });
             // The spec gate's host mutant `click-prevent-ignored`: a `|prevent` click handler that
             // lets the toggle happen all the same.
@@ -329,6 +334,23 @@ impl Router<'_> {
     /// Record a pointer event's handlers on `chain` with the wire of `ev`.
     fn record_pointer(&mut self, d: &BaseDocument, chain: &[NodeId], event: &str, ev: &crate::pointer::Ev, st: &mut EventState) {
         self.record_by(chain, event, &|n, f| ev.data(d, n, f & SAMPLES != 0), None, st);
+    }
+
+    /// The `|outside` handlers of `event` (`pointerdown`, `click`): those of the elements that
+    /// are not on `chain`. They run before the chain's own, as the web's capture listener on
+    /// `document`. An element of a leaving block is inert.
+    fn record_outside(&mut self, d: &BaseDocument, chain: &[NodeId], event: &str, ev: &crate::pointer::Ev, st: &mut EventState) {
+        let hits = outside_listeners(self.listeners, chain, event);
+        for (n, block, handler, flags) in hits {
+            let leaving = d.node_chain(n).iter().any(|x| self.listeners.get(x).is_some_and(|ls| ls.iter().any(|(e, ..)| e == LEAVING)));
+            if leaving || !d.get_node(n).is_some_and(|x| x.flags.is_in_document()) {
+                continue;
+            }
+            self.out.push(Pending::Dispatch { event: event.to_string(), block, handler, data: ev.data(d, n, flags & SAMPLES != 0), answers: None, at: Some(n) });
+            if flags & PREVENT != 0 {
+                st.prevent_default();
+            }
+        }
     }
 
     /// The hover chain of the mouse or a pen moves to `chain` (EV3, `onhover`): `hover` false to
@@ -374,6 +396,7 @@ impl Router<'_> {
             "pointerdown" => {
                 ptr::note_down(self.win, target, p);
                 let ev = ptr::event(p, ptr::button_b(p.button), 0, false, false);
+                self.record_outside(d, chain, name, &ev, st);
                 self.record_pointer(d, chain, name, &ev, st);
                 if let Some(n) = self.flagged(chain, name, CAPTURE) {
                     ptr::set_capture(id, self.win, n);
@@ -446,6 +469,8 @@ impl Router<'_> {
                 ev.y = r.y + r.height / 2.0;
             }
         }
+        // Before `n0`: they are not the toggle's own handlers, so a `change` does not hold them.
+        self.record_outside(d, chain, "click", &ev, st);
         let n0 = self.out.len();
         self.record_pointer(d, chain, "click", &ev, st);
         let toggle = toggle_of(d, chain);
@@ -473,6 +498,36 @@ impl Router<'_> {
         fire_window_subs(self.subs, self.out, name, data);
     }
 
+    /// The shortcut subscriptions (`<boink:key event="shortcut">`) for a key press; true when a
+    /// shortcut matched, so the default action is prevented. `typing`: a text field or an
+    /// editable element has the focus.
+    fn shortcut_subs(&mut self, k: &BlitzKeyEvent, typing: bool) -> bool {
+        let data = key_data(k);
+        let mut hits: Vec<(u64, u32, String)> = Vec::new();
+        let mut matched = false;
+        for (&(b, i), (kind, arg)) in self.subs.iter() {
+            if kind != "key" {
+                continue;
+            }
+            // `shortcut\nREPEAT\nKEYS...`, each shortcut in canonical form.
+            let mut parts = arg.split('\n');
+            if parts.next() != Some("shortcut") {
+                continue;
+            }
+            let repeat = parts.next() == Some("1");
+            let Some(keys) = parts.find(|keys| shortcut_matches(keys, &data) && !(typing && is_plain(keys))) else { continue };
+            matched = true;
+            if repeat || !k.is_auto_repeating {
+                hits.push((b, i, keys.to_string()));
+            }
+        }
+        hits.sort();
+        for (b, i, keys) in hits {
+            self.out.push(Pending::Fire { kind: "key".into(), block: b, sub: i, data: keys });
+        }
+        matched
+    }
+
     /// The `key` subscriptions for a key event; true when one of them prevents the default.
     fn key_subs(&mut self, name: &str, k: &BlitzKeyEvent) -> bool {
         let data = key_data(k);
@@ -497,6 +552,92 @@ impl Router<'_> {
         }
         prevent
     }
+}
+
+/// The `|outside` listeners of `event` on elements that are not on `chain`, in the order of
+/// their handlers: (node, block, handler, flags).
+fn outside_listeners(listeners: &HashMap<NodeId, Vec<Listener>>, chain: &[NodeId], event: &str) -> Vec<(NodeId, u64, u32, u8)> {
+    let mut hits: Vec<(NodeId, u64, u32, u8)> = listeners
+        .iter()
+        .filter(|(n, _)| !chain.contains(n))
+        .filter_map(|(&n, ls)| ls.iter().find(|(e, _, _, f)| e == event && f & OUTSIDE != 0).map(|&(_, b, h, f)| (n, b, h, f)))
+        .collect();
+    hits.sort_by_key(|&(n, b, h, _)| (b, h, n));
+    hits
+}
+
+/// Whether the canonical shortcut `keys` (`mod+shift+k`, zig/boink/src/shortcut.zig) is the
+/// key of `data`, the wire of `key_data`. `mod` is the primary modifier; `ctrl` and `cmd`
+/// are primary or secondary by the platform. The modifiers must match exactly.
+fn shortcut_matches(keys: &str, data: &str) -> bool {
+    let mut fields = data.split('\t');
+    let (Some(key), Some(code), Some(flags)) = (fields.next(), fields.next(), fields.next().and_then(|f| f.bytes().next())) else { return false };
+    let flags = flags.wrapping_sub(64);
+    let apple = cfg!(target_os = "macos");
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    let Some(want) = parts.pop() else { return false };
+    let has = |m: &str| parts.contains(&m);
+    let primary = has("mod") || has(if apple { "cmd" } else { "ctrl" });
+    let secondary = has(if apple { "ctrl" } else { "cmd" });
+    let modifiers = primary as u8 | (has("shift") as u8) << 1 | (has("alt") as u8) << 2 | (secondary as u8) << 3;
+    // Bit 16 is the repeat.
+    if flags & 15 != modifiers {
+        return false;
+    }
+    key_word(key, code, has("alt")) == want
+}
+
+/// The key of a key event as shortcut.zig names it (`runtime.js` `keyWord`): a Latin letter by
+/// the key it types; a digit, space and punctuation by `code`, so on every layout.
+fn key_word(key: &str, code: &str, alt: bool) -> String {
+    if let [l] = key.as_bytes() {
+        if l.is_ascii_alphabetic() {
+            return key.to_ascii_lowercase();
+        }
+    }
+    if let Some(digit) = code.strip_prefix("Digit").filter(|d| d.len() == 1) {
+        return digit.to_string();
+    }
+    let by_code = match code {
+        "Space" => Some("space"),
+        "Minus" => Some("minus"),
+        "Equal" => Some("equal"),
+        "Comma" => Some("comma"),
+        "Period" => Some("period"),
+        "Slash" => Some("slash"),
+        "Semicolon" => Some("semicolon"),
+        "Quote" => Some("quote"),
+        "Backquote" => Some("backquote"),
+        "Backslash" => Some("backslash"),
+        "BracketLeft" => Some("bracket_left"),
+        "BracketRight" => Some("bracket_right"),
+        _ => None,
+    };
+    if let Some(word) = by_code {
+        return word.to_string();
+    }
+    // Alt (Option on a Mac) types another character: the letter is that of `code`.
+    if let Some(letter) = code.strip_prefix("Key").filter(|l| alt && l.len() == 1) {
+        return letter.to_ascii_lowercase();
+    }
+    // The W3C name: `ArrowUp` is `up`, `PageDown` is `page_down`, `Escape` is `escape`.
+    let name = key.strip_prefix("Arrow").unwrap_or(key);
+    match name {
+        "PageUp" => "page_up".to_string(),
+        "PageDown" => "page_down".to_string(),
+        _ => name.to_ascii_lowercase(),
+    }
+}
+
+/// A shortcut with no `mod`, `ctrl`, `cmd` or `alt`: what a text field types or moves by.
+fn is_plain(keys: &str) -> bool {
+    !keys.split('+').any(|m| matches!(m, "mod" | "ctrl" | "cmd" | "alt"))
+}
+
+/// Whether the focused node takes typed text: a text field, a text area or an editable element.
+fn takes_text(d: &BaseDocument, n: NodeId) -> bool {
+    let Some(e) = d.get_node(n).and_then(|x| x.element_data()) else { return false };
+    e.text_input_data().is_some() || e.attrs().iter().any(|a| &*a.name.local == "contenteditable" && !a.value.eq_ignore_ascii_case("false"))
 }
 
 /// The event data of a transition or animation event: "opacity", "fadein ::before".
@@ -586,6 +727,9 @@ impl EventHandler for Router<'_> {
                     let data = if matches!(event.data, DomEventData::KeyPress(_)) { key.clone() } else { key_data(k) };
                     self.record(chain, name, &data, answers, st);
                     if self.key_subs(name, k) {
+                        st.prevent_default();
+                    }
+                    if matches!(event.data, DomEventData::KeyDown(_)) && self.shortcut_subs(k, takes_text(d, target)) {
                         st.prevent_default();
                     }
                 }
@@ -715,5 +859,106 @@ impl EventHandler for Router<'_> {
             }
         }
         self.listeners = listeners;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blitz_traits::events::KeyState;
+    use keyboard_types::{Code, Location};
+
+    fn press(key: &str, code: Code, modifiers: Modifiers) -> BlitzKeyEvent {
+        let key = key.parse::<NamedKey>().map_or_else(|_| Key::Character(key.into()), Key::Named);
+        BlitzKeyEvent { key, code, modifiers, location: Location::Standard, is_auto_repeating: false, is_composing: false, state: KeyState::Pressed, text: None }
+    }
+
+    #[test]
+    fn a_shortcut_matches_its_modifiers_exactly_and_its_key_by_the_layout_rule() {
+        let (ctrl, meta, shift, alt) = (Modifiers::CONTROL, Modifiers::META, Modifiers::SHIFT, Modifiers::ALT);
+        let (primary, secondary) = if cfg!(target_os = "macos") { (meta, ctrl) } else { (ctrl, meta) };
+        let cases = [
+            ("mod+k", "k", Code::KeyK, primary, true),
+            ("mod+k", "K", Code::KeyK, primary | shift, false),
+            ("mod+k", "k", Code::KeyK, Modifiers::empty(), false),
+            ("mod+k", "k", Code::KeyK, primary | alt, false),
+            ("mod+k", "k", Code::KeyK, secondary, false),
+            ("mod+shift+p", "P", Code::KeyP, primary | shift, true),
+            ("cmd+k", "k", Code::KeyK, meta, true),
+            ("ctrl+k", "k", Code::KeyK, ctrl, true),
+            // A letter is the layout's (AZERTY `a` is on KeyQ); a non-Latin one is the US letter.
+            ("mod+a", "a", Code::KeyQ, primary, true),
+            ("mod+q", "a", Code::KeyQ, primary, false),
+            ("mod+s", "ы", Code::KeyS, primary, true),
+            ("alt+k", "˚", Code::KeyK, alt, true),
+            // A dead key of Option on a Mac.
+            ("alt+e", "Dead", Code::KeyE, alt, true),
+            ("k", "л", Code::KeyK, Modifiers::empty(), false),
+            // Digits and punctuation go by `code`, on every layout.
+            ("mod+1", "&", Code::Digit1, primary, true),
+            ("mod+shift+1", "!", Code::Digit1, primary | shift, true),
+            ("mod+minus", "ß", Code::Minus, primary, true),
+            ("mod+bracket_left", "ü", Code::BracketLeft, primary, true),
+            ("mod+slash", "/", Code::Minus, primary, false),
+            // AZERTY: the key at `Semicolon` types `m`, which is what matches.
+            ("mod+m", "m", Code::Semicolon, primary, true),
+            ("mod+semicolon", "m", Code::Semicolon, primary, false),
+            ("escape", "Escape", Code::Escape, Modifiers::empty(), true),
+            ("shift+tab", "Tab", Code::Tab, shift, true),
+            ("space", " ", Code::Space, Modifiers::empty(), true),
+            ("page_down", "PageDown", Code::PageDown, Modifiers::empty(), true),
+            ("up", "ArrowUp", Code::ArrowUp, Modifiers::empty(), true),
+            ("f5", "F5", Code::F5, Modifiers::empty(), true),
+            ("f1", "F11", Code::F11, Modifiers::empty(), false),
+        ];
+        for (keys, key, code, mods, want) in cases {
+            let data = key_data(&press(key, code, mods));
+            assert_eq!(shortcut_matches(keys, &data), want, "{keys} on {data:?}");
+        }
+    }
+
+    fn fired(arg: &str, k: &BlitzKeyEvent, typing: bool) -> (bool, Vec<String>) {
+        let listeners = HashMap::new();
+        let subs = HashMap::from([((1, 0), ("key".to_string(), arg.to_string()))]);
+        let mut out = Vec::new();
+        let matched = Router::new(0, &listeners, &subs, &mut out).shortcut_subs(k, typing);
+        let data = out.into_iter().map(|p| if let Pending::Fire { data, .. } = p { data } else { panic!("not a fire") }).collect();
+        (matched, data)
+    }
+
+    #[test]
+    fn a_shortcut_subscription_gets_the_shortcut_and_takes_repeats_and_typing_into_account() {
+        let k = press("k", Code::KeyK, Modifiers::empty());
+        let mut held = press("k", Code::KeyK, if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL });
+        assert_eq!(fired("shortcut\n0\nmod+p\nmod+k", &held, true), (true, vec!["mod+k".to_string()]), "a modifier: fires while typing");
+        held.is_auto_repeating = true;
+        assert_eq!(fired("shortcut\n0\nmod+k", &held, false), (true, vec![]), "a repeat still prevents");
+        assert_eq!(fired("shortcut\n1\nmod+k", &held, false), (true, vec!["mod+k".to_string()]));
+        assert_eq!(fired("shortcut\n0\nk", &k, false), (true, vec!["k".to_string()]));
+        assert_eq!(fired("shortcut\n0\nk", &k, true), (false, vec![]), "a plain key types");
+        assert_eq!(fired("keydown\n0", &k, false), (false, vec![]), "a key subscription is no shortcut");
+    }
+
+    #[test]
+    fn outside_listeners_are_those_of_the_event_off_the_chain() {
+        let id = |n: u64| NodeId::from_u64(n);
+        let on = |event: &str, handler: u32, flags: u8| vec![(event.to_string(), 7u64, handler, flags)];
+        let listeners = HashMap::from([
+            (id(1), on("click", 1, OUTSIDE)),
+            (id(2), on("click", 2, OUTSIDE | PREVENT)),
+            (id(3), on("click", 3, 0)),
+            (id(4), on("pointerdown", 4, OUTSIDE)),
+            (id(5), on("click", 5, OUTSIDE)),
+        ]);
+        // The press is on node 5 or inside it.
+        let got = outside_listeners(&listeners, &[id(9), id(5)], "click");
+        assert_eq!(got, vec![(id(1), 7, 1, OUTSIDE), (id(2), 7, 2, OUTSIDE | PREVENT)]);
+    }
+
+    #[test]
+    fn bit_26_of_the_handler_word_is_outside() {
+        assert_eq!(listener_flags(1 << 26), OUTSIDE);
+        assert_eq!(listener_flags((1 << 26) - 1), 0, "the handler index");
+        assert_eq!(listener_flags(0xFC00_0000), PREVENT | STOP | LOCK | SAMPLES | CAPTURE | OUTSIDE);
     }
 }

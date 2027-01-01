@@ -185,17 +185,21 @@ final class Node {
     /// and codes. `attrs` holds the values of those that are set.
     var defs: [AttrDef] = []
     /// Event name to handler, from the HANDLER records of the node's proto.
+    /// The selection the app has of this node's editor (Selection.swift).
+    var toldSelection: String?
     var listeners: [String: Listener] = [:]
     /// How its view hugged and resisted when it was made (Views.swift).
     var natural: Natural?
     /// The parent, held strongly; `detach` and `Host.forget` let go of it.
     var parent: Node?
-    /// A `list`'s lazy each (the LAZY record of its slot, WN); nil for any other node.
+    /// A `list`'s or `tiles`' lazy each (the LAZY record of its slot, WN); nil for any other node.
     var lazyEach: LazyList?
     /// A top-level node of a block that was removed and waits for its outro (LEAVE, until its REMOVE or REVIVE).
     var leaving = false
     /// Whether the node is in the host's `dirty` list.
     var marked = false
+    /// A `window`'s `tabbingIdentifier`: the template and proto it was cloned from.
+    var tabGroup: String?
     /// The children, in order.
     private(set) var children: [Node] = []
     var view: NSView?
@@ -208,7 +212,9 @@ final class Node {
         switch kind {
         case .text: return text
         case .comment: return ""
-        case .element: return children.map(\.textContent).joined()
+        // The items of a menu and the content of a popover are not text of the view around it,
+        // nor are a dialog's, a sheet's and a toolbar's.
+        case .element: return children.reduce(into: "") { if !Host.holdsMenu($1) && $1.name != Host.toolbarName && !Host.isModal($1) && $1.name != Host.popoverName { $0 += $1.textContent } }
         }
     }
 
@@ -264,117 +270,53 @@ final class Node {
     }
 }
 
-// MARK: - The host
+// MARK: - The pages
 
-final class Host: NSObject, NSTextFieldDelegate {
+/// A size that a type keeps: a stored NSSize (or CGFloat) makes Swift emit field metadata
+/// naming CGFloat, an overlay symbol (scripts/macos-overlay-check.sh).
+struct StoredSize: Equatable {
+    var width = 0.0
+    var height = 0.0
+
+    init() {}
+    init(_ size: NSSize) { (width, height) = (Double(size.width), Double(size.height)) }
+
+    var size: NSSize { NSSize(width: width, height: height) }
+}
+
+/// One window of the app and its page: a scroll view over the document that holds the root
+/// stack, which scrolls only when the window is smaller than its content needs. The implicit
+/// window's root stack is the root node's view; a `<window>` element's is its own view
+/// (Windows.swift).
+final class Page: NSObject, NSWindowDelegate {
     let window: NSWindow
-    /// The root container: node handle 0, the window's content.
-    let root = Node(.element("ui-vstack"))
-    /// Every live node by handle.
-    var nodes: [UInt32: Node] = [:]
-    var byView: [ObjectIdentifier: Node] = [:]
-    /// Nodes whose view needs its children or text refreshed after a batch.
-    var dirty: [Node] = []
-    /// Set while a batch is applied: an event that comes then is queued (`send`).
-    var applying = false
-    var queued: [(UInt64, UInt32, [UInt8])] = []
-    /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
-    var hovered: [Node] = []
-    /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
-    let bench: Bench? = nil
-    /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
-    /// of key downs it has seen (a spec run checks that its key reached it).
-    var keyMonitor: Any?
-    var keysHeard = 0
-    /// The local monitor of mouse, wheel, pinch and pen events, the observer of the window's resign, and
-    /// what the pointer keeps between events (Pointer.swift).
-    var pointerMonitor: Any?
-    /// The router (RT6, Router.swift): the swipe monitor, and the scroll positions of the entries.
-    var swipeMonitor: Any?
-    let scrolling = RouterScroll()
-    var resignObserver: NSObjectProtocol?
-    var pointers = PointerState()
-    /// Layout constraints the host made for a view, by view and purpose.
-    var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
-    /// Views a framed stack places by frame (Frames.swift).
-    var framedViews = Set<ObjectIdentifier>()
-    /// Whether the last sync found a scroll area or list (the window then stops growing
-    /// to fit its content).
-    var flexible = false
-    /// Whether an attribute that can move or resize a view changed since the last
-    /// layout pass (`sync`).
-    var relayout = false
-    /// The window's page: a scroll view over the document that holds the root stack,
-    /// which scrolls only when the window is smaller than its content needs.
+    /// The `window` element; nil for the implicit window.
+    let node: Node?
     let page = NSScrollView()
     let document = FlippedView()
+    /// Whether the last sync found a scroll area or list in the page (the window then stops
+    /// growing to fit its content).
+    var flexible = false
+    /// A `<window>`: whether it was placed and shown (its first sync), whether its size is the
+    /// user's (it opened at `size` or at a remembered frame, so it never fits its content), the
+    /// zoom the user asked for, and the last state it reported (`onstate`).
+    var opened = false
+    var userSized = false
+    /// Until the first sync: whether the window took a remembered frame, else its `size`.
+    var restored = false
+    var opening: StoredSize?
+    var zoomed = false
+    var reported = ""
+    weak var host: Host?
 
-    // The applier's state (Applier.swift).
-    /// The TEMPLATE records by template number.
-    var templates: [UInt32: Template] = [:]
-    /// The top-level nodes of the batch's CLONE records: they get their views at the
-    /// batch's end (C1).
-    var fresh: [Node] = []
-    /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
-    var timers: [UInt32: Timer] = [:]
-    var sources: [SourceKey: Timer] = [:]
-    /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
-    /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
-    var media: [SourceKey: String] = [:]
-    /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
-    /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
-    /// process's own writes fire none.
-    var storageSubs: [SourceKey: String] = [:]
-    /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
-    /// and whether a change came that `drain` did not report yet.
-    var storageObserved = false
-    var storageDirty = false
-    /// The depth of engine entries that run now (`turn`): `drain` reports no storage change
-    /// inside one, because the engine is not reentrant.
-    var engineDepth = 0
-    /// The `title` subscriptions (`<boink:title>`, RT10) by SUB block and index in SUB order: the
-    /// last one is the window's title, and `titleBase` is the title before the first.
-    /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
-    /// (the same node remounted by a change of its text) takes that place (`titleGone`).
-    var titles: [(key: SourceKey, text: String, alive: Bool)] = []
-    var titleGone: Int?
-    var titleBase = ""
-    var appearanceObserver: NSKeyValueObservation?
-    /// The display link of the frame loop (`main.game`; FrameLoop.swift).
-    lazy var frames = FrameDriver(self)
-    /// The devices of the frame loop (Devices.swift), and the life of the app for its sounds (Parts.swift).
-    lazy var devices = DeviceInput(self)
-    private var life: AppLife?
-    /// The animation player (Anim.swift).
-    lazy var anim = AnimPlayer(self)
-    /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
-    var dirtySurfaces: [DrawingSurface] = []
-    /// Whether `boink_engine_start` ran, and whether `stop` did.
-    var started = false
-    var stopped = false
-    /// The last batch's apply and layout time (s) and record count, and the turns timed
-    /// so far (`turnTiming`).
-    var lastApply = 0.0, lastLayout = 0.0, lastRecords = 0, timedTurns = 0
-
-    #if BOINK_TEST
-    /// The step mode's record counts and fake clock (test/Steps.swift); nil otherwise.
-    var probe: Probe?
-    var fakeClock: FakeClock?
-    #endif
-
-    init(window: NSWindow) {
+    init(window: NSWindow, stack: NSStackView, node: Node?, host: Host) {
         self.window = window
+        self.node = node
+        self.host = host
         super.init()
-        root.id = 0
-        nodes[0] = root
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        root.view = stack
-        // The app's root element fills the window.
-        for (name, value) in [("spacing", "12"), ("padding", "20 20 20 20"), ("align", "fill")] { setAttr(root, name, value) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = ContentView()
-        content.host = self
+        content.host = host
         page.hasVerticalScroller = true
         page.hasHorizontalScroller = true
         page.autohidesScrollers = true
@@ -412,6 +354,222 @@ final class Host: NSObject, NSTextFieldDelegate {
         // Tab follows the page: AppKit computes the key view loop again when views come and go
         // (a row, a {#key} block). Set once; the content view is never replaced.
         window.autorecalculatesKeyViewLoop = true  // key view loop (tab-mutant)
+        window.delegate = self
+    }
+
+    // The window's own events (Windows.swift). A screen change sizes the window again, between
+    // turns: AppKit may report it from inside a resize the host itself made.
+    func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
+    func windowDidBecomeMain(_ note: Notification) { host?.windowActivated(self, true) }
+    func windowDidResignMain(_ note: Notification) { host?.windowActivated(self, false) }
+    // A `menu-bar` of a window counts while that window is the key window (Menus.swift), and so
+    // does a `shortcut` (Shortcuts.swift).
+    func windowDidBecomeKey(_ note: Notification) {
+        host?.raise(self)
+        host?.syncMenuBar()
+    }
+    func windowDidResignKey(_ note: Notification) { host?.syncMenuBar() }
+    func windowDidMiniaturize(_ note: Notification) { host?.reportState(self) }
+    func windowDidDeminiaturize(_ note: Notification) { host?.reportState(self) }
+    func windowDidEnterFullScreen(_ note: Notification) { host?.reportState(self) }
+    func windowDidExitFullScreen(_ note: Notification) { host?.reportState(self) }
+
+    /// AppKit's standard frame can equal the frame of a window that fits its content, so the
+    /// zoom is the page's own record, not `isZoomed`.
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        zoomed.toggle()
+        return true
+    }
+
+    func windowDidResize(_ note: Notification) {
+        // A resize by the user ends a zoom.
+        if window.inLiveResize { zoomed = false }
+        host?.reportState(self)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { host?.closeAsked(self) ?? true }
+}
+
+// MARK: - The host
+
+final class Host: NSObject, NSTextFieldDelegate {
+    /// The implicit window's page, and the page of each mounted `<window>` in mount order
+    /// (Windows.swift). The main window is the first `<window>`, else the implicit one.
+    private(set) var implicit: Page!
+    var pages: [Page] = []
+    var main: Page { pages.first ?? implicit! }
+    var window: NSWindow { main.window }
+    var page: NSScrollView { main.page }
+    var document: FlippedView { main.document }
+    /// The pages in the order their windows came to the front: the last one still open and
+    /// visible is the key window (`keyPage`, Windows.swift).
+    var raised: [Page] = []
+    /// Set while `sync` lays the pages out: a window event then is queued (`post`).
+    var syncing = false
+    /// The root container: node handle 0, the window's content.
+    let root = Node(.element("ui-vstack"))
+    /// Every live node by handle.
+    var nodes: [UInt32: Node] = [:]
+    var byView: [ObjectIdentifier: Node] = [:]
+    /// Nodes whose view needs its children or text refreshed after a batch.
+    var dirty: [Node] = []
+    /// Set while a batch is applied: an event that comes then is queued (`send`).
+    var applying = false
+    var queued: [(UInt64, UInt32, [UInt8])] = []
+    /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
+    var hovered: [Node] = []
+    /// The compositions of an input method under way, by node (TextEditing.swift).
+    var compositions: [ObjectIdentifier: TextEditing] = [:]
+    /// The selection observer of `selection` and `selectionchange` is set (Selection.swift).
+    var watchingSelections = false
+    /// The recovery sheets of removed fields that composed, in order (TextEditing.swift).
+    var lostTexts: [LostText] = []
+    /// The mounted `dialog` and `sheet` elements, in mount order (Dialogs.swift).
+    var modals: [Modal] = []
+    /// The close guard and the quit (Windows.swift, engine/lifecycle.zig): the sheet "Discard
+    /// unsaved changes?" while it is open; the windows the quit under way asked, by page
+    /// (`BOINK_WIN_ASKED`, `_DISCARDED`), nil with no quit under way; and whether the user
+    /// discarded the changes of a closed window, so the quit that follows holds nothing.
+    var question: DiscardQuestion?
+    var quitMarks: [ObjectIdentifier: UInt32]?
+    /// The quit that waits for `on_quit: Finish` work (App.swift), and whether a quit must not
+    /// wait for it.
+    var finishing: FinishingWork?
+    var quitWithoutWork = false
+    var leavingFree = false
+    /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
+    let bench: Bench? = nil
+    /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
+    /// of key downs it has seen (a spec run checks that its key reached it).
+    var keyMonitor: Any?
+    var keysHeard = 0
+    /// Whether a `shortcut` took the last key the matcher heard.
+    var keyTaken = false
+    /// The local monitor of mouse, wheel, pinch and pen events, the observer of the window's resign, and
+    /// what the pointer keeps between events (Pointer.swift).
+    var pointerMonitor: Any?
+    /// The router (RT6, Router.swift): the swipe monitor, and the scroll positions of the entries.
+    var swipeMonitor: Any?
+    let scrolling = RouterScroll()
+    var resignObserver: NSObjectProtocol?
+    var pointers = PointerState()
+    /// Layout constraints the host made for a view, by view and purpose.
+    var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
+    /// Views a framed stack places by frame (Frames.swift).
+    var framedViews = Set<ObjectIdentifier>()
+    /// The views of the `flow` and `grid` elements (Layouts.swift).
+    let flowViews = NSHashTable<FlowView>.weakObjects()
+    /// The `<split>` views, whose `first-size` the end of a sync sets (Panes.swift).
+    let splitViews = NSHashTable<SplitBox>.weakObjects()
+    /// Whether an attribute that can move or resize a view changed since the last
+    /// layout pass (`sync`).
+    var relayout = false
+    /// Whether a `menu-bar` changed since the bar was made (Menus.swift).
+    var menusDirty = false
+    /// The mounted `status-item`s in the order in which they came, and the Dock tile
+    /// (StatusItems.swift).
+    var statusItems: [StatusItem] = []
+    let dockTile = DockTile()
+    /// Set when a window is shown: `chooseMenuItem` reads it.
+    var windowShown = false
+    /// The mounted `popover` elements, in mount order (Popovers.swift).
+    var popovers: [Popover] = []
+    /// The mounted `toolbar` elements, in mount order (Toolbar.swift).
+    var toolbars: [Toolbar] = []
+    #if BOINK_TEST
+    /// The search fields that edited before the batch that applies now (`noteSearchFocus`).
+    var watchedSearches: [NSSearchField] = []
+    #endif
+    /// The mounted `panes` elements, in mount order (Panes.swift).
+    var panesList: [Panes] = []
+
+    // The applier's state (Applier.swift).
+    /// The TEMPLATE records by template number.
+    var templates: [UInt32: Template] = [:]
+    /// The top-level nodes of the batch's CLONE records: they get their views at the
+    /// batch's end (C1).
+    var fresh: [Node] = []
+    /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
+    var timers: [UInt32: Timer] = [:]
+    var sources: [SourceKey: Timer] = [:]
+    /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a, and the
+    /// accessibility features of MV-SV20): the feature, and the keyword each was told last (empty:
+    /// not yet).
+    var media: [SourceKey: MediaSub] = [:]
+    /// The observer of the accessibility display options (`reportMedia` on a change).
+    var accessibilityObserver: NSObjectProtocol?
+    #if BOINK_TEST
+    /// The spec mode's `host-event "media"` values of the accessibility features, which win over
+    /// the system's (the feature's keyword, by its name).
+    var mediaOverride: [String: String] = [:]
+    #endif
+    /// The `<boink:region>` subscriptions, each with the region it was told last (Region.swift).
+    var regions: [SourceKey: String] = [:]
+    /// The `storage` subscriptions by SUB block and index (`View.persist`: `AREA\tKEY`). Another
+    /// process's change of the suite fires those of its keys (`reportStorage`, Files.swift); the
+    /// process's own writes fire none.
+    var storageSubs: [SourceKey: String] = [:]
+    /// The `notification` subscriptions (`<boink:notification>`) in SUB order (Notify.swift).
+    var clickSubs: [SourceKey] = []
+    /// The `<boink:window event="reopen">` subscriptions in SUB order (`reopen`, Windows.swift).
+    var reopenSubs: [SourceKey] = []
+    /// The `paste` subscriptions in SUB order (the newest gets a paste) and the `open`
+    /// subscriptions (Paste.swift).
+    var pasteSubs: [SourceKey] = []
+    var openSubs: [SourceKey] = []
+    /// ST9: whether this host observes the key `storageKey` of the defaults (KVO, `observeValue`),
+    /// and whether a change came that `drain` did not report yet.
+    var storageObserved = false
+    var storageDirty = false
+    /// The depth of engine entries that run now (`turn`): `drain` reports no storage change
+    /// inside one, because the engine is not reentrant.
+    var engineDepth = 0
+    /// The `title` subscriptions (`<boink:title>`, RT10) by SUB block and index in SUB order: the
+    /// last one is the window's title, and `titleBase` is the title before the first.
+    /// A stopped title stays in its place until the batch ends: the title that starts next in the batch
+    /// (the same node remounted by a change of its text) takes that place (`titleGone`).
+    var titles: [(key: SourceKey, text: String, alive: Bool)] = []
+    var titleGone: Int?
+    var titleBase = ""
+    var appearanceObserver: NSKeyValueObservation?
+    /// The display link of the frame loop (`main.game`; FrameLoop.swift).
+    lazy var frames = FrameDriver(self)
+    /// The devices of the frame loop (Devices.swift), and the life of the app for its sounds (Parts.swift).
+    lazy var devices = DeviceInput(self)
+    private var life: AppLife?
+    /// The animation player (Anim.swift).
+    lazy var anim = AnimPlayer(self)
+    /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
+    var dirtySurfaces: [DrawingSurface] = []
+    /// Whether `boink_engine_start` ran, and whether `stop` did.
+    var started = false
+    var stopped = false
+    /// The last batch's apply and layout time (s) and record count, and the turns timed
+    /// so far (`turnTiming`).
+    var lastApply = 0.0, lastLayout = 0.0, lastRecords = 0, timedTurns = 0
+
+    #if BOINK_TEST
+    /// The step mode's record counts and fake clock (test/Steps.swift); nil otherwise.
+    var probe: Probe?
+    var fakeClock: FakeClock?
+    /// A spec run takes the quit's answer and the close of a window after Discard
+    /// (Windows.swift), so that the run goes on.
+    var takeQuitReply: ((Bool) -> Void)?
+    var takeDiscardedClose: ((Page) -> Void)?
+    /// A spec run takes the end of the app when its last `<window>` goes (Windows.swift).
+    var takeAppEnd: (() -> Void)?
+    #endif
+
+    init(window: NSWindow) {
+        super.init()
+        root.id = 0
+        nodes[0] = root
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        root.view = stack
+        // The app's root element fills the window.
+        for (name, value) in [("spacing", "12"), ("padding", "20 20 20 20"), ("align", "fill")] { setAttr(root, name, value) }
+        implicit = Page(window: window, stack: stack, node: nil, host: self)
         listenForShortcuts()
         listenForPointers()
         listenForSwipes()
@@ -422,6 +580,10 @@ final class Host: NSObject, NSTextFieldDelegate {
         appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.drain() }
         }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.drain() }
+        watchRegion()
         // ST9: the local store is the defaults' dictionary, and another process may write it.
         // KVO of the key, not `UserDefaults.didChangeNotification`: that notification is posted
         // only for changes made in this process, synchronously on the writing thread (inside
@@ -457,12 +619,41 @@ final class Host: NSObject, NSTextFieldDelegate {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
     }
 
-    /// Tell each `media` subscription the appearance when it differs from what it was told last
-    /// (the first time always), one turn each. A subscription whose block is gone is dropped.
+    /// The `media` subscription of one feature: the keyword of the setting now, `dark` or `light`
+    /// for the appearance, `reduce` or `no-preference` for reduced motion (`Anim.reduced`), and
+    /// the accessibility display options of NSWorkspace for the rest.
+    struct MediaSub {
+        let feature: String
+        var told: String
+    }
+
+    func mediaWord(_ feature: String) -> String {
+        #if BOINK_TEST
+        if let word = mediaOverride[feature] { return word }
+        #endif
+        let workspace = NSWorkspace.shared
+        switch feature {
+        case "prefers-reduced-motion":
+            return anim.reduced ? "reduce" : "no-preference"
+        case "prefers-contrast":
+            return workspace.accessibilityDisplayShouldIncreaseContrast ? "more" : "no-preference"
+        case "prefers-reduced-transparency":
+            return workspace.accessibilityDisplayShouldReduceTransparency ? "reduce" : "no-preference"
+        case "inverted-colors":
+            return workspace.accessibilityDisplayShouldInvertColors ? "inverted" : "none"
+        default:
+            return Host.scheme()
+        }
+    }
+
+    /// Tell each `media` subscription its feature's keyword when it differs from what it was told
+    /// last (the first time always), one turn each. A subscription whose block is gone is dropped.
     func reportMedia() {
-        let now = Host.scheme()
-        for key in media.keys.sorted() where !halted && media[key] != nil && media[key] != now {
-            media[key] = now
+        for key in media.keys.sorted() where !halted {
+            guard let sub = media[key] else { continue }
+            let now = mediaWord(sub.feature)
+            if now == sub.told { continue }
+            media[key]?.told = now
             let block = key.block, index = key.index
             let data = Array(now.utf8)
             let ran = turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }
@@ -510,6 +701,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         halted = true
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
+        accessibilityObserver = nil
         if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
         pointerMonitor = nil
         if let swipeMonitor { NSEvent.removeMonitor(swipeMonitor) }
@@ -528,6 +721,11 @@ final class Host: NSObject, NSTextFieldDelegate {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        regions.removeAll()
+        clickSubs.removeAll()
+        reopenSubs.removeAll()
+        pasteSubs.removeAll()
+        openSubs.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -565,7 +763,10 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             // After the events: a new `media` subscription, or a change of the appearance.
             if !applying && !halted { reportMedia() }
+            if !applying && !halted { reportRegions() }
             if !applying && !halted && engineDepth == 0 && storageDirty { reportStorage() }
+            if !applying && !halted && engineDepth == 0 { deliverClicks() }
+            if !applying && !halted && engineDepth == 0 { deliverOpens() }
         } while !queued.isEmpty && !halted
         // After the events: the pointer lock that `ctx.unlock_pointer!()` asked to end.
         if !applying && !halted { settlePointer() }
@@ -672,13 +873,20 @@ final class Host: NSObject, NSTextFieldDelegate {
             if let id = d.id, nodes[id] === d { nodes.removeValue(forKey: id) }
             if let v = d.view {
                 byView.removeValue(forKey: ObjectIdentifier(v))
-                if let inner = (v as? NSScrollView)?.documentView { byView.removeValue(forKey: ObjectIdentifier(inner)) }
+                if let inner = (v as? NSScrollView)?.documentView ?? (v as? SecureField)?.field ?? (v as? SwitchRow)?.toggle { byView.removeValue(forKey: ObjectIdentifier(inner)) }
                 constraints.removeValue(forKey: ObjectIdentifier(v))
                 framedViews.remove(ObjectIdentifier(v))
                 v.removeFromSuperview()
             }
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
             forgetPointer(d)
+            if d.name == Host.menuBarName { menusDirty = true }
+            if Host.isModal(d) { dropModal(d) }
+            if d.name == Host.popoverName { removePopover(d) }
+            if d.name == Host.toolbarName { removeToolbar(d) }
+            if d.name == Host.statusItemName { removeStatusItem(d) }
+            if d.name == Host.dockTileName { dockTile.remove(d) }
+            if d.name == Host.panesName { removePanes(d) }
         }
     }
 }

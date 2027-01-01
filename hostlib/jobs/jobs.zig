@@ -17,11 +17,12 @@
 //! | Pool | at most `limit` lanes (the cores less one, 1 to 16; `BOINK_WORKERS`); one FIFO of tickets (a job, or a fork with chunks left) under `M`; idle lanes wait on `WORK` and take the first ticket; only the main thread starts lanes (`pump`) |
 //! | Forks | docs/design/perf/worker-fork-join.md 5.1: a service step that forks puts a `Run` ticket in the queue and runs chunks too; a lane takes chunks with one atomic add, on a context of its own for each port and kernel; the results go to the join in chunk order; `BOINK_FORK_SHUFFLE=SEED` runs each fork on its service thread in a seeded random order |
 //! | Guard | a thread calls `guard.adoptThread` (its own abandon hook, abandon stack and alternate signal stack) and runs each job on a fiber that the guard knows (`enterFiber`): the canary, a guard hit and `roc_crashed` lose only that job |
-//! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard.interrupt` (a signal; on Windows the suspended thread's context is moved): Roc code is left at once, host code when it ends; the thread then ends, and what the job held leaks (`leaks`) |
+//! | Stop | a cancel (`Stop`) or a timeout sets the stop flag and calls `guard.interrupt` (a signal; on Windows the suspended thread's context is moved): Roc code is left at once, host code when it ends; the thread then ends, and the job's heap goes with it |
 //! | Finish | a canceled `Finish` job runs on (at most `FINISH_NS` with no timeout); its answer is dropped |
 //! | Answers | a thread queues its reply and calls `wake` (none in test builds: `waitReply`); the main thread calls `deliver` |
 //! | Deadlines | from the request, on the host's clock: the host calls `expire` and merges `nextDeadline` into its wake |
 //! | Heap | `gpa` must be thread-safe: a thread allocates its answer there |
+//! | Roc heaps | each job and each service has a heap of its own (`heap.zig`): the host's `roc_alloc`, `roc_realloc` and `roc_dealloc` call `heapAlloc`, `heapRealloc` and `heapFree`. `MEMORY_MIB` of kinds 140 and 150 is its limit: past it the work is lost with `memory limit`. The heap ends with the job: at once when it is stopped, crashes or has no answer list, else when its answer list is freed (`heap.retire`). A service's heap ends with its thread. Fork lanes use the shared heap: chunks of a service heap are copied out before lanes can take them, and a service thread waits for the lanes of a fork it left before its heap ends. With no arena (`heap.on`), all goes to the shared heap and what a stopped job held leaks (`leaks`) |
 //!
 //! | Services | `core.Worker.Service` (kinds 150, 151): a thread and a `Run` box of its own per port, outside the pool. Messages and answers are copies in `gpa`; the answers come in message order. A crash or a failed start loses the service; `close` drops what was not stepped and lets a running step end (`CLOSE_NS`), then interrupts it |
 //!
@@ -29,6 +30,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const sched_mod = @import("sched");
+pub const heap = @import("heap.zig");
 
 const fiber = sched_mod.fiber;
 const guard = sched_mod.guard;
@@ -267,11 +269,18 @@ pub const Thread = struct {
     out_ok: bool = true,
     why: [MSG_MAX]u8 = undefined,
     why_len: usize = 0,
+    /// The heap of the Roc code that runs now (null: the shared heap).
+    roc_heap: ?*heap.Heap = null,
+    /// The heap of the service thread, or of the job that runs on the lane.
+    own_heap: ?*heap.Heap = null,
+    /// The limit of `own_heap` in bytes (0: none).
+    memory: usize = 0,
 };
 
 /// `service`: `job` is the port; `failed`: the start gave no `Run`.
 /// A job's `out` is held by `hold` when it is set (`Ran`), and `ok` is its status.
-const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8, service: bool = false, failed: bool = false, hold: ?List = null, ok: bool = true };
+/// `heaped`: the job ran on a heap of its own, so a stop or a crash leaks nothing.
+const Reply = struct { thread: u32, job: u64, outcome: Outcome, out: []u8, why: []u8, service: bool = false, failed: bool = false, hold: ?List = null, ok: bool = true, heaped: bool = false };
 
 /// Where the answer of a message goes.
 const Origin = union(enum) {
@@ -284,6 +293,8 @@ const Port = struct {
     id: u32,
     thread: u32,
     pending: std.ArrayList(Origin) = .empty,
+    /// `ON_QUIT` is `Finish`: the port holds a quit while it is open (`quitWork`).
+    holds_quit: bool = false,
     /// The start was answered.
     open: bool = false,
     told: bool = false,
@@ -306,6 +317,8 @@ pub const Run = struct {
     lanes: u32 = 0,
     failed: bool = false,
     abandoned: bool = false,
+    /// Its service thread ended while lanes were in it, so the last lane out frees it.
+    orphan: bool = false,
     why: [MSG_MAX]u8 = undefined,
     why_len: usize = 0,
     cond: Cond = .{},
@@ -313,7 +326,8 @@ pub const Run = struct {
 
 /// The FIFO of work for lanes (under `M`): a job (its id and message), or a fork with chunks
 /// that no thread took yet.
-const Ticket = union(enum) { job: struct { id: u64, msg: []u8 }, fork: *Run };
+/// A job's `memory` is the limit of its heap in bytes (0: none).
+const Ticket = union(enum) { job: struct { id: u64, msg: []u8, memory: usize }, fork: *Run };
 
 const State = enum { queued, running, finishing, done };
 
@@ -322,6 +336,8 @@ const Job = struct {
     asker: u64,
     name: []u8,
     finish: bool,
+    /// `ON_QUIT` is `Finish` (`quitWork`).
+    holds_quit: bool = false,
     /// Clock ns; 0: none.
     deadline: u64,
     /// Unused: the message is in its ticket until a thread takes it.
@@ -563,13 +579,15 @@ pub fn setLimit(n: u32) void {
 
 // ---------------------------------------------------------------- kinds 140 to 142
 
-/// Kind 140 from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL[\t...]`, `input` the bytes
-/// (copied). The job's id.
+/// Kind 140 from task `asker`: `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT[\t...]`,
+/// `input` the bytes (copied). The job's id.
 pub fn submit(asker: u64, spec: []const u8, input: []const u8) u64 {
     var it = std.mem.splitScalar(u8, spec, '\t');
     const name = it.next() orelse "";
     const timeout = std.fmt.parseInt(u64, it.next() orelse "0", 10) catch 0;
     const finish = std.mem.eql(u8, it.next() orelse "0", "1");
+    const memory = memoryOf(it.next() orelse "0");
+    const holds_quit = std.mem.eql(u8, it.next() orelse "0", "1");
     const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
     @memcpy(msg[0..name.len], name);
     msg[name.len] = 0;
@@ -581,18 +599,25 @@ pub fn submit(asker: u64, spec: []const u8, input: []const u8) u64 {
         .asker = asker,
         .name = gpa().dupe(u8, name) catch oom(),
         .finish = finish,
+        .holds_quit = holds_quit,
         .deadline = if (timeout == 0) 0 else cfg.clock() +| timeout *| std.time.ns_per_ms,
         .msg = msg,
     };
     j.msg = &.{};
     jobs.append(gpa(), j) catch oom();
     lock();
-    tickets.append(gpa(), .{ .job = .{ .id = j.id, .msg = msg } }) catch oom();
+    tickets.append(gpa(), .{ .job = .{ .id = j.id, .msg = msg, .memory = memory } }) catch oom();
     if (idle_lanes > 0) condSignal(&WORK);
     unlock();
     trace("job {d} {s}: asked", .{ j.id, j.name });
     pump();
     return j.id;
+}
+
+/// The `MEMORY_MIB` field of kinds 140 and 150 in bytes (0, or not a number: no limit).
+fn memoryOf(field: []const u8) usize {
+    const mib = std.fmt.parseInt(usize, field, 10) catch return 0;
+    return std.math.mul(usize, mib, 1 << 20) catch 0;
 }
 
 fn find(id: u64) ?*Job {
@@ -754,25 +779,30 @@ pub fn close(id: u64) void {
     if (services_()) |s| s.close(id);
 }
 
-/// Kind 150 from task `asker`: `text` is `NAME[\t...]`, `input` the start bytes (copied). The
-/// id of the job that answers it: 200 with `num` the port, 11 why the start failed. Only when
-/// `servicesOn`.
+/// Kind 150 from task `asker`: `text` is `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT[\t...]`
+/// (the timeout and `ON_CANCEL` do not count), `input` the start bytes (copied). The id of the job that
+/// answers it: 200 with `num` the port, 11 why the start failed. Only when `servicesOn`.
 fn openService(asker: u64, text: []const u8, input: []const u8) u64 {
     port_serial += 1;
     const j = newJob(asker, port_serial, true);
-    const name = text[0 .. std.mem.indexOfScalar(u8, text, '\t') orelse text.len];
+    var it = std.mem.splitScalar(u8, text, '\t');
+    const name = it.next().?;
+    _ = it.next();
+    _ = it.next();
+    const memory = memoryOf(it.next() orelse "0");
+    const holds_quit = std.mem.eql(u8, it.next() orelse "0", "1");
     const msg = gpa().alloc(u8, name.len + 1 + input.len) catch oom();
     @memcpy(msg[0..name.len], name);
     msg[name.len] = 0;
     @memcpy(msg[name.len + 1 ..], input);
-    const t = spawnService(port_serial, msg) orelse {
+    const t = spawnService(port_serial, msg, memory) orelse {
         gpa().free(msg);
         j.body = gpa().dupe(u8, "no service thread could be started") catch oom();
         settle(j, 11);
         return j.id;
     };
     const p = gpa().create(Port) catch oom();
-    p.* = .{ .id = port_serial, .thread = t };
+    p.* = .{ .id = port_serial, .thread = t, .holds_quit = holds_quit };
     p.pending.append(gpa(), .{ .job = j.id }) catch oom();
     ports.append(gpa(), p) catch oom();
     trace("service {d} {s}: opening", .{ p.id, name });
@@ -899,10 +929,11 @@ fn serviceReply(r: Reply) void {
     }
 }
 
-fn spawnService(port: u32, msg: []u8) ?u32 {
+fn spawnService(port: u32, msg: []u8, memory: usize) ?u32 {
     const t = newThread() orelse return null;
     t.service = true;
     t.port = port;
+    t.memory = memory;
     t.inbox.append(gpa(), msg) catch oom();
     lock();
     services.append(gpa(), t) catch oom();
@@ -1061,9 +1092,10 @@ fn stopThread(t: *Thread, why: []const u8) void {
         break;
     };
     zombies += 1;
-    leaked += 1;
     trace("job thread {d}: stopped ({s})", .{ t.serial, why });
     lock();
+    // A job's heap goes with the job. A lane's chunk allocated in the shared heap, which keeps those blocks.
+    if (t.job == 0 or !heap.on()) leaked += 1;
     t.detached = true;
     t.quit = true;
     t.stop.store(true, .release);
@@ -1179,7 +1211,7 @@ pub fn deliver() void {
             freeOut(r.out, r.hold);
             continue;
         }
-        if (r.outcome != .done) leaked += 1;
+        if (r.outcome != .done and !r.heaped) leaked += 1;
         switch (job.state) {
             .queued, .running => if (r.outcome == .done) answered(job, r) else {
                 freeOut(r.out, r.hold);
@@ -1266,6 +1298,15 @@ pub fn inFlight() bool {
     return waitingPorts();
 }
 
+/// The work with `on_quit: Finish` that a quit waits for: jobs with no answer yet (also a
+/// canceled one that finishes), and open ports.
+pub fn quitWork() u32 {
+    var n: u32 = 0;
+    for (jobs.items) |j| n += @intFromBool(j.holds_quit and j.state != .done);
+    for (ports.items) |p| n += @intFromBool(p.holds_quit);
+    return n;
+}
+
 /// Threads and jobs now, for tests: the pool, the stopped threads not ended, queued, running.
 pub fn counts() struct { live: usize, zombies: u32, queued: usize, running: usize } {
     var running: usize = 0;
@@ -1307,12 +1348,13 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
                 t.job = x.id;
                 unlock();
                 t.what = .job;
-                runJob(t, x.msg);
+                t.memory = x.memory;
+                const heaped = runJobOnHeap(t, x.msg);
                 gpa().free(x.msg);
                 lock();
                 if (closed or t.detached) break;
                 const why = gpa().dupe(u8, t.why[0..t.why_len]) catch oom();
-                replies.append(gpa(), .{ .thread = t.serial, .job = x.id, .outcome = t.outcome, .out = t.out, .why = why, .hold = t.out_hold, .ok = t.out_ok }) catch oom();
+                replies.append(gpa(), .{ .thread = t.serial, .job = x.id, .outcome = t.outcome, .out = t.out, .why = why, .hold = t.out_hold, .ok = t.out_ok, .heaped = heaped }) catch oom();
                 t.out = &.{};
                 t.out_hold = null;
                 t.job = 0;
@@ -1340,7 +1382,7 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
                 r.lanes -= 1;
                 if (r.next.load(.acquire) >= r.fork.chunks.len) removeTicket(r);
                 if (r.lanes == 0) {
-                    if (r.abandoned) freeRun(r) else condSignal(&r.cond);
+                    if (r.orphan) freeRun(r) else condSignal(&r.cond);
                 }
                 if (closed or t.detached) break;
             },
@@ -1403,6 +1445,7 @@ fn serviceBody(t: *Thread) void {
 fn runFork(t: *Thread, f: Fork) Served {
     const n = f.chunks.len;
     if (n <= 1 or shuffle_seed != null) return runForkHere(t, f);
+    shareChunks(t, f);
     const r = gpa().create(Run) catch lost(t, "out of memory");
     r.* = .{ .fork = f, .port = t.port, .sindex = t.sindex, .left = .init(n), .results = gpa().alloc(List, n) catch lost(t, "out of memory") };
     lock();
@@ -1458,6 +1501,21 @@ fn runFork(t: *Thread, f: Fork) Served {
     return hooks.join(f.join, results, f.shared);
 }
 
+/// The chunks of `f` in the service's heap are copied to the shared heap: a lane frees them
+/// (a heap is for its own thread only).
+fn shareChunks(t: *Thread, f: Fork) void {
+    const h = t.roc_heap orelse return;
+    defer t.roc_heap = h;
+    for (f.chunks) |*ch| {
+        if (!heap.owns(ch.a)) continue;
+        const mine = ch.*;
+        t.roc_heap = null;
+        ch.* = hooks.copy(mine);
+        t.roc_heap = h;
+        hooks.drop(mine);
+    }
+}
+
 /// The service thread's own lane for the kernel and stamp of `f`.
 fn laneFor(t: *Thread, f: Fork) void {
     if (t.lane != null and t.lane_kernel == f.kernel and t.lane_stamp == f.stamp) return;
@@ -1511,12 +1569,20 @@ fn removeTicket(r: *Run) void {
 }
 
 /// Under `M`: the service thread left fork `r` (a crash, a stop): no lane takes a chunk of it
-/// again, and the last lane out frees it. What it held leaks.
-fn abandon(r: *Run) void {
+/// again. The lanes in it read its constant and shared bytes, which are in the service's heap:
+/// the thread waits for them, but not at the teardown (then the last lane frees `r`, and the
+/// heap stays: false). What it held leaks or goes with the heap.
+fn abandon(r: *Run) bool {
     r.abandoned = true;
     r.next.store(r.fork.chunks.len, .release);
     removeTicket(r);
-    if (r.lanes == 0) freeRun(r);
+    while (r.lanes != 0 and !closed) condWaitMs(&r.cond, 10);
+    if (r.lanes != 0) {
+        r.orphan = true;
+        return false;
+    }
+    freeRun(r);
+    return true;
 }
 
 /// Under `M`.
@@ -1624,8 +1690,14 @@ fn dropContext(t: *Thread, box: *anyopaque) void {
     t.lane_box = null;
 }
 
-/// A service thread (`M` held): one message a step, until a close or a lost step.
+/// A service thread (`M` held): one message a step, until a close or a lost step. Its heap
+/// lives as long as the thread.
 fn serviceLoop(t: *Thread) ?*anyopaque {
+    unlock();
+    t.own_heap = heap.create(t.memory);
+    lock();
+    // At the teardown, a lane of a fork that the thread left may still read its heap, so the heap stays.
+    var heap_kept = false;
     while (true) {
         while (t.inbox.items.len == 0 and !t.quit) condWait(&t.cond);
         if (t.quit) break;
@@ -1639,7 +1711,7 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
         lock();
         t.busy = false;
         if (t.forking) |r| {
-            abandon(r);
+            if (!abandon(r)) heap_kept = true;
             t.forking = null;
         }
         const failed = starts and t.state == null and t.outcome == .done;
@@ -1649,12 +1721,21 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
             break;
         }
         const why = gpa().dupe(u8, t.why[0..t.why_len]) catch oom();
-        replies.append(gpa(), .{ .thread = t.serial, .job = t.port, .outcome = t.outcome, .out = t.out, .why = why, .service = true, .failed = failed }) catch oom();
+        const reply: Reply = .{ .thread = t.serial, .job = t.port, .outcome = t.outcome, .out = t.out, .why = why, .service = true, .failed = failed };
         t.out = &.{};
+        const over = failed or t.outcome != .done;
+        if (over) {
+            // The memory goes before the answer: when the port is lost, its heap is back.
+            t.stop_at = 0;
+            t.stop.store(false, .release);
+            unlock();
+            dropService(t, heap_kept);
+            lock();
+        }
+        replies.append(gpa(), reply) catch oom();
         condSignal(&DONE);
         const ask_wake = cfg.wake != null and !wake_asked;
         wake_asked = true;
-        const over = failed or t.outcome != .done;
         unlock();
         if (ask_wake) cfg.wake.?();
         lock();
@@ -1664,10 +1745,7 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
     t.stop_at = 0;
     t.stop.store(false, .release);
     unlock();
-    if (t.state != null or t.lane != null) {
-        t.what = .drop;
-        runJob(t, "");
-    }
+    dropService(t, heap_kept);
     guard.leaveThread(t.alt);
     lock();
     for (services.items, 0..) |x, k| if (x == t) {
@@ -1682,8 +1760,40 @@ fn serviceLoop(t: *Thread) ?*anyopaque {
     return null;
 }
 
-/// Run the message on the job's fiber; back here when it returns or is left.
+/// On a service thread (`M` not held): its state and its lane go, then its heap (not when a
+/// lane may still read it: `keep_heap`).
+fn dropService(t: *Thread, keep_heap: bool) void {
+    if (t.state != null or t.lane != null) {
+        t.what = .drop;
+        runJob(t, "");
+    }
+    if (t.own_heap) |h| if (!keep_heap) heap.release(h);
+    t.own_heap = null;
+}
+
+/// A job on a heap of its own, made for it: true when there was one. The heap ends here, or with
+/// the answer list when the job gives one in it.
+fn runJobOnHeap(t: *Thread, msg: []const u8) bool {
+    const h = heap.create(t.memory) orelse {
+        runJob(t, msg);
+        return false;
+    };
+    t.own_heap = h;
+    runJob(t, msg);
+    t.own_heap = null;
+    const held = if (t.outcome == .done) t.out_hold else null;
+    if (held != null and heap.owns(held.?.a) and heap.ownerOf(held.?.a) == h) heap.retire(h) else heap.release(h);
+    return true;
+}
+
+/// Run the message on the job's fiber; back here when it returns or is left. A job and a service
+/// step use the thread's own heap, a lane the shared heap.
 fn runJob(t: *Thread, msg: []const u8) void {
+    t.roc_heap = switch (t.what) {
+        .job, .serve, .drop => t.own_heap,
+        .chunk, .setup, .unlane => null,
+    };
+    defer t.roc_heap = null;
     t.outcome = .none;
     t.out = &.{};
     t.out_hold = null;
@@ -1784,6 +1894,52 @@ pub fn check(t: *Thread) void {
 /// The job is lost with `why` (no memory, an alignment the heap cannot give).
 pub fn lost(t: *Thread, why: []const u8) noreturn {
     leave(t, .lost, why);
+}
+
+/// `roc_alloc` in a job (`t` from `onJob`): a block of `n` bytes of its heap, or null when it
+/// runs on the shared heap. Past the limit of the heap the job is lost (`memory limit`).
+pub fn heapAlloc(t: *Thread, n: usize) ?*anyopaque {
+    const h = t.roc_heap orelse return null;
+    return heap.alloc(h, n) catch |e| lost(t, if (e == error.Limit) "memory limit" else "out of memory");
+}
+
+/// `roc_dealloc` on any thread: true when `p` was a block of a heap (then it is done).
+pub fn heapFree(p: *anyopaque) bool {
+    const at = @intFromPtr(p);
+    if (!heap.owns(at)) return false;
+    if (onJob()) |t| if (t.roc_heap) |h| if (heap.ownerOf(at) == h) {
+        heap.free(h, at);
+        return true;
+    };
+    heap.freeOutside(at);
+    return true;
+}
+
+/// A block that `heapRealloc` gave: `shared` when it is a block of the shared heap.
+pub const Moved = struct { p: *anyopaque, shared: bool };
+
+/// `roc_realloc` on any thread of a block `p` of a heap (else null): `p` grown to `n` bytes in
+/// the heap of the job that runs here, else a block of `shared` (null: no memory) with its
+/// bytes, and `p` freed (the answer list of an ended job: its heap goes).
+pub fn heapRealloc(p: *anyopaque, n: usize, shared: *const fn (n: usize) callconv(.c) ?*anyopaque) ?Moved {
+    const at = @intFromPtr(p);
+    if (!heap.owns(at)) return null;
+    const job = onJob();
+    if (job) |t| if (t.roc_heap) |h| if (heap.ownerOf(at) == h) {
+        const q = heap.realloc(h, at, n) catch |e| lost(t, if (e == error.Limit) "memory limit" else "out of memory");
+        return .{ .p = q, .shared = false };
+    };
+    var moved: Moved = undefined;
+    if (job != null and job.?.roc_heap != null) {
+        moved = .{ .p = heapAlloc(job.?, n).?, .shared = false };
+    } else {
+        const q = shared(n) orelse if (job) |t| lost(t, "out of memory") else cfg.fatal("roc_realloc: out of memory");
+        moved = .{ .p = q, .shared = true };
+    }
+    const keep = @min(n, heap.sizeOf(at));
+    @memcpy(@as([*]u8, @ptrCast(moved.p))[0..keep], @as([*]const u8, @ptrCast(p))[0..keep]);
+    heap.freeOutside(at);
+    return moved;
 }
 
 /// `roc_crashed` in a job: it is lost with the message.
@@ -1992,7 +2148,9 @@ const testing = std.testing;
 
 /// The test's `run`: `sum N` the sum of 0 to N-1; `spin` a pure loop; `deep N` a recursion of
 /// depth N with no allocation; `boom` a crash; `alloc` allocations until stopped; `held` the
-/// input back in a held buffer (its address in `test_held_at`).
+/// input back in a held buffer (its address in `test_held_at`); `grow` blocks of its heap until
+/// it is lost; `hog` 1 MiB of its heap, then a pure loop; `kept` the input back in a block of its
+/// heap.
 fn testRun(msg: []const u8) Ran {
     const z = std.mem.indexOfScalar(u8, msg, 0) orelse msg.len;
     const name = msg[0..z];
@@ -2023,6 +2181,23 @@ fn testRun(msg: []const u8) Ran {
             check(T.?);
             guard.leaveHost();
         }
+    } else if (std.mem.eql(u8, name, "grow")) {
+        while (true) testHeapBlock(256 * 1024);
+    } else if (std.mem.eql(u8, name, "hog")) {
+        testHeapBlock(1 << 20);
+        var i: u64 = 0;
+        while (true) {
+            i +%= 1;
+            std.mem.doNotOptimizeAway(&i);
+        }
+    } else if (std.mem.eql(u8, name, "kept")) {
+        guard.enterHost();
+        const p: [*]u8 = @ptrCast(heapAlloc(T.?, @max(input.len, 1)) orelse crashed(T.?, "no heap"));
+        guard.leaveHost();
+        @memcpy(p[0..input.len], input);
+        const l: List = .{ .a = @intFromPtr(p), .b = input.len };
+        roc(false);
+        return .{ .ok = true, .body = testBytes(l), .hold = l };
     } else if (std.mem.eql(u8, name, "held")) {
         // The input back in a buffer that the answer holds (`Ran.hold`), as a Roc list is.
         const l = testList(input);
@@ -2035,6 +2210,15 @@ fn testRun(msg: []const u8) Ran {
     }
     roc(false);
     return .{ .ok = true, .body = gpa().dupe(u8, out) catch @panic("oom") };
+}
+
+/// A block of `n` bytes of the job's heap, as `roc_alloc` takes it.
+fn testHeapBlock(n: usize) void {
+    guard.enterHost();
+    defer guard.leaveHost();
+    check(T.?);
+    const p: [*]u8 = @ptrCast(heapAlloc(T.?, n) orelse crashed(T.?, "no heap"));
+    p[n - 1] = 1;
 }
 
 noinline fn deep(n: u64) u64 {
@@ -2050,6 +2234,7 @@ var test_held_drops = std.atomic.Value(u32).init(0);
 /// `Config.drop` of the tests: a held answer (`testList`) goes.
 fn testDropHeld(l: List) void {
     _ = test_held_drops.fetchAdd(1, .seq_cst);
+    if (heapFree(@ptrFromInt(l.a))) return;
     gpa().free(testBytes(l));
 }
 var test_woken: u32 = 0;
@@ -2190,6 +2375,48 @@ test "jobs: an answer moves with no copy; its buffer goes at the release, and on
     try testing.expectEqual(drops + 2, test_held_drops.load(.seq_cst));
 }
 
+test "jobs: a heap of its own: past its limit a job is lost, a stopped job's heap goes, an answer's heap goes at its release" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testInit(2);
+    defer deinit();
+    const probe = heap.create(0) orelse return error.SkipZigTest;
+    heap.release(probe);
+    const heaps0 = heap.heaps.load(.monotonic);
+    const bytes0 = heap.held_bytes.load(.monotonic);
+    const leaks0 = leaks();
+
+    // MEMORY_MIB 4: the 17th block of 256 KiB is past it.
+    const g = submit(1, "grow\t0\t0\t4", "");
+    const rg = try settleAll(g);
+    try testing.expectEqual(@as(u16, 11), rg.status);
+    try testing.expectEqualStrings("memory limit", rg.text);
+    release(g);
+
+    // 100 jobs stopped in their loop: no heap stays, no leak.
+    for (0..100) |_| {
+        const k = submit(2, "hog\t0\t0\t0", "");
+        os.sleepNs(std.time.ns_per_ms);
+        cancel(k);
+    }
+    try drain();
+    try testing.expectEqual(heaps0, heap.heaps.load(.monotonic));
+    try testing.expectEqual(bytes0, heap.held_bytes.load(.monotonic));
+    try testing.expectEqual(leaks0, leaks());
+
+    // An answer in the job's heap: the heap lives until the release frees the answer.
+    const drops = test_held_drops.load(.seq_cst);
+    const a = submit(1, "kept\t0\t0\t1", "xyz");
+    const ra = try settleAll(a);
+    try testing.expectEqualStrings("xyz", ra.body);
+    try testing.expect(heap.owns(@intFromPtr(ra.body.ptr)));
+    try testing.expectEqual(heaps0 + 1, heap.heaps.load(.monotonic));
+    try testing.expectEqual(bytes0 + heap.SLAB, heap.held_bytes.load(.monotonic));
+    release(a);
+    try testing.expectEqual(drops + 1, test_held_drops.load(.seq_cst));
+    try testing.expectEqual(heaps0, heap.heaps.load(.monotonic));
+    try testing.expectEqual(bytes0, heap.held_bytes.load(.monotonic));
+}
+
 /// The test's `serve`: a state of one `u64`. The start bytes "no" refuse; else a message adds its
 /// length, `boom` crashes and `spin` never ends.
 fn testServe(run: ?*anyopaque, msg: []const u8) Served {
@@ -2204,6 +2431,7 @@ fn testServe(run: ?*anyopaque, msg: []const u8) Served {
     }
     const n: *u64 = @ptrCast(@alignCast(run.?));
     if (std.mem.eql(u8, msg, "boom")) crashed(T.?, "boom in a service");
+    if (std.mem.eql(u8, msg, "grow")) while (true) testHeapBlock(256 * 1024);
     if (std.mem.eql(u8, msg, "spin")) {
         var i: u64 = 0;
         while (true) {
@@ -2434,6 +2662,46 @@ test "services: a kept state, answers in order, behind once, refused after close
     try testing.expectEqual(@as(u32, 2), test_drops.load(.seq_cst));
 }
 
+test "quit work: Finish jobs with no answer and Finish ports count, the others do not" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    defer {
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+    setLimit(1);
+    const stop = submit(1, "sum\t0\t0\t0\t0", "3");
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    // Queued, then answered: the answer that is not read yet holds no quit.
+    const done = submit(1, "sum\t0\t0\t0\t1", "3");
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    try drain();
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    release(stop);
+    release(done);
+
+    // A canceled job that finishes counts until it ends.
+    test_now = 0;
+    const spins = submit(2, "spin\t1000\t1\t0\t1", "");
+    os.sleepNs(20 * std.time.ns_per_ms);
+    cancel(spins);
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    test_now = 1000 * std.time.ns_per_ms;
+    expire(test_now);
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    try drain();
+
+    // A port counts from its open to its close.
+    const plain_port = try opened("add\t0\t0\t0\t0", "");
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    const port = try opened("add\t0\t0\t0\t1", "");
+    try testing.expectEqual(@as(u32, 1), quitWork());
+    close(port);
+    try testing.expectEqual(@as(u32, 0), quitWork());
+    close(plain_port);
+    try drain();
+}
+
 threadlocal var test_roc: [2]usize = .{ 0, 0 };
 fn testRocCounts() [2]usize {
     return test_roc;
@@ -2510,6 +2778,50 @@ test "services: a failed start, a crash, a canceled open, a closed spinning serv
     test_now = CLOSE_NS;
     expire(test_now);
     try testing.expectEqual(leaks_before + 1, leaks());
+}
+
+test "services: a heap of its own, its limit, and it goes when the service is lost or closed" {
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and !is_windows) return error.SkipZigTest;
+    testServices();
+    defer {
+        deinit();
+        test_events.clearAndFree(testing.allocator);
+    }
+    const probe = heap.create(0) orelse return error.SkipZigTest;
+    heap.release(probe);
+    const heaps0 = heap.heaps.load(.monotonic);
+    const bytes0 = heap.held_bytes.load(.monotonic);
+
+    // MEMORY_MIB 1: the fifth block of 256 KiB loses the service. The heap is back before the answer.
+    const a = try opened("add\t0\t0\t1", "");
+    try testing.expectEqual(heaps0 + 1, heap.heaps.load(.monotonic));
+    const r = try asked(a, "grow");
+    try testing.expectEqual(@as(u16, 11), r.status);
+    try testing.expectEqualStrings("memory limit", r.text);
+    try testing.expectEqual(heaps0, heap.heaps.load(.monotonic));
+    try testing.expectEqual(bytes0, heap.held_bytes.load(.monotonic));
+
+    // A crash after a fork, while the service thread holds its own lane: the drop of the lane
+    // before the answer keeps the answer.
+    shuffle_seed = 7;
+    defer shuffle_seed = null;
+    const cr = try opened("add", "");
+    try testing.expectEqualStrings("1 3 5 7 9 ", (try asked(cr, "fork 5 1 0")).body);
+    const rc = try asked(cr, "boom");
+    try testing.expectEqual(@as(u16, 11), rc.status);
+    try testing.expectEqualStrings("boom in a service", rc.text);
+    try testing.expectEqual(heaps0, heap.heaps.load(.monotonic));
+    shuffle_seed = null;
+    test_events.clearRetainingCapacity();
+
+    // A closed service: its heap goes when its thread ends.
+    const b = try opened("add\t0\t0\t0", "");
+    try testing.expectEqualStrings("1", (try asked(b, "x")).body);
+    close(b);
+    try drain();
+    var n: u32 = 0;
+    while (heap.heaps.load(.monotonic) != heaps0 and n < 2000) : (n += 1) os.sleepNs(std.time.ns_per_ms);
+    try testing.expectEqual(heaps0, heap.heaps.load(.monotonic));
 }
 
 /// The answer of one message to port `p` (its texts copied: they leak).

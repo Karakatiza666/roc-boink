@@ -1,5 +1,5 @@
 test "Appearance: light at mount, dark, light again"
-ok 1 expect-subs 1
+ok 1 expect-subs 5
 ok 2 expect-visible text "appearance: light"
 ok 3 expect-visible text "1 reports"
 ok 4 scheme dark
@@ -11,5 +11,21 @@ ok 9 expect-visible text "2 reports"
 ok 10 scheme light
 ok 11 expect-visible text "appearance: light"
 ok 12 expect-visible text "3 reports"
-ok 13 expect-law
-passed 13 of 13
+ok 13 expect-visible text "motion: no-preference"
+ok 14 expect-visible text "contrast: no-preference"
+ok 15 expect-visible text "transparency: no-preference"
+ok 16 expect-visible text "inverted: none"
+ok 17 host-event "media" "prefers-reduced-motion reduce"
+ok 18 expect-visible text "motion: reduce"
+ok 19 host-event "media" "prefers-contrast more"
+ok 20 expect-visible text "contrast: more"
+ok 21 host-event "media" "prefers-reduced-transparency reduce"
+ok 22 expect-visible text "transparency: reduce"
+ok 23 host-event "media" "inverted-colors inverted"
+ok 24 expect-visible text "inverted: inverted"
+ok 25 host-event "media" "prefers-contrast no-preference"
+ok 26 expect-visible text "contrast: no-preference"
+ok 27 host-event "media" "prefers-reduced-motion no-preference"
+ok 28 expect-visible text "motion: no-preference"
+ok 29 expect-law
+passed 29 of 29

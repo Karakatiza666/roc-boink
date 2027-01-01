@@ -34,9 +34,10 @@
 #                                      step mode: tests/macos/APP.steps, the transcript into
 #                                      .tmp/macos/APP.out, diffed
 #                                      against tests/macos/APP.out (the Linux test host's
-#                                      golden), and a screenshot .tmp/macos/APP.png
+#                                      golden), and a screenshot .tmp/macos/APP.png. The exit
+#                                      status is 0, or 3 when the golden ends in `fatal:`
 #   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
-#                                      SPEC.scm (an APP with no example folder: tests/spec/APP.roc
+#                                      SPEC.scm (an APP with no example folder: the app of app_src
 #                                      and tests/spec/specs/SPEC.scm) through tests/spec/emit.roc (`--host macos
 #                                      --driver`), the app built by `build APP` run on its canonical
 #                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
@@ -63,8 +64,11 @@
 #                                      pasteboard, the control's value and the model's), the transcript
 #                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
 #                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
+#   scripts/macos.sh menus APP         the standard menu bar: as `edit`, on tests/macos/
+#                                      menus-NAME.steps (the step `menu-bar`, test/MenuSteps.swift), against
+#                                      tests/macos/menus-NAME.out (a Mac-only golden)
 #   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
-#                                      without the Edit menu (App.swift less its `menu.addItem(
+#                                      without the Edit menu (Menus.swift less its `bar.addItem(
 #                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
 #                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
 #                                      and its edit steps run there: they must fail at a key
@@ -85,6 +89,11 @@
 #                                      `resize 640 480` (the content and the page take the size), then
 #                                      `close` (performClose: the app must end, exit 0, after the line
 #                                      `close: the app terminates`); .tmp/macos/APP.window.out
+#   scripts/macos.sh windows APP       several windows (MS-W2), checked: tests/macos/windows-NAME.steps
+#                                      on the test host (the steps `windows` and `close-window I` of
+#                                      test/Window.swift, which fail at a missing cascade or tab group);
+#                                      its `windows`, `window` and `close:` lines must equal
+#                                      tests/macos/windows-NAME.want (what the Linux test host prints)
 #   scripts/macos.sh window-report APP the window, reported (the job warns, it does not fail): the key view loop (`keyloop`)
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
@@ -196,16 +205,20 @@ SWIFT_TARGET=arm64-apple-macos15.0
 # swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
 # symbols and no autolinked frameworks (the link inputs are exactly main.roc's
 # `arm64mac` list), and no `objc_msgSend$<selector>` stubs, which only ld64 synthesizes.
+# No incremental LLVM codegen: it writes an MD5 of the LLVM IR into each object
+# (__LLVM,__swift_modhash), which differed between two builds of equal code (Panes.o,
+# run 53003943009); without it the section is zeros (RB1, scripts/macos-repro.py).
 SWIFT_FLAGS=(
 	-target "$SWIFT_TARGET" -parse-as-library -module-name BoinkHost
 	-Xfrontend -disable-force-load-symbols -Xfrontend -disable-autolink-frameworks
+	-Xfrontend -disable-incremental-llvm-codegen
 	-Xcc -fno-objc-msgsend-selector-stubs
 	-I "$ROOT/$PF/engine"
 )
 
 # The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
 SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
-SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics CoreText Foundation QuartzCore UserNotifications Quartz CoreMedia AVFoundation"
 
 sdk_path() {
 	xcrun --sdk macosx --show-sdk-path 2> /dev/null || { echo "macos: no macOS SDK (xcode-select --install)" >&2; return 1; }
@@ -296,13 +309,16 @@ sysroot() {
 	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
-# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one, else tests/spec/APP.roc (an app
-# of the shared specs). tests/macos is before tests/boink: tests/boink/frame is a web app.
+# app_src APP: APP/app.roc of the first folder of APP_DIRS that has one. Else an app of the shared specs:
+# tests/spec/APP/app_macos.roc, macos.roc or app.roc, else tests/spec/APP.roc. tests/macos is before tests/boink: tests/boink/frame is a web app.
 APP_DIRS="examples/macos tests/macos tests/boink"
 app_src() {
 	local d
 	for d in $APP_DIRS; do
 		if [ -f "$d/$1/app.roc" ]; then echo "$d/$1/app.roc"; return; fi
+	done
+	for d in app_macos macos app; do
+		if [ -f "tests/spec/$1/$d.roc" ]; then echo "tests/spec/$1/$d.roc"; return; fi
 	done
 	echo "tests/spec/$1.roc"
 }
@@ -313,7 +329,7 @@ src_check() {
 	local app src n=0 bad=0
 	for app in $({
 		sed -n 's/^[[:space:]]*build \([a-z0-9_]*\)$/\1/p' scripts/macos.sh
-		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
+		sed -n 's/#.*//; s/^\(app\|bundle\|live\|release\|shot\|window\|windows\|tab\|edit\|spec\|[a-z-]*-mutant\|ax\|keys\) \([a-z0-9_]*\).*/\2/p' ci/macos-jobs
 		for src in tests/macos/*/app.roc; do basename "${src%/app.roc}"; done
 	} | grep -vx all | sort -u); do
 		src=$(app_src "$app")
@@ -396,7 +412,7 @@ assets_of() { # app exe
 
 # The step mode of the test host (scripts/macos.sh host test) on a built app.
 app() { # app
-	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0
+	local app=$1 exe=$ROOT/$OUT/$1 name=$1 code=0 want=0
 	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
 	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
@@ -418,7 +434,9 @@ app() { # app
 		echo "macos: FAIL app $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL app $app: exit $code"; return 1; }
+	# A golden that ends in a host stop (`fatal:`) wants the exit status 3.
+	case $(tail -n 1 "$golden") in "fatal: "*) want=3 ;; esac
+	[ "$code" -eq "$want" ] || { echo "macos: FAIL app $app: exit $code, want $want"; return 1; }
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 
@@ -580,20 +598,20 @@ show_err() { # file what
 	sed -n '1,100s/^/  /p' "$1"
 }
 
-# The Edit menu (item 1): a Mac-only golden.
-edit() { # app
-	local app=$1 name=$1 code=0
-	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
+# The Edit menu (`edit`, item 1) and the menu bar (`menus`): Mac-only goldens.
+menu_golden() { # edit|menus app
+	local kind=$1 app=$2 name=$2 code=0
+	local steps=tests/macos/$kind-$name.steps golden=tests/macos/$kind-$name.out out=$OUT/$2.$1.out
 	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
 	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
-	echo "macos: edit $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
-	show_err "$OUT/$app.edit.err" "edit $app"
+	echo "macos: $kind $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
+	show_err "$OUT/$app.$kind.err" "$kind $app"
 	if ! diff -u "$golden" "$out"; then
-		echo "macos: FAIL edit $app: the transcript differs from $golden"
+		echo "macos: FAIL $kind $app: the transcript differs from $golden"
 		return 1
 	fi
-	[ "$code" -eq 0 ] || { echo "macos: FAIL edit $app: exit $code"; return 1; }
-	echo "macos: edit $app: pass (the transcript equals $golden)"
+	[ "$code" -eq 0 ] || { echo "macos: FAIL $kind $app: exit $code"; return 1; }
+	echo "macos: $kind $app: pass (the transcript equals $golden)"
 }
 
 # The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
@@ -638,7 +656,7 @@ mutant_exe() {
 edit_mutant() { # app
 	local app=$1 name=$1 exe=$ROOT/$OUT/$1.no-edit-menu code=0
 	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
-	mutant_exe "$app" App.swift 'menu.addItem(editMenuItem())' 1 "$exe" || return 1
+	mutant_exe "$app" Menus.swift 'bar.addItem(editMenuItem())' 1 "$exe" || return 1
 	code=0
 	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
 	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
@@ -780,6 +798,24 @@ window() { # app
 	[ "$(tail -1 "$out")" = "close: the app terminates" ] || { echo "macos: FAIL window $app: the last line is not 'close: the app terminates'"; return 1; }
 	[ "$code" -eq 0 ] || { echo "macos: FAIL window $app: exit $code after close"; return 1; }
 	echo "macos: window $app: pass (both sizes taken; the app ended with exit 0 when its window closed)"
+}
+
+# Several windows (MS-W2), checked: the window lines of the steps against the Linux test host's.
+windows_check() { # app
+	local app=$1 code=0
+	local steps=tests/macos/windows-$1.steps want=tests/macos/windows-$1.want out=$OUT/$1.windows.out
+	[ -f "$steps" ] && [ -f "$want" ] || { echo "macos: no $steps or $want" >&2; return 1; }
+	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
+	echo "macos: windows $app: exit $code, transcript:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.windows.err" "windows $app"
+	if grep -q '^FAIL' "$out"; then echo "macos: FAIL windows $app: a step failed"; return 1; fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL windows $app: exit $code"; return 1; }
+	if ! grep -E '^(windows |  window |close: )' "$out" | diff -u "$want" -; then
+		echo "macos: FAIL windows $app: the window lines differ from $want"
+		return 1
+	fi
+	echo "macos: windows $app: pass (the window lines equal $want)"
 }
 
 # The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
@@ -1063,11 +1099,11 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax | gated/ax-mutant | gated/window | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/menus | gated/ax | gated/ax-mutant | gated/window | gated/windows | gated/tab | gated/tab-mutant | gated/pin-mutant | gated/fade-in-mutant | gated/reduce-motion-mutant | gated/swap-reduce-mutant | gated/swap-edge-mutant | gated/disclose-layout-mutant | gated/spring-mutant | gated/play-reduce-mutant) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
 			report/keys) todo+=("keys $app") ;;
-			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/menus | report/windows | report/ax | report/ax-mutant | report/tab | report/tab-mutant | report/pin-mutant | report/fade-in-mutant | report/reduce-motion-mutant | report/swap-reduce-mutant | report/swap-edge-mutant | report/disclose-layout-mutant | report/spring-mutant | report/play-reduce-mutant) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -1730,7 +1766,8 @@ app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; ap
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
-edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
+edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; menu_golden edit "$2" ;;
+menus) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh menus APP" >&2; exit 2; }; menu_golden menus "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 ax-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax-mutant APP" >&2; exit 2; }; ax_mutant "$2" ;;
@@ -1747,6 +1784,7 @@ spring-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh spring-mutant APP
 play-reduce-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh play-reduce-mutant APP" >&2; exit 2; }; play_reduce_mutant "$2" ;;
 keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
+windows) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh windows APP" >&2; exit 2; }; windows_check "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;

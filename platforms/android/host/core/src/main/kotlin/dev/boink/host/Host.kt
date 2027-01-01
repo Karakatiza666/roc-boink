@@ -29,6 +29,8 @@ class Host(
     /** The HTTP transport; none in a test session (every request then answers status 0). */
     private val net: Net? = null,
     private val sockets: Sockets? = null,
+    /** The system clipboard of core Clipboard (kinds 40 and 41); none: each call answers status 3. */
+    private val clipboard: SystemClipboard? = null,
     /** The player of the animation plans: ComposePlayer in the app. It keeps the play state of the session, not a composition. */
     val player: Player = InstantPlayer(),
     /** The parser of the animation spec texts (boink_anim_parse through JNI, or a test double). */
@@ -775,6 +777,13 @@ class Host(
             BoinkEngine.EFFECT_SOCKET ->
                 sockets?.ask(id.toInt(), (id shr 32).toInt(), java.nio.ByteBuffer.wrap(a).order(java.nio.ByteOrder.LITTLE_ENDIAN).long, b)
             BoinkEngine.EFFECT_AUDIO_OPEN, BoinkEngine.EFFECT_RUMBLE, BoinkEngine.EFFECT_FOCUS -> onGame(kind, id, a)
+            BoinkEngine.EFFECT_CLIPBOARD_READ, BoinkEngine.EFFECT_CLIPBOARD_WRITE -> {
+                val write = if (kind == BoinkEngine.EFFECT_CLIPBOARD_WRITE) a.decodeToString() else null
+                val (status, text) = clipboardCall(clipboard, write)
+                // As the phone commands: no text of the app.
+                onLog(1, if (write != null) "clipboard: write, ${write.length} chars, $status" else "clipboard: read, $status")
+                call("clipboard-done") { it.clipboardDone(id.toInt(), status, text.toByteArray()); 1 }
+            }
             else -> onLog(2, "boink: effect kind $kind is not known")
         }
     }

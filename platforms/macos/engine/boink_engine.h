@@ -231,13 +231,48 @@ void boink_engine_nav_state(uint32_t *at, uint32_t *count);
 const uint8_t *boink_engine_nav_url(size_t *len);
 uint32_t boink_engine_nav_back(void);
 
+/* The close guard and the quit (design 0010 mac-shell 3.9, engine/lifecycle.zig; pure, read
+ * only). A window's state is the flags BOINK_WIN_*. boink_engine_leave_guards: the mounted
+ * `<boink:leave>` guards (outside the screens of a stack): while there is one, the main window
+ * counts as edited. boink_engine_close_action: what a close request of a window does
+ * (BOINK_CLOSE_*). boink_engine_quit_step: the next step of a quit for `n` windows in mount
+ * order; for EVENT, ASK and WAIT `index` is the window. The host calls it before it answers
+ * applicationShouldTerminate (DONE: terminate now, CANCEL: do not, else terminate later) and
+ * after each turn that can change the answer, until it gives DONE or CANCEL; `index` of CANCEL
+ * is the window that holds the quit.
+ * boink_engine_keep_running (mac-shell 3.10): 1 when the app stays with no window in sight:
+ * a window is HIDDEN, `status_items` is above 0, or `dock_icon` is 0.
+ * boink_engine_quit_work: the worker jobs and services with `on_quit: Finish` that are not done
+ * (mac-services 3.11). After DONE, the host waits until it is 0 before the app ends. */
+#define BOINK_WIN_ONCLOSE 1u   /* the window has an `onclose` handler */
+#define BOINK_WIN_EDITED 2u    /* its `edited` is true */
+#define BOINK_WIN_MAIN 4u      /* the main window: the first `<window>`, else the implicit one */
+#define BOINK_WIN_KEY 8u       /* the key window */
+#define BOINK_WIN_ASKING 16u   /* a sheet, a dialog or a file panel is open on it */
+#define BOINK_WIN_ASKED 32u    /* this quit sent it `close` or showed it the Discard sheet */
+#define BOINK_WIN_DISCARDED 64u /* the user chose Discard on it in this quit */
+#define BOINK_WIN_HIDDEN 128u   /* its `visible` is false (a window the user closed is not hidden) */
+#define BOINK_CLOSE_CLOSE 0u   /* the window closes */
+#define BOINK_CLOSE_EVENT 1u   /* send `close` with `close`; the window stays */
+#define BOINK_CLOSE_ASK 2u     /* the sheet "Discard unsaved changes?": Discard closes, Cancel does nothing */
+#define BOINK_QUIT_DONE 0u     /* nothing holds the quit */
+#define BOINK_QUIT_EVENT 1u    /* show window `index`, make it key, send `close` with `quit` */
+#define BOINK_QUIT_ASK 2u      /* show window `index`, make it key, show the Discard sheet */
+#define BOINK_QUIT_WAIT 3u     /* window `index` has a sheet, a dialog or a panel open: wait */
+#define BOINK_QUIT_CANCEL 4u   /* the quit stops */
+uint32_t boink_engine_leave_guards(void);
+uint32_t boink_engine_close_action(uint32_t window, uint32_t guards);
+uint32_t boink_engine_quit_step(const uint32_t *windows, size_t n, uint32_t guards, uint32_t *index);
+uint32_t boink_engine_keep_running(const uint32_t *windows, size_t n, uint32_t status_items, uint32_t dock_icon);
+uint32_t boink_engine_quit_work(void);
+
 /* What the app asked of the host in the turn that just ran; call until it returns 0 (read
  * only; main thread, outside the engine). 1, 2 or 3: a navigation (push, replace, pop) from
  * entry `from` to entry `to` (scroll positions are kept per entry), `text` the URL of entry `to`; 4: open `text` with the
  * system (a `Router.load!`, or a push to another origin); 5: `ctx.focus!`, `text` the
  * "first\nSELECTOR" or "last\nSELECTOR" (`#id` or `[invalid]`): the first (or last) matching view in key-view order becomes the first
  * responder; 6: `ctx.scroll_to!`, `text` "SELECTOR\nk KEY ALIGN" or "SELECTOR\ni INDEX ALIGN" (ALIGN
- * `start`, `center`, `end` or `nearest`): the first lazy list at or in the first element that
+ * `start`, `center`, `end` or `nearest`): the first lazy list or tiles at or in the first element that
  * SELECTOR (`#id`) matches scrolls so that the row shows (boink_engine_lazy_find gives the place
  * of a key); 7: the active tab changed to tab `to` from tab `from` (equal when the router starts its
  * tabs: the entries so far are of that tab), `text` the URL of its top entry, and the entries of 1 to 3
@@ -524,7 +559,8 @@ uint32_t boink_engine_storage_adopt(const uint8_t *blob, size_t len);
 const uint8_t *boink_engine_storage_changed(uint32_t index, size_t *len);
 
 /* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
- * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
+ * name, media type and size. The media type "inode/directory" makes a folder handle (core
+ * `Files`). Gives its handle for the `files` event's payload, or 0 when the
  * engine keeps 64 picked files already (the payload counts it as refused). */
 uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8_t *name, size_t name_len,
                                const uint8_t *mime, size_t mime_len, uint64_t size);
@@ -533,6 +569,28 @@ uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8
  * and the path it went to, 7 the user dismissed the panel, 6 it failed (`where` the reason).
  * The tasks run before it returns. */
 void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
+
+/* The later answer of clipboard call `id` (boink_host_clipboard returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 (a read: `text` the clipboard's text), 7
+ * empty, 5 denied, 3 not here (`text` why). An answer for a call nobody waits for is dropped. */
+void boink_engine_clipboard_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
+/* The later answer of desktop call `id` (boink_host_desktop returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 done or granted (of 187: `text` the PDF),
+ * 5 denied, 6 failed (`text` the reason), 7 (of 182) not asked, (of 186) the panel was closed. An answer for a call nobody waits for is dropped. */
+void boink_engine_desktop_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
+/* The later answer of folder call `id` (boink_host_folder returned 0), on the main thread,
+ * outside the engine, as a turn of its own: status 200 and the folder's path, 7 the user
+ * dismissed the panel, 6 it failed (`text` the reason). */
+void boink_engine_folder_done(uint32_t id, uint16_t status, const uint8_t *text, size_t text_len);
+
+/* The later answer of media call `id` (boink_host_media returned 0), on the main thread, outside
+ * the engine, as a turn of its own: the status of the kind (200, 2 canceled, 3 not here, 4 no such
+ * capture or device, 5 denied, 6 failed), `num` the capture or recording id of 160 and 162, and
+ * `data`: the text of the answer, or the bytes of 166 (a peak per bucket) and 169 (the device
+ * lines). An answer for a call nobody waits for is dropped. */
+void boink_engine_media_done(uint32_t id, uint16_t status, uint64_t num, const uint8_t *data, size_t data_len);
 
 /* Dev mode (`boink dev`, engine/dev.zig): on only in a dev build of the app run with
  * BOINK_DEV_STATE set. boink_engine_dev_on gives 1 when it is on (after boink_engine_start).
@@ -549,6 +607,19 @@ uint32_t boink_engine_dev_poll(void);
 void boink_engine_dev_save(const uint8_t *where, size_t where_len);
 const uint8_t *boink_engine_dev_place(size_t *len);
 const uint8_t *boink_engine_dev_error(size_t *len);
+
+/* The path of the picked file or folder handle `id` (not NUL-ended, valid until the handle
+ * goes), or NULL when the handle is gone or has no path (a test run's file). For a drag out. */
+const uint8_t *boink_engine_file_path(uint32_t id, size_t *len);
+
+/* The app's grants (core App.grants). An app without them is refused nothing.
+ * boink_engine_element_refused: 1 when element NAME (the schema's name) takes files and the
+ * grants do not allow them: stop the app at its mount. boink_engine_redirect_allowed: 1 when a
+ * redirect may go to URL (any thread). boink_engine_granted_origins: the granted HTTP origins,
+ * a line SCHEME://HOST:PORT each, valid until the next start. */
+uint32_t boink_engine_element_refused(const uint8_t *name, size_t len);
+uint32_t boink_engine_redirect_allowed(const uint8_t *url, size_t len);
+const uint8_t *boink_engine_granted_origins(size_t *len);
 
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
@@ -592,17 +663,74 @@ void boink_host_storage_write(const uint8_t *key, size_t key_len, const uint8_t 
                               uint32_t present);
 
 /* A save (M13, Ctx.save_file!, save_copy!): show the save panel with the suggested name; write
- * `body`, or copy the file at `path` when `path_len` > 0 (all borrowed for the call). Answer
+ * `body`. A `path_len` > 0 is a copy of the picked file at `path`: macOS writes nothing and only
+ * answers with the place the panel gave, and the engine copies (all borrowed for the call). Answer
  * with boink_engine_save_done on the main thread, as a turn of its own. Called on the main
  * thread, from a task's fiber. */
 void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const uint8_t *body, size_t body_len,
                      const uint8_t *path, size_t path_len);
+
+/* A desktop request (design 0010): `kind` 45 opens `text` (a URL or a file path, borrowed for
+ * the call) in its default app. 180 to 182 post, cancel and ask the permission of a notification
+ * (the `text` of core `Notify`). 186 opens the print panel; 187 makes the PDF of the element with
+ * the id `text`. 188 says `MODE\0TEXT` with the screen reader. Gives the status of the answer:
+ * 200 done, 3 not here, 4 (of 187) no such element, 5 denied, 6 failed, 7 (of 182) not asked; or
+ * 0 (180, 182, 186 and 187: the answer comes later), and then the host calls
+ * boink_engine_desktop_done(id, ...). Called on the main thread, from a task, on the main stack.
+ * macOS; a test build calls it only for a `notify-permission` answer `ask`. */
+uint32_t boink_host_desktop(uint32_t id, uint32_t kind, const uint8_t *text, size_t len);
+
+/* The formats of the user's region (core Region, kind 200): the lines of Region.of_text, their
+ * length in *len, valid until the next call. Called on the main thread, from a task, on the main
+ * stack. macOS; a test build reads its fixtures and never calls it. */
+const uint8_t *boink_host_region(size_t *len);
 
 /* The app asks for the pointer (Ctx.release_pointer!, say kind 13; Ctx.unlock_pointer!, say kind
  * 14): `what` 1 lets the pointer `id` go (a capture of `|capture` ends, no event), 2 ends the pointer
  * lock (`id` 0). Called on the main thread, inside the handler's turn: set the state only, and send
  * the `lock` event after the turn. */
 void boink_host_pointer(uint32_t what, uint64_t id);
+
+/* Folders (core Files): `op` 190 asks the user for a folder in a panel, 195 keeps the bookmark of
+ * the path `text` (*out the token), 196 gives the path of the token `text` (*out `MOVED\tPATH`,
+ * MOVED 0 or 1; 7 unknown, 4 gone), 197 drops the token `text` (borrowed for the call). Answer at
+ * once with a status (200; *out and *out_len valid until the next call), or return 0 and answer
+ * later with boink_engine_folder_done(id, ...). Called on the main thread, from a task, on the
+ * main stack. A test build's engine never calls op 190. */
+uint32_t boink_host_folder(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
+                           size_t *out_len);
+
+/* The clipboard (core Clipboard: kind 40 reads, Clipboard.text!; kind 41 writes, set_text!): `op` 0
+ * reads the plain text, 1 writes `text` (borrowed for the call). Answer at once with a status: 200
+ * (a read sets *out and *out_len to the text, valid until the next call), 7 empty, 5 denied, 3 not
+ * here (*out the reason). Or return 0 and answer later with boink_engine_clipboard_done(id, ...).
+ * Called on the main thread, from a task, on the main stack. A host that cannot answer at once
+ * (Android, iOS) returns 0. */
+uint32_t boink_host_clipboard(uint32_t id, uint32_t op, const uint8_t *text, size_t text_len, const uint8_t **out,
+                              size_t *out_len);
+
+/* Media (core Media, kinds 160 to 169 of docs/gpu/DESIGN.md 5.3; `text` borrowed for the call):
+ *   160 open a capture, `text` AUDIO\tCAMERA\tDEVICE: num the capture id (below 2^61), data
+ *       WIDTH\tHEIGHT (0\t0 for audio only); 5 denied, 4 no such device
+ *   161 the next level of capture `num`, about 50 ms later: data the RMS, 0 to 1, as a decimal
+ *   162 record capture `num` into the file at the path `text` (its extension the type): num the
+ *       recording id (below 2^61); 6 a recording of the capture is under way
+ *   163 finish recording `num`: data MS\tSIZE\tPATH
+ *   164 close capture `num` (also at the end of its scope; no answer is read)
+ *   165 a JPEG of capture `num` into the file at the path `text`: data MS\tSIZE\tPATH (MS 0)
+ *   166 `num` peaks (0 to 255) of the audio file at the path `text`: data a byte each; 6 not audio
+ *   167 play the sound at the URL `text` until its end: 200; 6 failed
+ *   168 the permission of `text` (microphone, camera): 200 and granted, denied, prompt or unknown
+ *   169 the devices: data lines KIND\tID\tLABEL (mic, camera)
+ *   1   the engine waits no more for call `num`: a sound stops, an open closes its capture
+ *   2   drop recording `num` (the end of its scope) and its file
+ * An unknown capture or recording is 4 with data `capture N` or `recording N`. Answer at once with
+ * a status (*out and *out_len the text, valid until the next call), or return 0 and answer later
+ * with boink_engine_media_done(id, ...); 1, 2 and 164 return at once. Called on the main thread,
+ * from a task, on the main stack. macOS; a test build's engine answers from a stub and never
+ * calls it. */
+uint32_t boink_host_media(uint32_t id, uint32_t kind, uint64_t num, const uint8_t *text, size_t len,
+                          const uint8_t **out, size_t *out_len);
 
 #ifdef __cplusplus
 }

@@ -103,6 +103,17 @@ summer = Worker.forking("summer", |_| Ok(0), step, [squares])
 
 `sum_of_squares`, `split` and `add_up` are functions of your own. Make the split depend only on the state and the message, never on the number of cores, so that every host gives the same result. `Worker.run_turn` runs a turn in an `expect`, with no host.
 
+## Streams, files, memory and quit
+
+| Part | What it does | Where |
+|---|---|---|
+| `Worker.unfold(name, in, out, start, step)` and `Worker.stream!` | A service that gives one item for each ask, with progress, until `End` | All hosts |
+| `Worker.fold_file!(io, spec, service, file, start)` | Sends a picked file to a service in pieces of 1 MiB | All hosts |
+| `memory_mib` in the spec | Past this memory the job or the service is lost with `Lost("memory limit")`. `Worker.open_with!(io, spec, service, start)` gives a spec to a service | macOS, iOS, Android, DVUI. No effect on the web and Blitz |
+| `on_quit: Finish` in the spec | A quit waits until the job ends or the service closes | macOS. No effect on the other hosts |
+
+The [macOS workers](/docs/macos/workers#streams-and-file-folds) page shows examples of each.
+
 ## The GPU
 
 `GpuDevice.open!(io)` gives the device. You write kernels as WGSL text, or as Roc functions that the `wgsl` package translates at build time. You draw into a surface such as `<canvas data-gpu="NAME">`. Show the error when there is no GPU:
@@ -130,4 +141,4 @@ The examples `examples/gpu_l3` and `examples/mandelbrot` show a full kernel and 
 
 Without a GPU, a call gives `Unsupported(why)` or `NoGpu`. A job needs no GPU, so a pure Roc function can compute the same result there.
 
-A web app with its own Content-Security-Policy needs `worker-src blob:`. On a native host the memory of a job that was stopped or crashed is not freed. A DVUI window app that draws with the GPU does not open on a computer with no GPU adapter.
+A web app with its own Content-Security-Policy needs `worker-src blob:`. On Blitz the memory of a job that was stopped or crashed stays until the app ends. On the other native hosts each job has a heap of its own, which goes back at once. A DVUI window app that draws with the GPU does not open on a computer with no GPU adapter.

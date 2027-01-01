@@ -1,0 +1,5 @@
+test "Not here: a kind with no service answers 3 in a task"
+ok 1 click role button "Call"
+ok 2 expect-text css "#answers" "189:3 179:3 245:3 39:3"
+ok 3 expect-law
+passed 3 of 3

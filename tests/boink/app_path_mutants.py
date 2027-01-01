@@ -10,7 +10,7 @@ import mutant
 
 muts = [
     ("name: the default is main.roc", 'pub const name = "app.roc";', 'pub const name = "main.roc";'),
-    ("given: the argument is not read", 'if (given) |path| return', 'if (false) if (given) |path| return'),
+    ("given: the argument is not read", 'if (given) |path| return .{', 'if (false) if (given) |path| return .{'),
     ("kind: a directory is an app file", "if (st.kind == .file)", "if (st.kind != .unknown)"),
     ("src: no default in src/", "[_][]const u8{ name, src_name }", "[_][]const u8{name}"),
     ("order: src/app.roc comes first", "[_][]const u8{ name, src_name }", "[_][]const u8{ src_name, name }"),
@@ -25,7 +25,8 @@ def main():
         src = h.read()
     d = os.path.abspath(".tmp/mut/app_path")
     shutil.rmtree(d, ignore_errors=True)
-    os.makedirs(d)
+    # app_path.zig imports other files of the compiler.
+    shutil.copytree("zig/boink/src", d)
 
     def test(m, _):
         with open(os.path.join(d, "app_path.zig"), "w", encoding="utf-8") as h:

@@ -30,6 +30,19 @@
     .handler_mods_doc = .{
         .{ .name = "prevent", .doc = "its host sends an event to one handler and has no default action to prevent" },
         .{ .name = "stop", .doc = "its host sends an event to one handler only" },
+        .{ .name = "outside", .doc = "its host sends a press to the widget under the pointer only, not to the others" },
+    },
+    // web-apis 3.6: the observers and the media queries of a browser.
+    .retired_events = .{
+        .{ .name = "size", .use = "DVUI lays out each frame and sends no size event. Give the element its size with `width` and `height`." },
+        .{ .name = "visible", .use = "DVUI sends no event when an element comes into view. A lazy list (`{#each ... lazy}`) draws only the rows in view." },
+    },
+    .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a DVUI app. macOS has `<boink:notification>`." },
+        .{ .kind = "paste", .doc = "the DVUI host sends a paste to its text fields only. macOS has `<boink:paste>`." },
+        .{ .kind = "open", .doc = "the DVUI host gets no files from the system when they are opened. It has `<boink:window event=\"files\">` for dropped files, and macOS has `<boink:open>`." },
+        .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. DVUI reads the features of `<boink:media>`." },
     },
     // The lazy list: the host walks the rows in view of the scroll area and sizes the rest from the
     // mean row height. The each is in a `scroll`, or in a `column` or `row` that is its only child.
@@ -550,6 +563,8 @@
             .arg = "event",
             .value = "Dvui.key_data({ev})",
             .value_type = "Dvui.KeyEvent",
+            .import = "import dvui.Dvui",
+            .key_events = .{ "keydown", "shortcut" },
             .key_names = .{
                 "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
                 "v", "w", "x", "y", "z", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -557,7 +572,7 @@
                 "f10", "f11", "f12", "enter", "escape", "space", "backspace", "delete", "insert", "home", "end", "page_up",
                 "page_down", "up", "down", "left", "right", "minus", "equal", "comma", "period", "slash",
             },
-            .doc = "keys: event=keydown (on gets a Dvui.KeyEvent) or event=shortcut with keys=\"ctrl+s\"",
+            .doc = "keys: event=keydown (on gets a Dvui.KeyEvent) or event=shortcut with keys=\"ctrl+s\" (mod: Command on macOS, else Control)",
         },
         // As html's (`Dvui.on_scheme`, `Dvui.on_reduced_motion`): the feature and its
         // keywords, the default last; the parameter of `on` is the keyword that holds.
@@ -571,6 +586,23 @@
                 .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
             },
             .doc = "a media feature (prefers-color-scheme, prefers-reduced-motion): feature, on",
+        },
+        // web-apis 3.6: as html's, with the facts that the DVUI host knows.
+        .{
+            .kind = "status",
+            .order = 11,
+            .arg = "of",
+            .check = .words,
+            .words = .{
+                .{ .name = "focused", .values = .{} },
+            },
+            .refused_words = .{
+                .{ .name = "online", .doc = "a DVUI app has no network state; an `Http` request that fails gives its error" },
+                .{ .name = "visible", .doc = "the DVUI host does not know if its window is hidden or covered" },
+            },
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "a fact of the window (focused), at mount and on each change: of, on",
         },
         // As html's (`Dvui.on_frame`): the handler runs on each frame while the node is
         // mounted; its parameter is the frame time in ms. It drives `core.Timeline`.

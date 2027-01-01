@@ -17,9 +17,11 @@
 #   scripts/macos-release.sh sync         Sync.app: another process's write of UserDefaults (ST9), the flock files (ST10)
 #   scripts/macos-release.sh deeplink     Nav.app with a URL scheme: a cold launch by a link and a link while it runs (RT13)
 #   scripts/macos-release.sh bundle-cli   About.app made by `boink bundle` with the real sips, iconutil and codesign:
-#                                         the files, the plist, the icon, the signature, a launch; then a second run
+#                                         the files, the plist, the icon, the signature, a launch; then a second run.
+#                                         Also VoiceMemo.app of the Build.roc of examples/macos/voice_memo: the
+#                                         microphone usage text, and the entitlements with and without `sandbox`
 #
-# Needs: scripts/macos.sh host (the release build) and zig build boink done first.
+# Needs: scripts/macos.sh host (the release build) and zig build boink done first; bundle-cli also zig build plugin-host.
 set -u
 export LC_ALL=C
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -861,6 +863,75 @@ deeplink() {
 }
 
 # `boink bundle` on the Mac: what tests/boink/macos_bundle checks with stand-ins, with the real tools.
+# A copy of About with `sandbox` in its Build.roc: the entitlements of the signature, a launch in
+# the sandbox, and the stop of the host after a signature that lost them.
+bundle_sandboxed() { # dir
+	local dir=$1 src=$ROOT/examples/macos/sandboxed-check b=Sandboxed.app code=0
+	rm -rf "${src:?}"
+	cp -R "$ROOT/examples/macos/about" "$src"
+	printf '%s\n' \
+		'app [build] { pf: platform "../../../platforms/plugin/main.roc", plugin: "../../../packages/plugin/main.roc" }' \
+		'import plugin.Build' 'import plugin.MacBundle' \
+		'build : Build' 'build = Build.{ macos: MacBundle.none.sandbox([Network]) }' > "$src/Build.roc"
+	(cd "$dir" && "$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --name=Sandboxed "$src/app.roc")
+	code=$?
+	rm -rf "${src:?}"
+	[ $code = 0 ] || { wrong "bundle-cli: the sandboxed bundle failed"; return 1; }
+	codesign -d --entitlements - --xml "$dir/$b" 2> /dev/null | grep -q 'com.apple.security.network.client' ||
+		wrong "bundle-cli: the signature has not the entitlement"
+	smoke sandboxed "$dir/$b" || bad=1
+	codesign --force --sign - "$dir/$b" || { wrong "bundle-cli: cannot sign again"; return 1; }
+	# BOINK_STEPS: a driven run shows no alert.
+	code=0
+	BOINK_STEPS=none "$dir/$b/Contents/MacOS/Sandboxed" 2> "$dir/sandbox.err" || code=$?
+	[ $code = 1 ] && grep -q 'asks for the App Sandbox' "$dir/sandbox.err" ||
+		wrong "bundle-cli: the app without its sandbox did not stop (exit $code)"
+}
+
+# `--notarize` with the real ditto. The runner has no Apple secrets and no Developer ID
+# certificate, so `codesign` and `xcrun` are stand-ins.
+bundle_notarized() { # dir
+	local dir=$1
+	mkdir -p "$dir/stand-ins"
+	printf '#!/bin/sh\nexit 0\n' > "$dir/stand-ins/codesign"
+	printf '#!/bin/sh\n[ "$2" != submit ] || echo '\''{"id":"0","status":"Accepted"}'\''\n' > "$dir/stand-ins/xcrun"
+	chmod +x "$dir"/stand-ins/*
+	(cd "$dir" && PATH=$dir/stand-ins:$PATH BOINK_NOTARY_PROFILE=none "$ROOT/zig-out/bin/boink" bundle \
+		--roc="${ROC:-$ROOT/tools/roc/roc}" --name=Zipped --sign=stand-in --notarize "$ROOT/examples/macos/about/app.roc") ||
+		{ wrong "bundle-cli: --notarize failed"; return 1; }
+	ditto -x -k "$dir/Zipped.zip" "$dir/unzipped" && [ -x "$dir/unzipped/Zipped.app/Contents/MacOS/Zipped" ] ||
+		wrong "bundle-cli: the zip has not the app"
+}
+
+# The usage text of a Build.roc (MacBundle.microphone_usage) in Info.plist, and the entitlements of
+# the signature: none for an ad-hoc signature with no `sandbox`, else the sandbox and the microphone.
+bundle_usage() { # dir
+	local dir=$1 src=$ROOT/examples/macos/voice_memo copy=$ROOT/examples/macos/voice_memo-sandbox-check b code=0 got
+	local text="Voice Memo records your memos."
+	rm -rf "${copy:?}"
+	cp -R "$src" "$copy"
+	printf '%s\n' \
+		'app [build] { pf: platform "../../../platforms/plugin/main.roc", plugin: "../../../packages/plugin/main.roc" }' \
+		'import plugin.Build' 'import plugin.MacBundle' \
+		'build : Build' "build = Build.{ macos: MacBundle.none.microphone_usage(\"$text\").sandbox([Microphone]) }" > "$copy/Build.roc"
+	(cd "$dir" &&
+		"$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --name=VoiceMemo "$src/app.roc" &&
+		"$ROOT/zig-out/bin/boink" bundle --roc="${ROC:-$ROOT/tools/roc/roc}" --name=VoiceMemoSandboxed "$copy/app.roc") || code=$?
+	rm -rf "${copy:?}"
+	[ $code = 0 ] || { wrong "bundle-cli: a voice_memo bundle failed"; return 1; }
+	for b in VoiceMemo.app VoiceMemoSandboxed.app; do
+		got=$(plutil -extract NSMicrophoneUsageDescription raw "$dir/$b/Contents/Info.plist")
+		[ "$got" = "$text" ] || wrong "bundle-cli: the microphone usage text of $b is '$got'"
+		codesign --verify --strict "$dir/$b" || wrong "bundle-cli: the signature of $b does not hold"
+	done
+	got=$(codesign -d --entitlements - --xml "$dir/VoiceMemo.app" 2> /dev/null)
+	case $got in *com.apple.security*) wrong "bundle-cli: VoiceMemo.app has entitlements: $got" ;; esac
+	got=$(codesign -d --entitlements - --xml "$dir/VoiceMemoSandboxed.app" 2> /dev/null)
+	for b in com.apple.security.app-sandbox com.apple.security.device.audio-input; do
+		case $got in *"<key>$b</key>"*) ;; *) wrong "bundle-cli: VoiceMemoSandboxed.app has no $b" ;; esac
+	done
+}
+
 bundle_cli() {
 	local dir=$ROOT/$REL/bundle-cli src=$ROOT/examples/macos/about b=About.app pass
 	bad=0
@@ -881,6 +952,9 @@ bundle_cli() {
 	[ -z "$(find . -maxdepth 1 -name '.*.partial-*')" ] || wrong "bundle-cli: a .partial directory is left"
 	cd "$ROOT" || return 1
 	smoke about "$dir/$b" || bad=1
+	bundle_sandboxed "$dir" || bad=1
+	bundle_notarized "$dir" || bad=1
+	bundle_usage "$dir" || bad=1
 	[ $bad = 0 ] && note "- bundle-cli: pass"
 	return $bad
 }

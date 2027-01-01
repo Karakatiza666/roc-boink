@@ -1,7 +1,8 @@
 ; Inspect shows the file's size, type, SHA-256, preview and file URL (upstream
 ; examples/file-inspector tests/specs/inspect.scm, with the fixture in the setup). Save Copy…
 ; saves the same bytes (recorded under the suggested name: no save panel in a spec). A drop
-; on the drop zone adds a second file; Clear drops both handles.
+; on the drop zone adds a second file; Clear drops both handles. A drag of the title out of the
+; app sends `dragged`, unless it is canceled.
 (test "File inspector: inspect, save a copy, drop, clear"
   (setup
     (app "examples/macos/file_inspector/app.roc" macos)
@@ -16,6 +17,12 @@
     (expect-visible (text "86501f780e3b0baedf53a16cae80a0defcffb5ce1bb167c09ebf9c4f2e669c87"))
     (expect-visible (text "hello from a fixture"))
     (expect-visible (text "file://<spec>/hello.txt"))
+    (host-event "drag-out cancel" "hello.txt")
+    (expect-host "drag file hello.txt")
+    (expect-absent (text "Dragged hello.txt"))
+    (host-event "drag-out" "hello.txt")
+    (expect-host "drag file hello.txt")
+    (expect-visible (text "Dragged hello.txt"))
     (click (role button :name "Save Copy…"))
     (expect-saved "hello.txt" "hello from a fixture\n")
     (expect-visible (text "Saved to hello.txt"))

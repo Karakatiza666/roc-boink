@@ -1,0 +1,7 @@
+# examples/macos/counter: the standard menu bar (scripts/macos.sh menus). Mac only: the Linux
+# test host has no menu. The window is made key, so AppKit validates each item as it does for
+# the front app. The counter has no text field, so the Edit items are disabled, and its
+# history has one entry, so Back and Forward are.
+start
+key-window
+menu-bar

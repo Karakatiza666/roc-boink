@@ -52,9 +52,16 @@ case_ 'a package, by a call' '<Chart />'
 file Chart.js "export { default } from './other.js';"
 case_ 'another file' '<Chart />'
 file main.roc 'package [Page] {}'; file Chart.js "$good"
-case_ 'a package of templates' '<Chart />'
+case_ 'a package of templates: its own file (no message)' '<Chart />'
+file main.roc 'package [Page] {}'
+imports='import Chart' case_ 'a package of templates: no file of the import' '<p>{n}</p>'
 file Chart.js "$good"
-case_ 'an event of a function' '<Chart onclick={|_| n = 1} />'
+imports='import Chart
+import Spark' case_ 'an app: an import of no file goes to roc (no message)' '<Chart />'
+file Chart.js "$good"
+case_ 'a handler and a bind of one name' '<Chart bind:n={n} onn={|v| n = v} />'
+file Chart.js "$good"
+case_ 'a handler name with a capital letter' '<Chart onItemPicked={|_| n = 1} />'
 file Chart.js "$good"
 case_ 'a bind that is a prop too' '<Chart n={n} bind:n={n} />'
 file Chart.js "$good"

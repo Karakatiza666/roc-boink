@@ -21,6 +21,9 @@ open ok notify ok: https://example.com/doc | -- Saved notes.txt
 dash refused: a target with a leading - is not opened (xdg-open reads it as an option) notify ok: https://example.com/doc | -- Saved notes.txt | -- -t -b
 clipboard empty then copied
 chooser /picked/file.txt
+permission granted, now ok, past ok, failed: the notification program failed, action unsupported: actions
+waiting ok ok ok: -- Now B | -- Past
+waited: -- Now B | -- Past  | -- Later
 restrict denied: 30, denied: 50, denied: 1, denied: 19
 restrict child denied
 max_bytes 1: BodyTooLarge, 2: 12

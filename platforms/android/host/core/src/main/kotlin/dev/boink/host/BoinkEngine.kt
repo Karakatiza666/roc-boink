@@ -31,6 +31,8 @@ object BoinkEngine {
     const val EFFECT_STORAGE_REMOVE = 4
     const val EFFECT_SAVE = 5
     const val EFFECT_POINTER = 6
+    const val EFFECT_CLIPBOARD_READ = 11
+    const val EFFECT_CLIPBOARD_WRITE = 12
 
     /** The first sound comes soon. */
     const val EFFECT_AUDIO_OPEN = 7
@@ -82,6 +84,7 @@ object BoinkEngine {
     @JvmStatic external fun httpDone(id: Int, status: Int, head: ByteArray, body: ByteArray)
     @JvmStatic external fun socket(id: Int, what: Int, num: Long, bytes: ByteArray)
     @JvmStatic external fun saveDone(id: Int, status: Int, where: ByteArray)
+    @JvmStatic external fun clipboardDone(id: Int, status: Int, text: ByteArray)
     @JvmStatic external fun workDone()
 
     /** An entry of the store ([area] 0 local, 1 session), before [start]; keys and values are exact bytes. */

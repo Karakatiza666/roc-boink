@@ -1,0 +1,18 @@
+test "Visualizer: level"
+ok 1 select-option role radiogroup "" @0 "Level"
+ok 2 frame 100
+ok 3 expect-scene css "surface" "(save) (transform 1.000 0.000 0.000 1.000 20.000 80.000) (fill adaptive:ffaa00:ffaa00 0.0,-12.0 12.0,0.0 0.0,12.0 -12.0,0.0 0.0,-12.0 close) (restore)"
+ok 4 click role button "Listen"
+ok 5 expect-host "media open audio"
+ok 6 frame 100
+ok 7 expect-scene css "surface" "(save) (transform 1.000 0.000 0.000 1.000 180.000 80.000) (fill adaptive:ffaa00:ffaa00 0.0,-12.0 12.0,0.0 0.0,12.0 -12.0,0.0 0.0,-12.0 close) (restore)"
+ok 8 click role button "Quiet"
+ok 9 expect-host "media close 1"
+ok 10 frame 100
+ok 11 expect-scene css "surface" "(save) (transform 1.000 0.000 0.000 1.000 20.000 80.000) (fill adaptive:ffaa00:ffaa00 0.0,-12.0 12.0,0.0 0.0,12.0 -12.0,0.0 0.0,-12.0 close) (restore)"
+ok 12 click role button "Listen"
+ok 13 expect-host "media open audio"
+ok 14 select-option role radiogroup "" @0 "Scope"
+ok 15 expect-host "media close 2"
+ok 16 expect-law
+passed 16 of 16

@@ -10,6 +10,8 @@
 //!       `build` of a DVUI app that uses core GpuDevice takes its GPU platform (dvuigpu.zig).
 //!       `--headless`: a DVUI app on the headless platform of its bundle (stage.zig
 //!       `headless`: `--replace-dep <URL> <roc cache>/<hash>/headless/main.roc`).
+//!   boink test [--host=H] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] ...: then the
+//!       specs of the app directory on a host (spectest.zig)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
 //!   boink emit --out=<dir> <file.boink>...      write <dir>/Foo.roc and <dir>/Foo.roc.map of each
 //!       (test fixtures and tools; an app's builds use the copy in .boink/, add `.boink/` to .gitignore)
@@ -23,6 +25,7 @@
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink bundle [bundle options] [build options] [app.roc]   the .app of a macOS app (macapp.zig)
+//!   boink bundle [--output-dir=DIR] [package dir]   the archive of a package with templates (pkgbundle.zig)
 //!   boink new <dir> [--platform=<name>] [--urls=<file>]   a new app from a template (new.zig)
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink strip-js IN OUT                    IN without its comments and indentation to OUT (jsstrip.zig)
@@ -62,13 +65,19 @@ const plugin_pathm = @import("plugin_path.zig");
 const foldersm = @import("folders.zig");
 const runnerm = @import("runner.zig");
 const heldm = @import("held.zig");
+const projectm = @import("project.zig");
+const appserverm = @import("appserver.zig");
 const stagem = @import("stage.zig");
 const routesm = @import("routes.zig");
 const staticm = @import("static.zig");
 const bundlem = @import("bundle.zig");
+const pkgbundlem = @import("pkgbundle.zig");
 const npmm = @import("npm.zig");
 const pkgfilem = @import("pkgfile.zig");
 const sitem = @import("site.zig");
+const portsm = @import("ports.zig");
+const jsfxm = @import("jsfx.zig");
+const jsfilem = @import("jsfile.zig");
 const exportm = @import("export.zig");
 const reachm = @import("reach.zig");
 const rebuild = @import("rebuild.zig");
@@ -77,6 +86,7 @@ const hostsm = @import("hosts.zig");
 const urlschemem = @import("urlscheme.zig");
 const macosgpum = @import("macosgpu.zig");
 const mediam = @import("media.zig");
+const grantsm = @import("grants.zig");
 const macappm = @import("macapp.zig");
 const dvuigpum = @import("dvuigpu.zig");
 const noticesm = @import("notices.zig");
@@ -84,19 +94,26 @@ const jsstripm = @import("jsstrip.zig");
 const importsm = @import("imports.zig");
 const helpm = @import("help.zig");
 const itemsm = @import("items.zig");
+const spectestm = @import("spectest.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
     "usage: " ++ @import("new.zig").usage_line ++ "\n" ++
-    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [roc options] [app.roc] [app args]
+    \\       boink check|build|test|run [--roc=<roc>] [--target=<target>] [--locked] [--server-opt=<roc option>] [roc options] [app.roc] [app args]
     \\       (check, build, test, run, dev, site, bundle, plugin pin: without an app file, app.roc of the working directory, else src/app.roc)
     \\       (--locked: the lock file of the npm packages of Build.roc must fit, for CI)
     \\       (limits of each run of roc: BOINK_ROC_MEMORY_MB, without it 8 GB or three quarters of the RAM but not below 3 GB,
     \\        and BOINK_ROC_SECONDS, without it 1200)
     \\       boink roc [--roc=<roc>] [--seconds=N] <command of roc> [arguments of roc]
     \\       (roc as it is, with the limits BOINK_ROC_MEMORY_MB and BOINK_ROC_SECONDS. --seconds gives it less time)
+    \\       boink check|build [--roc=<roc>] [roc options] [Build.roc]
+    \\       (a project: Build.roc with `apps`, in the arguments or the working directory: each app, then one site)
+    \\       (dev and test of a project: one dev server with each app under its base; the expects and specs of each app)
+    \\       boink test [--host=native|web|blitz|dvui|macos|android] [--spec=GLOB] [--no-specs] [--specs-only] [--bless] [--flavor=check|release] [roc options] [app.roc]
+    \\       (the app's expects and the server file of Build.roc, then each specs/*.scm of the app directory on the host; --bless writes NAME.verdict)
+    \\       boink test --host=web --install-browser   (the browser of the web specs into boink's cache)
     \\       boink --version
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink emit [--target=<target>] --out=<dir> <file.boink>...
@@ -111,13 +128,15 @@ const usage =
     \\       boink explain [--json] --app=<app.roc> [--roc=<roc>] [--stdin] [--no-build] <file a plugin claims>
     \\       boink explain --export [--json] [--app=<app.roc> [--roc=<roc>]] <file>
     \\       (also which content of the file is only in the exported HTML: `html`, or `live` with the reason)
-    \\       boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]
+    \\       boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]
     \\       (the site of a wasm that was built already, as `boink build` writes it after roc: shell, boot, hashed files, www/)
     \\       boink lsp
     \\       boink migrate [--check] [--library] [DIR ...]   (`<script module>` to `<script public>` and the known names, in place)
     \\       boink plugin pin [app.roc]
-    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--roc=<roc>] [roc options] [app.roc]
+    \\       boink bundle [--name=NAME] [--id=ID] [--icon=PNG] [--version=V] [--build=N] [--url-scheme=SCHEME] [--sign=IDENTITY] [--notarize] [--roc=<roc>] [roc options] [app.roc]
     \\       (on macOS: builds a macOS app and writes NAME.app, signed ad hoc without --sign)
+    \\       boink bundle [--output-dir=DIR] [--roc=<roc>] [check options] [package dir]
+    \\       (a package with templates: boink check, then the archive of its release URL, whose name it prints)
     \\       boink ios-retag sim|device APP.a   (mark the arm64mac archive of an app for iOS, in place)
     \\       boink strip-js IN OUT   (write the JavaScript file IN without its comments and indentation to OUT)
     \\       boink flavor --platform=web --axes=release [-o out.roc] main.roc
@@ -144,6 +163,14 @@ const Ctx = struct {
     web: pluginm.Web = .{},
     /// `Build.roc` has the field `npm`: boink installs the packages of the app.
     build_npm: bool = false,
+    /// The `server` of the app's `Build.roc`: `boink build` and `boink check` build and check
+    /// its program too.
+    server: ?projectm.Server = null,
+    /// `boink build --server-opt=<roc option>`: the options of the server build.
+    server_opts: []const []const u8 = &.{},
+    /// The build of one app of a project (`projectCmd`): its site goes here, not to its own `Web`
+    /// directory, and the project builds the server.
+    project: ?*ProjectBuild = null,
     /// `--verify-plugins`: each transform runs twice, with no cache, and the outputs must be
     /// the same (design 6).
     verify_plugins: bool = false,
@@ -196,12 +223,21 @@ const Ctx = struct {
     near_name: bool = false,
     /// The lines of `devm.watch_file` of the app that is staged, of it and of its packages.
     watched: std.ArrayList([]const u8) = .empty,
-    /// The component files that the templates use (jsfile.zig), for `boink check`.
+    /// The component files that the templates use (jsfile.zig), from the app directory, for `boink check`.
     js_files: std.ArrayList([]const u8) = .empty,
+    /// The stylesheets of the templates of this run (jsfile.zig), for `boink dev`.
+    sheets: std.ArrayList(jsfilem.Sheet) = .empty,
     /// The files of npm packages that the templates name (pkgfile.zig); null: none so far.
     npm: ?*pkgfilem.Store = null,
     /// The templates that compile are of a package with templates (GM1).
     in_package: bool = false,
+    /// The key path (`charts`, `charts/ui`) and the copy directory (from the app directory) of that
+    /// package, for its JS files (jsfile.zig `Place`); empty for the app.
+    pkg_key: []const u8 = "",
+    pkg_copy: []const u8 = "",
+    /// `roc` and the app directory, for the download of a URL package that is not in roc's
+    /// cache (`copiedPackages`); null: nothing is downloaded.
+    fetch: ?struct { roc: []const u8, app_dir: []const u8 } = null,
     /// `web` is that of `Build.roc`.
     web_known: bool = false,
     /// The module and source name of the next `compileText`, when not its file's (RT3), and its key
@@ -374,11 +410,15 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         }
         return fileCmd(ctx, cmd, rest.items);
     }
-    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
+    if (std.mem.eql(u8, cmd, "test")) return testCmd(ctx, args[2..]);
+    for ([_][]const u8{ "check", "build", "run" }) |sub| {
         if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     if (std.mem.eql(u8, cmd, "roc")) return plainRoc(ctx, args[2..]);
     if (std.mem.eql(u8, cmd, "bundle")) {
+        if (try pkgbundlem.packageEntry(ctx.a, ctx.io, Io.Dir.cwd(), args[2..])) |entry| {
+            return pkgbundlem.main(ctx.a, ctx.io, ctx.env, entry, args[2..]);
+        }
         const rest = try withApp(ctx, cmd, args[2..]) orelse return 2;
         flushErr(ctx);
         return macappm.main(ctx.a, ctx.io, ctx.env, appOf(rest), rest);
@@ -635,6 +675,7 @@ fn setBuild(ctx: *Ctx, loaded: runnerm.Loaded) void {
     ctx.web_known = true;
     if (loaded.web.exports) ctx.exports = true;
     ctx.build_npm = loaded.npm != null;
+    ctx.server = loaded.server;
 }
 
 /// The app being checked, for NEAR NAME (near.zig `belongs`): none when its file is a package.
@@ -1440,6 +1481,20 @@ fn writeNpmList(ctx: *Ctx, dir: []const u8) !bool {
     return true;
 }
 
+/// The component stylesheets of a build, a line for each: the file that the site takes, a tab and the
+/// file that the author edits. `boink dev` watches them (dev.zig `watchOf`).
+fn writeSheetList(ctx: *Ctx, dir: []const u8) !bool {
+    const path = try std.fs.path.join(ctx.a, &.{ dir, devm.css_file });
+    var text: std.ArrayList(u8) = .empty;
+    for (ctx.sheets.items) |x| try text.appendSlice(ctx.a, try bundlem.cat(ctx.a, &.{ x.copy, "\t", x.source, "\n" }));
+    if (text.items.len == 0) {
+        Io.Dir.cwd().deleteFile(ctx.io, path) catch {};
+        return false;
+    }
+    try writeIfChanged(ctx, path, text.items);
+    return true;
+}
+
 /// `boink site`: the files of packages that the templates named in the build of the wasm. False after a
 /// message.
 fn readNpmList(ctx: *Ctx, app_dir: []const u8, name: []const u8, dev: bool) !bool {
@@ -1491,7 +1546,7 @@ fn compileText(ctx: *Ctx, src: []const u8, path: []const u8, dir: []const u8, ex
     defer if (ctx.npm) |s| {
         _ = s.take();
     };
-    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .from = key, .used = &ctx.js_files }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .npm = npm, .file = base, .module = module, .explain = explain, .schema = sc, .comps = comps, .js = .{ .a = ctx.a, .io = ctx.io, .dir = dir, .from = key, .package = ctx.pkg_key, .copy_dir = ctx.pkg_copy, .used = &ctx.js_files, .sheets = &ctx.sheets }, .upstream = if (up) |u| u.map else null, .route = ctx.route, .file_prefix = try filePrefix(ctx, base, key), .output = if (ctx.browser) .browser else .whole, .static = try staticsOf(ctx, key, src), .static_html = ctx.parts_html, .app_uses = if (own) app_files.uses() else null }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
@@ -1571,7 +1626,7 @@ const Stage = struct {
     boink: std.StringHashMapUnmanaged([]const u8) = .empty,
     /// The Roc modules that plugins made: `Foo.roc` -> who made it.
     made: std.StringHashMapUnmanaged(RocModule) = .empty,
-    /// The copies of the local packages with templates that this copy's header names (GM1),
+    /// The copies of the packages that this copy's header names (GM1, jsfx.zig),
     /// each in `<this copy>/_pkg/<key>/`: roc's report names their files too.
     pkgs: []const Stage = &.{},
 };
@@ -1599,16 +1654,17 @@ fn ownModule(ctx: *Ctx, app_dir: []const u8, roc_name: []const u8) !?[]const u8 
     return path;
 }
 
-/// A package of the app header by a relative path whose directory holds `.boink` files
-/// (GM1), or reaches one by its imports: boink copies it like the app, and the app copy names the package's copy.
-const LocalPkg = struct { key: []const u8, path: []const u8, dir: []const u8 };
+/// A package of the app header, by a relative path or a URL, that has `.boink` files (GM1)
+/// or modules with JS effects, in its directory or where its imports lead (jsfx.zig): boink copies it like the app, and the app
+/// copy names the package's copy.
+/// `path` is the header's string, `dir` the package's files (a URL package: in roc's cache),
+/// `main` the file that its header entry means.
+const CopiedPkg = struct { key: []const u8, path: []const u8, dir: []const u8, main: []const u8 };
 
 /// How deep local packages with templates may nest (a package that names a package ...).
 const max_pkg_depth = 8;
 
-/// The directory of the packages in a copy. No import can name a directory that starts with `_`, so no
-/// module of the app is in it.
-const pkg_dir = "_pkg";
+const pkg_dir = jsfilem.packages_dir;
 
 /// Where `stageAt` writes a package's copy (GM1): inside the copy of the module that names it.
 const PkgAt = struct {
@@ -1622,35 +1678,150 @@ const PkgAt = struct {
     chain: []const []const u8,
 };
 
-/// The local packages with templates of an app or package header (not the platform; no URL).
-fn templatePackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const LocalPkg {
-    var out: std.ArrayList(LocalPkg) = .empty;
-    const h = headerRecord(app_src) orelse return out.items;
+/// One `key: "value"` of an app or package header; `at` is the offset of the value.
+const HeaderEntry = struct { key: []const u8, value: []const u8, at: usize, platform: bool };
+
+/// The string entries of an app or package header.
+fn headerEntries(a: std.mem.Allocator, src: []const u8) ![]const HeaderEntry {
+    var out: std.ArrayList(HeaderEntry) = .empty;
+    const h = headerRecord(src) orelse return out.items;
     var p = h[0];
-    while (std.mem.indexOfScalarPos(u8, app_src, p, '"')) |q0| {
+    while (std.mem.indexOfScalarPos(u8, src, p, '"')) |q0| {
         if (q0 >= h[1]) break;
-        const q1 = std.mem.indexOfScalarPos(u8, app_src, q0 + 1, '"') orelse break;
+        const q1 = std.mem.indexOfScalarPos(u8, src, q0 + 1, '"') orelse break;
         p = q1 + 1;
-        const path = app_src[q0 + 1 .. q1];
-        const before = std.mem.trimEnd(u8, app_src[h[0]..q0], " \t");
-        if (std.mem.endsWith(u8, before, "platform")) continue;
+        var before = std.mem.trimEnd(u8, src[h[0]..q0], " \t");
+        const platform = std.mem.endsWith(u8, before, "platform");
+        if (platform) before = std.mem.trimEnd(u8, before[0 .. before.len - "platform".len], " \t");
         if (!std.mem.endsWith(u8, before, ":")) continue;
         const kb = std.mem.trimEnd(u8, before[0 .. before.len - 1], " \t");
         var k0 = kb.len;
         while (k0 > 0 and isIdent(kb[k0 - 1])) k0 -= 1;
         const key = kb[k0..];
         if (key.len == 0) continue;
-        if (std.mem.indexOf(u8, path, "://") != null or std.fs.path.isAbsolute(path) or !std.mem.endsWith(u8, path, ".roc")) continue;
-        const dir = try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(path) orelse "." });
-        var d = Io.Dir.cwd().openDir(ctx.io, dir, .{ .iterate = true }) catch continue;
-        defer d.close(ctx.io);
-        var it = d.iterate();
-        const has_templates = while (try it.next(ctx.io)) |e| {
-            if (e.kind == .file and std.mem.endsWith(u8, e.name, ".boink")) break true;
-        } else try importsm.reachesTemplate(ctx.a, ctx.io, try std.fs.path.join(ctx.a, &.{ app_dir, path }));
-        if (has_templates) try out.append(ctx.a, .{ .key = key, .path = path, .dir = dir });
+        try out.append(a, .{ .key = key, .value = src[q0 + 1 .. q1], .at = q0, .platform = platform });
     }
     return out.items;
+}
+
+/// The directory of the URL package `url` in roc's package cache, downloaded first when
+/// `ctx.fetch` allows it; null when it is not there (roc then says why).
+fn urlPackageDir(ctx: *Ctx, url: []const u8) !?[]const u8 {
+    if (ctx.fetch) |f| return switch (try stagem.cached(ctx.a, ctx.io, ctx.env, f.roc, f.app_dir, url, .package)) {
+        .dir => |d| d,
+        .none, .fail => null,
+    };
+    const hash = stagem.urlHash(url) orelse return null;
+    return stagem.cacheDir(ctx.a, ctx.env, hash);
+}
+
+/// The packages of an app or package header (not the platform) that boink copies.
+fn copiedPackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) ![]const CopiedPkg {
+    var out: std.ArrayList(CopiedPkg) = .empty;
+    for (try headerEntries(ctx.a, app_src)) |e| {
+        if (e.platform) continue;
+        const url = stagem.isUrl(e.value);
+        if (!url and (std.fs.path.isAbsolute(e.value) or !std.mem.endsWith(u8, e.value, ".roc"))) continue;
+        const dir = if (url)
+            try urlPackageDir(ctx, e.value) orelse continue
+        else
+            try std.fs.path.join(ctx.a, &.{ app_dir, std.fs.path.dirname(e.value) orelse "." });
+        const main_file = if (url) "main.roc" else std.fs.path.basename(e.value);
+        if (!try jsfxm.isCopiedPackage(ctx.a, ctx.io, dir, main_file)) continue;
+        try out.append(ctx.a, .{ .key = e.key, .path = e.value, .dir = dir, .main = main_file });
+    }
+    return out.items;
+}
+
+const PkgCheck = struct { found: bool = false, failed: bool = false };
+
+/// Before roc runs, over the app's copied packages and theirs: CORE MISMATCH (a
+/// package names another `core` than the app) and PACKAGE BOINK (a package is for a later
+/// boink, a warning).
+fn checkPackages(ctx: *Ctx, app_dir: []const u8, app_src: []const u8) !PkgCheck {
+    var result: PkgCheck = .{};
+    const app_core = for (try headerEntries(ctx.a, app_src)) |e| {
+        if (std.mem.eql(u8, e.key, "core")) break e.value;
+    } else null;
+    var todo: std.ArrayList(struct { dir: []const u8, src: []const u8 }) = .empty;
+    try todo.append(ctx.a, .{ .dir = app_dir, .src = app_src });
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    while (todo.pop()) |t| for (try copiedPackages(ctx, t.dir, t.src)) |pk| {
+        result.found = true;
+        if ((try seen.getOrPut(ctx.a, pk.dir)).found_existing) continue;
+        const main_path = try std.fs.path.join(ctx.a, &.{ pk.dir, pk.main });
+        const src = Io.Dir.cwd().readFileAlloc(ctx.io, main_path, ctx.a, .limited(16 << 20)) catch continue;
+        try todo.append(ctx.a, .{ .dir = pk.dir, .src = src });
+        try checkPackageBoink(ctx, pk);
+        const want = app_core orelse continue;
+        for (try headerEntries(ctx.a, src)) |e| {
+            if (!std.mem.eql(u8, e.key, "core") or try sameCore(ctx, app_dir, want, pk.dir, e.value)) continue;
+            var d: diagm.Diag = .{ .gpa = ctx.a, .file = main_path, .src = src };
+            switch (d.report(e.at, "CORE MISMATCH", "the package `{s}` names core `{s}`, the app names `{s}`: two cores give type errors. Use one release.", .{ pk.key, e.value, want })) {
+                error.Reported => {},
+                error.OutOfMemory => return error.OutOfMemory,
+            }
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            result.failed = true;
+        }
+    };
+    return result;
+}
+
+/// The `core` of the app and of a package are one: the same URL, or paths to one file.
+fn sameCore(ctx: *Ctx, app_dir: []const u8, app_core: []const u8, package_dir: []const u8, pkg_core: []const u8) !bool {
+    if (stagem.isUrl(app_core) or stagem.isUrl(pkg_core)) return std.mem.eql(u8, app_core, pkg_core);
+    const cwd = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const app_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, app_dir, app_core });
+    const pkg_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ cwd, package_dir, pkg_core });
+    return std.mem.eql(u8, app_abs, pkg_abs);
+}
+
+/// PACKAGE BOINK: the package's `package.toml` asks for a later boink than this one.
+fn checkPackageBoink(ctx: *Ctx, pk: CopiedPkg) !void {
+    const path = try std.fs.path.join(ctx.a, &.{ pk.dir, "package.toml" });
+    const toml = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 16)) catch return;
+    const min = minBoink(toml) orelse return;
+    const wanted = std.SemanticVersion.parse(min.version) catch return;
+    // A build of boink without a release version ("dev") is never older.
+    const own = std.SemanticVersion.parse(gen.version) catch return;
+    if (own.order(wanted) != .lt) return;
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = toml };
+    try d.warn(min.at, "PACKAGE BOINK", "the package `{s}` is for boink {s} or later; this is boink {s}.", .{ pk.key, min.version, gen.version });
+    try ctx.err.appendSlice(ctx.a, d.out.items);
+}
+
+/// The top-level key `boink = "<version>"` of a package.toml, with the offset of its line.
+/// Lines of multi-line strings and of tables are not it.
+fn minBoink(toml: []const u8) ?struct { version: []const u8, at: usize } {
+    var lines = std.mem.splitScalar(u8, toml, '\n');
+    var quote: ?[]const u8 = null;
+    while (lines.next()) |line| {
+        if (quote) |q| {
+            if (std.mem.indexOf(u8, line, q) != null) quote = null;
+            continue;
+        }
+        const t = std.mem.trim(u8, line, " \t\r");
+        if (std.mem.startsWith(u8, t, "[")) return null;
+        for ([_][]const u8{ "'''", "\"\"\"" }) |q| {
+            if (std.mem.count(u8, t, q) == 1) quote = q;
+        }
+        if (!std.mem.startsWith(u8, t, "boink")) continue;
+        var rest = std.mem.trimStart(u8, t["boink".len..], " \t");
+        if (!std.mem.startsWith(u8, rest, "=")) continue;
+        rest = std.mem.trimStart(u8, rest[1..], " \t");
+        if (rest.len < 2 or (rest[0] != '"' and rest[0] != '\'')) return null;
+        const end = std.mem.indexOfScalarPos(u8, rest, 1, rest[0]) orelse return null;
+        return .{ .version = rest[1..end], .at = @intFromPtr(line.ptr) - @intFromPtr(toml.ptr) };
+    }
+    return null;
+}
+
+test "minBoink: the top-level key, not a line of a multi-line string or of a table" {
+    try std.testing.expectEqualStrings("0.0.11", minBoink("description = \"x\"\nboink = \"0.0.11\" # later\n").?.version);
+    try std.testing.expect(minBoink("examples = '''\nboink = \"9.0.0\"\n'''\n") == null);
+    try std.testing.expect(minBoink("[x]\nboink = \"9.0.0\"\n") == null);
+    try std.testing.expect(minBoink("boinks = \"9.0.0\"\n") == null);
 }
 
 /// `--dev-keep` (only `boink dev` passes it): dev mode level 3 in the copy
@@ -1936,12 +2107,24 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     // `--url-scheme=NAME` (RT13) is boink's: roc never sees it; the registration file follows
     // a build that made the executable.
     var scheme: ?[]const u8 = null;
+    var server_opts: std.ArrayList([]const u8) = .empty;
     var kept: std.ArrayList([:0]const u8) = .empty;
     for (all_args) |x| {
         if (std.mem.startsWith(u8, x, "--url-scheme=")) {
             scheme = x["--url-scheme=".len..];
+        } else if (std.mem.startsWith(u8, x, "--server-opt=")) {
+            try server_opts.append(ctx.a, x["--server-opt=".len..]);
         } else try kept.append(ctx.a, x);
     }
+    if (server_opts.items.len > 0 and !std.mem.eql(u8, sub, "build")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt is an option of boink build (the build of the app's server)\n", .{});
+        return 2;
+    }
+    for (server_opts.items) |o| if (!std.mem.startsWith(u8, o, "-")) {
+        try ctx.err.print(ctx.a, "boink: --server-opt={s}: give a roc option, such as --server-opt=--opt=size\n", .{o});
+        return 2;
+    };
+    ctx.server_opts = server_opts.items;
     if (scheme != null and !std.mem.eql(u8, sub, "build")) {
         try ctx.err.print(ctx.a, "boink: --url-scheme is an option of boink build (the registration of the app's executable)\n", .{});
         return 2;
@@ -1950,6 +2133,17 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
         try ctx.err.print(ctx.a, "boink: --url-scheme={s}: {s}\n", .{ s, why });
         return 2;
     };
+    if (std.mem.eql(u8, sub, "build") or std.mem.eql(u8, sub, "check")) {
+        if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), sub, appArg(kept.items))) |found| {
+            if (scheme != null) {
+                try ctx.err.print(ctx.a, "boink: --url-scheme is an option of the build of one desktop app, not of a project\n", .{});
+                return 2;
+            }
+            try ctx.err.appendSlice(ctx.a, found.line);
+            flushErr(ctx);
+            return projectCmd(ctx, sub, found.path, kept.items);
+        }
+    }
     const args = try withApp(ctx, sub, kept.items) orelse return 2;
     const url_scheme = scheme orelse return rocCmdBuild(ctx, sub, args);
     const app_path = appOf(args);
@@ -1976,6 +2170,122 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, all_args: []const [:0]const u8) !u8 {
     const code = try rocCmdBuild(ctx, sub, run_args.items);
     if (code != 0 and code != 2) return code;
     return writeUrlScheme(ctx, code, args, app_path, exe_path, url_scheme, which == &schemam.macos);
+}
+
+/// `boink test`: the app's `expect`s (`roc test` on the staged copy), then its specs on one host
+/// (spectest.zig). The server file of `Build.roc` is checked after the `expect`s. A failed `roc
+/// test` or server check ends it before the specs. The exit code: the specs' when
+/// they do not pass, else roc's (2: it only warned). In a project of many apps, each app
+/// (`testProject`).
+fn testCmd(ctx: *Ctx, all_args: []const [:0]const u8) !u8 {
+    const parsed = try spectestm.parseArgs(ctx.a, &ctx.err, all_args) orelse return 2;
+    if (try app_pathm.project(ctx.a, ctx.io, Io.Dir.cwd(), "test", appArg(parsed.rest))) |found| {
+        try ctx.err.appendSlice(ctx.a, found.line);
+        flushErr(ctx);
+        return testProject(ctx, found.path, parsed);
+    }
+    const args = try withApp(ctx, "test", parsed.rest) orelse return 2;
+    var opts = parsed.opts;
+    if (!opts.host_given) opts.host = defaultHostOf(ctx, appOf(args));
+    if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+    if (opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    return testApp(ctx, args, opts, null);
+}
+
+fn defaultHostOf(ctx: *Ctx, app: []const u8) spectestm.Host {
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch "";
+    return spectestm.defaultHost(src);
+}
+
+/// Whether `host` cannot run specs here, after the reason.
+fn hostRefused(ctx: *Ctx, host: spectestm.Host) !bool {
+    const why = try spectestm.refusal(ctx.a, host) orelse return false;
+    try ctx.err.print(ctx.a, "boink test: {s}\n", .{why});
+    return true;
+}
+
+/// The `expect`s and the specs of the app of `args` on `opts.host`. `server`: that of its
+/// project; null: the app's own `Build.roc` names it.
+fn testApp(ctx: *Ctx, args: []const [:0]const u8, opts: spectestm.Options, server: ?spectestm.ProjectServer) !u8 {
+    var expects: u8 = 0;
+    if (opts.run_expects) {
+        // The server file of `Build.roc` is checked too (web-tooling 3.1.6).
+        expects = try checkServer(ctx, args, try rocCmdRun(ctx, "test", args));
+        flushErr(ctx);
+        if (expects != 0 and expects != 2) return expects;
+        if (!opts.run_specs) return expects;
+        // The builds of the specs are child processes, which stage the same app.
+        try stageUnlock(ctx.io);
+    }
+    const specs = try spectestm.run(ctx.a, ctx.io, ctx.env, .{ .roc = rocOfArgs(ctx, args), .app = appOf(args), .server = server }, opts);
+    return if (specs != 0) specs else expects;
+}
+
+/// The roc of `--roc=`, else `ROC`, else `roc`.
+fn rocOfArgs(ctx: *Ctx, args: []const [:0]const u8) []const u8 {
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| if (std.mem.startsWith(u8, x, "--roc=")) {
+        roc = x["--roc=".len..];
+    };
+    return roc;
+}
+
+/// `boink test` of the project of `build_path` (web-tooling 3.4.2): the `expect`s and the specs of
+/// each app in list order, each on its own default host unless `--host` names one, then a check of
+/// the project's server. Every app runs; the exit code is the worst.
+fn testProject(ctx: *Ctx, build_path: []const u8, parsed: spectestm.Parsed) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    var roc_args: std.ArrayList([:0]const u8) = .empty;
+    for (parsed.rest) |x| if (!std.mem.eql(u8, x, build_path)) try roc_args.append(ctx.a, x);
+    const opts = parsed.opts;
+    if (opts.host_given and opts.run_specs and try hostRefused(ctx, opts.host)) return 2;
+    const plan = try projectPlan(ctx, rocOfArgs(ctx, roc_args.items), build_path) orelse return 1;
+    flushErr(ctx);
+    const server: ?spectestm.ProjectServer = if (plan.server) |want| .{ .dir = dir, .want = want } else null;
+
+    var worst: u8 = 0;
+    var matched = false;
+    for (plan.apps) |app| {
+        const path = try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0);
+        if (opts.install_browser) return spectestm.installBrowser(ctx.a, ctx.io, ctx.env);
+        var app_opts = opts;
+        if (!opts.host_given) app_opts.host = defaultHostOf(ctx, path);
+        // `--spec` picks specs across the apps: an app with no match runs its `expect`s only.
+        if (opts.spec_glob != null and opts.run_specs) {
+            if (try spectestm.count(ctx.a, ctx.io, path, app_opts) > 0) matched = true else app_opts.run_specs = false;
+        }
+        if (!app_opts.run_specs and !app_opts.run_expects) continue;
+        if (app_opts.run_specs and try hostRefused(ctx, app_opts.host)) return 2;
+        try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "app: {s}\n", .{app.path}));
+        var args: std.ArrayList([:0]const u8) = .empty;
+        try args.appendSlice(ctx.a, roc_args.items);
+        try args.append(ctx.a, path);
+        var built: ProjectBuild = .{};
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        const code = try testApp(&app_ctx, args.items, app_opts, server);
+        flushErr(&app_ctx);
+        try stageUnlock(ctx.io);
+        worst = worseExit(worst, code);
+    }
+    if (opts.spec_glob) |g| if (opts.run_specs and !matched) {
+        try ctx.err.print(ctx.a, "boink test: no spec of an app matches --spec={s}\n", .{g});
+        return 2;
+    };
+    if (opts.run_expects) if (plan.server) |want| {
+        const code = try serverCommand(ctx, "check", roc_args.items, &.{try std.fs.path.join(ctx.a, &.{ dir, want.file })});
+        worst = worseExit(worst, code);
+    };
+    return worst;
+}
+
+/// The worse of two exit codes: a failure is worse than 2 (warnings only), and 2 than 0.
+fn worseExit(a: u8, b: u8) u8 {
+    const rank = struct {
+        fn of(code: u8) u8 {
+            return if (code == 0) 0 else if (code == 2) 1 else 2;
+        }
+    };
+    return if (rank.of(b) > rank.of(a)) b else a;
 }
 
 /// `args` with an app file: as they are when they name one, else with the default of the working
@@ -2007,6 +2317,33 @@ fn outputArg(args: []const [:0]const u8) ?[]const u8 {
         if ((std.mem.eql(u8, x, "--output") or std.mem.eql(u8, x, "-o")) and k + 1 < args.len) return args[k + 1];
     }
     return null;
+}
+
+/// The program that `boink build` made: `--output`, else the app's stem in the current
+/// directory, as roc names it.
+fn programPath(ctx: *Ctx, args: []const [:0]const u8) ![]const u8 {
+    const stem = std.fs.path.stem(appOf(args));
+    const exe = outputArg(args) orelse return stem;
+    return if (std.mem.endsWith(u8, exe, "/")) try std.fs.path.join(ctx.a, &.{ exe, stem }) else exe;
+}
+
+/// False, with the reason on stderr, when the program at `path` uses a service without its
+/// grant, or one that `platform` cannot run (grants.zig). True when there is no such file.
+fn grantsAllow(ctx: *Ctx, path: []const u8, platform: grantsm.Platform) !bool {
+    const program = Io.Dir.cwd().readFileAlloc(ctx.io, path, ctx.a, .limited(1 << 30)) catch return true;
+    const set = grantsm.scan(program);
+    const why = grantsm.refused(set, platform) orelse grantsm.missing(set) orelse return true;
+    try ctx.err.print(ctx.a, "boink: {s}\n", .{why});
+    flushErr(ctx);
+    return false;
+}
+
+/// `code` of a `boink build` that writes no site, or 1 when its program fails `grantsAllow`.
+fn checkProgramGrants(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    if (code != 0 and code != 2) return code;
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, appOf(args), ctx.a, .limited(64 << 20)) catch return code;
+    const platform: grantsm.Platform = if (sitem.isWeb(src)) .web else .native;
+    return if (try grantsAllow(ctx, try programPath(ctx, args), platform)) code else 1;
 }
 
 /// The registration file of `--url-scheme` next to the executable `exe_path` (RT13,
@@ -2047,13 +2384,14 @@ fn writeUrlScheme(ctx: *Ctx, code: u8, args: []const [:0]const u8, app_path: []c
 }
 
 fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
+    if (std.mem.eql(u8, sub, "check")) return checkServer(ctx, args, try rocCmdRun(ctx, sub, args));
     if (!std.mem.eql(u8, sub, "build")) return rocCmdRun(ctx, sub, args);
     const plan = try sitePlan(ctx, args) orelse {
-        if (try dvuiGpu(ctx, args)) |code| return nativeFiles(ctx, args, code);
+        if (try dvuiGpu(ctx, args)) |code| return nativeFiles(ctx, args, try checkProgramGrants(ctx, args, code));
         const code = try rocCmdRun(ctx, sub, args);
         // 2 is a build with warnings, and here there is none: the program of an earlier build stays.
         if (ctx.static_html.len > 0 and !ctx.made and code == 2) return 1;
-        return nativeFiles(ctx, args, try macosGpu(ctx, args, code));
+        return nativeFiles(ctx, args, try macosGpu(ctx, args, try checkProgramGrants(ctx, args, code)));
     };
     ctx.site = &plan;
     defer ctx.site = null;
@@ -2068,9 +2406,220 @@ fn rocCmdBuild(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         _ = try endExport(ctx, false);
         return if (code == 0 or code == 2) 1 else code;
     }
+    if (!try grantsAllow(ctx, plan.wasm, .web)) {
+        _ = try endExport(ctx, false);
+        return 1;
+    }
     // `boink dev` writes the pages next (`boink site --dev`).
     if (plan.dev) return if (ctx.exporting == null or try endExport(ctx, true) != null) code else 1;
-    return try writeSite(ctx, plan, code);
+    return buildServer(ctx, plan, try writeSite(ctx, plan, code));
+}
+
+/// The apps of a project that `boink build` built, and the path in `apps` of the one that builds.
+const ProjectBuild = struct {
+    apps: std.ArrayList(sitem.ProjectApp) = .empty,
+    current: []const u8 = "",
+};
+
+/// `boink build` and `boink check` of a project (web-tooling 3.4.2): the `Build.roc` at `build_path`
+/// names `apps`. Each app builds (or checks) in list order, one at a time, as `boink build <app>` would,
+/// with the roc options of `args`. `build` then writes their sites as one, each under its base (site.zig
+/// `mergeProject`), into the project's `Web` directory, and builds the project's server. `check` checks
+/// the server.
+fn projectCmd(ctx: *Ctx, sub: []const u8, build_path: []const u8, args: []const [:0]const u8) !u8 {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    // The options of each app: all of the arguments but the project file.
+    var opts: std.ArrayList([:0]const u8) = .empty;
+    var roc: []const u8 = ctx.env.get("ROC") orelse "roc";
+    for (args) |x| {
+        if (std.mem.eql(u8, x, build_path)) continue;
+        if (std.mem.startsWith(u8, x, "--roc=")) roc = x["--roc=".len..];
+        const site_option = std.mem.startsWith(u8, x, "--output") or std.mem.eql(u8, x, "-o") or std.mem.eql(u8, x, "--headless") or std.mem.eql(u8, x, "--export") or std.mem.eql(u8, x, "--dev-keep");
+        if (site_option) {
+            try ctx.err.print(ctx.a, "boink {s}: `{s}` is an option of one app; a project writes the site of all of its apps (GUIDE, Many apps in one project)\n", .{ sub, x });
+            return 2;
+        }
+        try opts.append(ctx.a, x);
+    }
+    const plan = try projectPlan(ctx, roc, build_path) orelse return 1;
+    flushErr(ctx);
+
+    var built: ProjectBuild = .{};
+    var worst: u8 = 0;
+    for (plan.apps) |app| {
+        // Each app has a context of its own, as a `boink build <app>` of its own has.
+        var app_ctx: Ctx = .{ .a = ctx.a, .io = ctx.io, .env = ctx.env, .target = ctx.target, .project = &built };
+        built.current = app.path;
+        var app_args: std.ArrayList([:0]const u8) = .empty;
+        try app_args.appendSlice(ctx.a, opts.items);
+        try app_args.append(ctx.a, try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{try std.fs.path.join(ctx.a, &.{ dir, app.path })}, 0));
+        const code = try rocCmdBuild(&app_ctx, sub, app_args.items);
+        flushErr(&app_ctx);
+        try stageUnlock(ctx.io);
+        if (code != 0 and code != 2) return code;
+        worst = @max(worst, code);
+    }
+    if (std.mem.eql(u8, sub, "check")) {
+        const server = plan.server orelse return worst;
+        const code = try serverCommand(ctx, "check", opts.items, &.{try std.fs.path.join(ctx.a, &.{ dir, server.file })});
+        return if (code != 0) code else worst;
+    }
+
+    const made = try sitem.mergeProject(ctx.a, ctx.io, .{ .dir = dir, .site_path = plan.web.path, .apps = built.apps.items });
+    try ctx.err.appendSlice(ctx.a, made.messages);
+    if (made.errors > 0) return 1;
+    try writeOutput(ctx, dir, plan.web.path, project_name, made.files);
+    flushErr(ctx);
+    const hosts_dir = try sitem.hostsPath(ctx.a, dir, project_name);
+    try sitem.writeHosts(ctx.a, ctx.io, hosts_dir, made.hosts);
+    try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.projectSummary(ctx.a, try std.fs.path.join(ctx.a, &.{ dir, plan.web.path }), hosts_dir, built.apps.items, made));
+    ctx.server = plan.server;
+    return buildServer(ctx, .{ .args = opts.items, .app = build_path, .app_dir = dir, .wasm = "", .check = false }, worst);
+}
+
+/// The directory `.boink/<name>/` of a project: its plugin runner, its site manifest and its host
+/// configs. An app of the project directory itself has the stem of its file, never this name.
+pub const project_name = "project";
+
+/// What the `Build.roc` of a project and those of its apps say, checked. Null after a message.
+pub const ProjectPlan = struct {
+    apps: []const projectm.App,
+    web: pluginm.Web,
+    server: ?projectm.Server,
+};
+
+/// The plan of the project of `build_path`: its `apps`, `web` and `server`, and of each app its base
+/// from its own `Build.roc`. Each app is a web app of `Web.site`, with no server of its own (PROJECT APP,
+/// PROJECT SERVER), on a base of its own (PROJECT BASE); no prefix of the server's `Paths` is one of
+/// boink's under a base (SERVER PATH).
+fn projectPlan(ctx: *Ctx, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    const dir = std.fs.path.dirname(build_path) orelse ".";
+    const src = Io.Dir.cwd().readFileAlloc(ctx.io, build_path, ctx.a, .limited(16 << 20)) catch {
+        try ctx.err.print(ctx.a, "boink: cannot read {s}\n", .{build_path});
+        return null;
+    };
+    const loaded = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+        .roc = roc,
+        .app_dir = dir,
+        .name = project_name,
+        .schema = schemam.html.name,
+        .limits = pluginLimits(ctx),
+        .env = ctx.env,
+    }) orelse return null;
+    loaded.finish();
+    const apps_at = runnerm.fieldAt(src, "apps:");
+    var d: diagm.Diag = .{ .gpa = ctx.a, .file = build_path, .src = src };
+    if (loaded.apps.len == 0) {
+        try ctx.err.print(ctx.a, "boink: {s} names no apps: give `apps` a list of app files, or build one app\n", .{build_path});
+        return null;
+    }
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    const dir_abs = try std.fs.path.resolve(ctx.a, &.{ here, dir });
+    var apps: std.ArrayList(projectm.App) = .empty;
+    for (loaded.apps) |path| {
+        const file = try std.fs.path.join(ctx.a, &.{ dir, path });
+        const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, file, ctx.a, .limited(64 << 20)) catch "";
+        if (!sitem.isWeb(app_src)) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is not a web app. A project writes one site, so each of its apps is a web app.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        const app_dir = std.fs.path.dirname(file) orelse ".";
+        // An app beside the project file has the project's `Build.roc` as its own.
+        const web, const has_server = if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app_dir }), dir_abs)) .{ loaded.web, false } else blk: {
+            const own = try runnerm.load(ctx.a, ctx.io, &ctx.err, .{
+                .roc = roc,
+                .app_dir = app_dir,
+                .name = std.fs.path.stem(file),
+                .schema = schemam.html.name,
+                .limits = pluginLimits(ctx),
+                .env = ctx.env,
+            }) orelse return null;
+            own.finish();
+            break :blk .{ own.web, own.server != null };
+        };
+        if (web.shape == .single) {
+            if (d.report(apps_at, "PROJECT APP", "The app `{s}` is one file (`Web.single`). A project puts the site of each app under its base: give it `Web.site(...)`.", .{path}) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+        try apps.append(ctx.a, .{ .path = path, .base = web.base, .has_server = has_server });
+    }
+    if (try projectm.appsProblem(ctx.a, apps.items)) |p| {
+        if (d.report(apps_at, p.title, "{s}", .{p.text}) == error.OutOfMemory) return error.OutOfMemory;
+        try ctx.err.appendSlice(ctx.a, d.out.items);
+        return null;
+    }
+    if (loaded.server) |server| if (server.prefixes) |prefixes| for (prefixes) |prefix| for (apps.items) |app| {
+        if (try projectm.prefixProblem(ctx.a, prefix, app.base)) |msg| {
+            if (d.report(runnerm.fieldAt(src, "server:"), "SERVER PATH", "{s} (`{s}` is at `{s}`)", .{ msg, app.path, app.base }) == error.OutOfMemory) return error.OutOfMemory;
+            try ctx.err.appendSlice(ctx.a, d.out.items);
+            return null;
+        }
+    };
+    return .{ .apps = apps.items, .web = loaded.web, .server = loaded.server };
+}
+
+/// `projectPlan` for a caller outside this file (`boink dev`): its messages go to stderr.
+pub fn loadProject(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, roc: []const u8, build_path: []const u8) !?ProjectPlan {
+    var ctx: Ctx = .{ .a = a, .io = io, .env = env };
+    const plan = try projectPlan(&ctx, roc, build_path);
+    flushErr(&ctx);
+    // The builds of the apps are child processes.
+    try stageUnlock(io);
+    return plan;
+}
+
+/// `boink check` of an app whose `Build.roc` has `server`: the server file too, after a check of the
+/// app with no error. `code`: the app's exit.
+fn checkServer(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
+    // The server of a project is the project's (`projectCmd`).
+    if (ctx.project != null) return code;
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const app = appOf(args);
+    const file = try std.fs.path.join(ctx.a, &.{ std.fs.path.dirname(app) orelse ".", server.file });
+    // The server file has the same `Build.roc` beside it: its own check ends here.
+    const here = try std.process.currentPathAlloc(ctx.io, ctx.a);
+    if (std.mem.eql(u8, try std.fs.path.resolve(ctx.a, &.{ here, app }), try std.fs.path.resolve(ctx.a, &.{ here, file }))) return code;
+    const server_code = try serverCommand(ctx, "check", args, &.{file});
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink build` of a web app whose `Build.roc` has `server`, after its site: the server program at
+/// `.output`, with `--opt=speed` unless a `--server-opt=` names another, and one line of the
+/// summary. `code`: the site's exit.
+fn buildServer(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
+    if (ctx.project != null) return code;
+    const server = ctx.server orelse return code;
+    if (code != 0 and code != 2) return code;
+    const output = try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.output });
+    try Io.Dir.cwd().createDirPath(ctx.io, std.fs.path.dirname(output) orelse ".");
+    var argv: std.ArrayList([]const u8) = .empty;
+    for (ctx.server_opts) |o| {
+        if (std.mem.startsWith(u8, o, "--opt")) break;
+    } else try argv.append(ctx.a, "--opt=speed");
+    try argv.appendSlice(ctx.a, ctx.server_opts);
+    try argv.append(ctx.a, try std.fmt.allocPrint(ctx.a, "--output={s}", .{output}));
+    try argv.append(ctx.a, try std.fs.path.join(ctx.a, &.{ plan.app_dir, server.file }));
+    const server_code = try serverCommand(ctx, "build", plan.args, argv.items);
+    if (server_code != 0 and server_code != 2) return server_code;
+    try Io.File.stdout().writeStreamingAll(ctx.io, try std.fmt.allocPrint(ctx.a, "server: {s} ({s})\n", .{ if (std.mem.startsWith(u8, output, "./")) output[2..] else output, server.file }));
+    return if (server_code != 0) server_code else code;
+}
+
+/// `boink SUB` of the server file as a process of its own, with the terminal: the options of the
+/// app's command `args` that a server takes (appserver.zig `buildOptions`), then `rest`.
+fn serverCommand(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8, rest: []const []const u8) !u8 {
+    const pass = try ctx.a.alloc([]const u8, args.len);
+    for (args, pass) |x, *p| p.* = x;
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), sub });
+    try argv.appendSlice(ctx.a, try appserverm.buildOptions(ctx.a, pass));
+    try argv.appendSlice(ctx.a, rest);
+    // The child stages an app of the same directory.
+    try stageUnlock(ctx.io);
+    return spawnInherit(ctx, .{ .kind = if (std.mem.eql(u8, sub, "run")) .app else .boink, .name = try std.fmt.allocPrint(ctx.a, "`boink {s}`", .{sub}) }, argv.items);
 }
 
 /// `boink build` of a DVUI window app: on the GPU platform when the program uses core
@@ -2106,6 +2655,7 @@ const DvuiBuilds = struct {
         var argv: std.ArrayList([]const u8) = .empty;
         try argv.appendSlice(ctx.a, &.{ try std.process.executablePathAlloc(ctx.io, ctx.a), "build", "--replace-dep", d.old, d.new });
         for (b.args) |x| try argv.append(ctx.a, x);
+        // The child stages the same app: the lock of the plain build above would block it.
         try stageUnlock(ctx.io);
         return spawnInherit(ctx, .{ .kind = .boink, .name = "`boink build`", .file = appOf(b.args) }, argv.items);
     }
@@ -2118,9 +2668,7 @@ fn macosGpu(ctx: *Ctx, args: []const [:0]const u8, code: u8) !u8 {
     const app = appOf(args);
     const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return code;
     if (schemam.forApp(app_src) != &schemam.macos) return code;
-    // roc's program: `--output`, else the app's stem in the current directory.
-    var exe = outputArg(args) orelse std.fs.path.stem(app);
-    if (std.mem.endsWith(u8, exe, "/")) exe = try std.fs.path.join(ctx.a, &.{ exe, std.fs.path.stem(app) });
+    const exe = try programPath(ctx, args);
     const data = Io.Dir.cwd().readFileAlloc(ctx.io, exe, ctx.a, .limited(512 << 20)) catch return code;
     if (!macosgpum.needsLibs(data)) return code;
     const spec = stagem.platformString(app_src) orelse return code;
@@ -2468,6 +3016,13 @@ fn writeSite(ctx: *Ctx, plan: SitePlan, code: u8) !u8 {
     const made = try sitem.make(ctx.a, ctx.io, input);
     try ctx.err.appendSlice(ctx.a, made.messages);
     if (made.errors > 0) return 1;
+    if (ctx.project) |p| {
+        // The project writes the sites of its apps as one.
+        try p.apps.append(ctx.a, .{ .path = p.current, .base = ctx.web.base, .made = made });
+        flushErr(ctx);
+        try Io.File.stdout().writeStreamingAll(ctx.io, try sitem.appLine(ctx.a, p.current, ctx.web.base, made));
+        return code;
+    }
     const out_dir = try std.fs.path.join(ctx.a, &.{ plan.app_dir, ctx.web.path });
     try writeOutput(ctx, plan.app_dir, ctx.web.path, name, made.files);
     flushErr(ctx);
@@ -2525,9 +3080,12 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     var app_arg: ?[]const u8 = null;
     var wasm: ?[]const u8 = null;
     var check = false;
+    var release = false;
     var dev: ?[]const u8 = null;
     for (args) |x| {
-        if (std.mem.startsWith(u8, x, "--wasm=")) {
+        if (std.mem.eql(u8, x, "--release")) {
+            release = true;
+        } else if (std.mem.startsWith(u8, x, "--wasm=")) {
             wasm = x["--wasm=".len..];
         } else if (std.mem.startsWith(u8, x, "--dev=")) {
             dev = x["--dev=".len..];
@@ -2549,7 +3107,7 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     const found = try app_pathm.resolve(ctx.a, ctx.io, Io.Dir.cwd(), "site", app_arg);
     try ctx.err.appendSlice(ctx.a, found.line);
     const app = found.path orelse {
-        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir>] --wasm=<app.wasm> [app.roc]\n");
+        try ctx.err.appendSlice(ctx.a, "usage: boink site [--roc=<roc>] [--check] [--dev=<dir> [--release]] --wasm=<app.wasm> [app.roc]\n");
         return 2;
     };
     flushErr(ctx);
@@ -2567,7 +3125,8 @@ fn siteCmd(ctx: *Ctx, args: []const [:0]const u8) !u8 {
     ctx.target = schemam.forApp(src);
     if (!try loadRoutes(ctx, app_dir)) return 1;
     if (!try readNpmList(ctx, app_dir, std.fs.path.stem(app), dev != null)) return 1;
-    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = true });
+    // `--release` (`boink test --flavor=release`): the boot of a release wasm mounts with no check.
+    if (dev) |dir| return writeDevSite(ctx, dir, .{ .args = &.{}, .app = app, .app_dir = app_dir, .wasm = file, .check = !release });
     const plan: SitePlan = .{ .args = &.{try std.fmt.allocPrintSentinel(ctx.a, "{s}", .{app}, 0)}, .app = app, .app_dir = app_dir, .wasm = file, .check = check };
     // That wasm has all of the content.
     ctx.live = true;
@@ -2619,8 +3178,12 @@ fn writeDevSite(ctx: *Ctx, dir: []const u8, plan: SitePlan) !u8 {
     // The app may have its own icon now.
     for (sitem.icon_names) |icon| cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ site, icon })) catch {};
     for (made.files) |f| {
-        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/"))
-            try cwd.writeFile(ctx.io, .{ .sub_path = try std.fs.path.join(ctx.a, &.{ site, f.path }), .data = f.data });
+        if (std.mem.eql(u8, f.path, "index.html") or std.mem.eql(u8, f.path, "_boink/boot.js") or sitem.isIcon(f.path) or std.mem.startsWith(u8, f.path, sitem.dev_js_dir ++ "/") or std.mem.startsWith(u8, f.path, sitem.dev_css_dir ++ "/")) {
+            const path = try std.fs.path.join(ctx.a, &.{ site, f.path });
+            // An effect module is below `jsfile.fxDir`.
+            try cwd.createDirPath(ctx.io, std.fs.path.dirname(path).?);
+            try cwd.writeFile(ctx.io, .{ .sub_path = path, .data = f.data });
+        }
     }
     const pages_dir = try std.fs.path.join(ctx.a, &.{ site, "pages" });
     if (pages) |x| {
@@ -2735,6 +3298,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
     setApp(ctx, app);
+    if (try jsEffectsWithNoJs(ctx, sub, app, app_dir)) return 1;
     // `build` of a web app (`boink dev` too) makes the app that the browser runs; `check` and
     // `test` compile the whole template, and a server is an app of another platform.
     if (std.mem.eql(u8, sub, "build")) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
@@ -2776,6 +3340,8 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     defer loaded.finish();
     ctx.plugins = loaded.plugins;
     setBuild(ctx, loaded);
+    // What `boink bundle` reads after its build.
+    if (loaded.macos) |m| if (std.mem.eql(u8, sub, "build")) try macappm.writeSettings(ctx.a, ctx.io, app, m);
     if (!no_plugins and !try npmm.prepare(ctx.a, ctx.io, &ctx.err, .{ .app_dir = app_dir, .wanted = loaded.npm, .env = ctx.env, .locked = locked, .remind = ctx.site != null and !dev_keep })) return 1;
     const site = ctx.site != null;
     if (ctx.site) |plan| if (ctx.web.exports) {
@@ -2848,10 +3414,12 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         try pass.insertSlice(ctx.a, app_at.?, words);
         app_at = app_at.? + words.len;
     }
-    const pkgs = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| (try templatePackages(ctx, app_dir, app_src)).len > 0 else |_| false;
+    ctx.fetch = .{ .roc = roc, .app_dir = app_dir };
+    const packages: PkgCheck = if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| try checkPackages(ctx, app_dir, app_src) else |_| .{};
+    if (packages.failed) return 1;
     const has_routes = (try routesm.readDisk(ctx.a, ctx.io, app_dir)) != null;
     if (!has_routes and try lacksRouteFile(ctx, app, app_dir, claimed)) return 1;
-    if (!has_boinks and claimed.len == 0 and !plugin_modules and !dev_keep and !pkgs and !has_routes) {
+    if (!has_boinks and claimed.len == 0 and !plugin_modules and !dev_keep and !packages.found and !has_routes) {
         // No templates: plain roc. `run` has the terminal, the others lose the warnings of
         // `moduleAlias`.
         ctx.made = true;
@@ -2861,7 +3429,9 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             flushErr(ctx);
             try pass.appendSlice(ctx.a, tail);
             const res = try runRoc(ctx, roc, sub, sub, pass.items) orelse return 2;
-            return showRoc(ctx, sub, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+            const code = try showRoc(ctx, sub, res, try dedupe(ctx.a, res.stdout), try dedupe(ctx.a, res.stderr));
+            if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
+            return code;
         }
         var argv = try rocArgv(ctx, roc, sub);
         try argv.appendSlice(ctx.a, pass.items);
@@ -2957,6 +3527,7 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     // The mistake of a NEAR NAME is silent, so `boink check` fails (docs/SCRIPT_MODULE_DESIGN.md
     // 3.4); `build` and `dev` go on.
     if (std.mem.eql(u8, sub, "check") and code == 0 and ctx.near_name) return 2;
+    if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and !try checkAppJs(ctx, app, app_dir)) return 1;
     if (std.mem.eql(u8, sub, "check") and (code == 0 or code == 2) and ctx.js_files.items.len > 0 and try bundlem.hasTool(ctx.a, ctx.io, app_dir, ctx.build_npm)) {
         const b = try bundlem.run(ctx.a, ctx.io, .{ .app_dir = app_dir, .name = std.fs.path.stem(app), .files = ctx.js_files.items, .mode = .check, .npm = ctx.build_npm });
         try Io.File.stderr().writeStreamingAll(ctx.io, b.messages);
@@ -2987,6 +3558,42 @@ fn heldLists(ctx: *Ctx, app: []const u8, pass: []const []const u8, replaced: []c
         if (found.len > 0) try heldm.report(ctx.a, &out, try std.fs.path.relativeAlloc(ctx.a, cwd, null, cwd, file), src, found);
     }
     return out.items;
+}
+
+/// `boink check` of a web app with `ports.js` (ports.zig) or JS effects (jsfx.zig): tells their
+/// messages, and adds the files to those that esbuild checks when they import something. False:
+/// there is an error.
+fn checkAppJs(ctx: *Ctx, app: []const u8, app_dir: []const u8) !bool {
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return true;
+    if (!sitem.isWeb(app_src)) return true;
+    var errors: u32 = 0;
+    if (try portsm.find(ctx.a, ctx.io, app_dir)) |ports| {
+        try addJsFile(ctx, ports.file, ports.text);
+        const said = try portsm.check(ctx.a, ctx.io, app_dir, ctx.web.path, ports);
+        try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+        errors += said.errors;
+    }
+    const effects = try jsfxm.check(ctx.a, ctx.io, app_dir, ctx.web.path, std.fs.path.stem(app));
+    for (effects.modules) |x| try addJsFile(ctx, x.file, x.text);
+    try Io.File.stderr().writeStreamingAll(ctx.io, effects.text);
+    return errors + effects.errors == 0;
+}
+
+/// esbuild checks `file` when it imports something.
+fn addJsFile(ctx: *Ctx, file: []const u8, text: []const u8) !void {
+    if (try jsfilem.needsBundle(ctx.a, file, text)) try ctx.js_files.append(ctx.a, file);
+}
+
+/// JS EFFECT PLATFORM (jsfx.zig) for a `build` or `check` of an app of a platform with no JS.
+/// True after a message.
+fn jsEffectsWithNoJs(ctx: *Ctx, sub: []const u8, app: []const u8, app_dir: []const u8) !bool {
+    if (!std.mem.eql(u8, sub, "build") and !std.mem.eql(u8, sub, "check")) return false;
+    const app_src = Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20)) catch return false;
+    const target = ctx.target orelse schemam.forApp(app_src);
+    if (target == &schemam.html) return false;
+    const said = try jsfxm.platformCheck(ctx.a, ctx.io, app_dir, std.fs.path.basename(app), ctx.web.path, target.name);
+    try Io.File.stderr().writeStreamingAll(ctx.io, said.text);
+    return said.errors > 0;
 }
 
 /// Files from the disk for the type walk (typewalk.zig `Loader`).
@@ -3892,7 +4499,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         .cwd = cwd_abs,
     };
     var keep: std.StringHashMapUnmanaged(void) = .empty;
+    // `boink bundle` reads it after the build (macapp.zig `writeSettings`).
+    try keep.put(ctx.a, macappm.settings_name, {});
     var pkg_stages: std.ArrayList(Stage) = .empty;
+    var pkg_keys: std.ArrayList([]const u8) = .empty;
     const Copy = struct { name: []const u8, text: []const u8 };
     // The files whose imports are followed, and the modules that boink makes at the root.
     var first: std.ArrayList(importsm.File) = .empty;
@@ -3939,6 +4549,11 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (ctx.live) ctx.statics = null;
     }
     const told = ctx.err.items.len;
+    if (at != null) {
+        try copyPackageAssets(ctx, app_dir, dir, &keep);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, jsfxm.from_file }), st.app_abs);
+        try keep.put(ctx.a, jsfxm.from_file, {});
+    }
     for (boinks) |f| {
         // The compile below reports a file that cannot be read.
         const src = cwd.readFileAlloc(io, f, ctx.a, .limited(16 << 20)) catch "";
@@ -3950,7 +4565,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const mod = std.fs.path.stem(f);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
-        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
+        const roc = if (at == null) r.roc else try jsfxm.prefixNames(ctx.a, r.roc, ctx.pkg_key);
+        try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
         try keep.put(ctx.a, map_name, {});
@@ -4102,14 +4718,15 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     for (try followed.nested(ctx.a)) |f| {
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{f.key});
         if (f.kind == .roc) {
-            try nested.append(ctx.a, .{ .name = roc_name, .text = try deepenBy(ctx.a, f.src, try filePrefix(ctx, roc_name, f.key)) });
+            const text = try deepenBy(ctx.a, f.src, try filePrefix(ctx, roc_name, f.key));
+            try nested.append(ctx.a, .{ .name = roc_name, .text = if (at == null) text else try jsfxm.prefixNames(ctx.a, text, ctx.pkg_key) });
             continue;
         }
         const r = try compileNested(ctx, app_dir, f.key, f.path, f.src, .none) orelse {
             failed = true;
             continue;
         };
-        try nested.append(ctx.a, .{ .name = roc_name, .text = r.roc });
+        try nested.append(ctx.a, .{ .name = roc_name, .text = if (at == null) r.roc else try jsfxm.prefixNames(ctx.a, r.roc, ctx.pkg_key) });
         try nested.append(ctx.a, .{ .name = try std.mem.concat(ctx.a, u8, &.{ roc_name, ".map" }), .text = r.map });
         try st.boink.put(ctx.a, roc_name, f.path);
     }
@@ -4148,9 +4765,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const name_copy = try ctx.a.dupe(u8, e.name);
         const src = try src_dir.readFileAlloc(io, e.name, ctx.a, .limited(64 << 20));
         var text = try deepenBy(ctx.a, src, prefix);
-        // The local packages with templates of a header (GM1): each into `_pkg/<key>/` of
+        if (at != null) text = @constCast(try jsfxm.prefixNames(ctx.a, text, ctx.pkg_key));
+        // The copied packages of a header (GM1, jsfx.zig): each into `_pkg/<key>/` of
         // this copy, compiled with this build's target, and the header names that copy.
-        for (try templatePackages(ctx, app_dir, src)) |pk| {
+        for (try copiedPackages(ctx, app_dir, src)) |pk| {
             const pk_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, pk.dir });
             const chain: []const []const u8 = if (at) |p| p.chain else &.{st.app_abs};
             for (chain) |c| if (std.mem.eql(u8, c, pk_abs)) {
@@ -4158,9 +4776,10 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 return null;
             };
             if (chain.len > max_pkg_depth) {
-                try ctx.err.print(ctx.a, "boink: local packages with templates nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
+                try ctx.err.print(ctx.a, "boink: local packages with templates or JS effects nest deeper than {d} at {s}\n", .{ max_pkg_depth, pk.path });
                 return null;
             }
+            try pkg_keys.append(ctx.a, pk.key);
             const sub = try std.fs.path.join(ctx.a, &.{ dir, pkg_dir, pk.key });
             const sub_abs = try std.fs.path.resolveAlloc(ctx.a, &.{ st.cwd, sub });
             try cwd.createDirPath(io, sub);
@@ -4181,15 +4800,24 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const in_package = ctx.in_package;
             ctx.in_package = true;
             defer ctx.in_package = in_package;
+            const outer_key = ctx.pkg_key;
+            const outer_copy = ctx.pkg_copy;
+            ctx.pkg_key = if (at == null) pk.key else try std.fmt.allocPrint(ctx.a, "{s}/{s}", .{ outer_key, pk.key });
+            ctx.pkg_copy = if (at == null) try jsfilem.copyDir(ctx.a, own, pk.key) else try std.fmt.allocPrint(ctx.a, "{s}/" ++ pkg_dir ++ "/{s}", .{ outer_copy, pk.key });
+            defer {
+                ctx.pkg_key = outer_key;
+                ctx.pkg_copy = outer_copy;
+            }
             const child = try stageAt(ctx, pk.dir, pk.key, pk_boinks.items, &.{}, null, .{
                 .dir = sub,
-                .entry = std.fs.path.basename(pk.path),
+                .entry = pk.main,
                 .prefix = child_prefix,
                 .chain = try std.mem.concat(ctx.a, []const u8, &.{ chain, &.{pk_abs} }),
             }) orelse return null;
             try pkg_stages.append(ctx.a, child);
-            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ prefix, pk.path });
-            const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
+            // `deepenBy` left a URL as written.
+            const from = try std.fmt.allocPrint(ctx.a, "\"{s}{s}\"", .{ if (stagem.isUrl(pk.path)) "" else prefix, pk.path });
+            const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, pk.main });
             text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
         }
         try copies.append(ctx.a, .{ .name = name_copy, .text = text });
@@ -4240,6 +4868,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, c.name }), text);
         try keep.put(ctx.a, c.name, {});
     }
+    // After the packages, whose templates have stylesheets too.
+    if (at == null and try writeSheetList(ctx, dir)) try keep.put(ctx.a, devm.css_file, {});
     // Remove what an earlier run left (a template or module since deleted).
     var out_dir = try cwd.openDir(io, dir, .{ .iterate = true });
     defer out_dir.close(io);
@@ -4253,8 +4883,44 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-") and !is_record) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
+    try removeOldPackages(ctx, dir, pkg_keys.items);
     st.pkgs = pkg_stages.items;
     return st;
+}
+
+/// Delete the copies in `<dir>/_pkg/` of packages that the headers name no more: the site reads
+/// every copy that is there (jsfx.zig).
+fn removeOldPackages(ctx: *Ctx, dir: []const u8, keys: []const []const u8) !void {
+    var pkg = Io.Dir.cwd().openDir(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, pkg_dir }), .{ .iterate = true }) catch return;
+    defer pkg.close(ctx.io);
+    var old: std.ArrayList([]const u8) = .empty;
+    var it = pkg.iterate();
+    while (try it.next(ctx.io)) |e| {
+        for (keys) |k| {
+            if (std.mem.eql(u8, k, e.name)) break;
+        } else try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
+    }
+    for (old.items) |n| try pkg.deleteTree(ctx.io, n);
+}
+
+/// The JS, TypeScript and CSS files of a copied package into its copy (`dir`), where the site
+/// and esbuild read them inside the app directory (jsfile.zig "the files of the app and of packages").
+fn copyPackageAssets(ctx: *Ctx, package_dir: []const u8, dir: []const u8, keep: *std.StringHashMapUnmanaged(void)) !void {
+    const cwd = Io.Dir.cwd();
+    const files = try importsm.assetsOf(ctx.a, ctx.io, package_dir);
+    for (files) |file| {
+        const source = try std.fs.path.join(ctx.a, &.{ package_dir, file });
+        const copy = try std.fs.path.join(ctx.a, &.{ dir, file });
+        try cwd.createDirPath(ctx.io, std.fs.path.dirname(copy).?);
+        try writeIfChanged(ctx, copy, try cwd.readFileAlloc(ctx.io, source, ctx.a, .limited(16 << 20)));
+        try keep.put(ctx.a, file, {});
+        // `boink dev` sees the files beside `main.roc` without a line.
+        if (importsm.dirOf(file).len > 0) try ctx.watched.append(ctx.a, try bundlem.cat(ctx.a, &.{ "code ", source }));
+    }
+    // Those of an earlier run. `stageAt` removes the old files at the top.
+    for (try importsm.assetsOf(ctx.a, ctx.io, dir)) |file| {
+        if (importsm.dirOf(file).len > 0 and !keep.contains(file)) try cwd.deleteFile(ctx.io, try std.fs.path.join(ctx.a, &.{ dir, file }));
+    }
 }
 
 /// The header record of an `app` or `package` module: the offsets of its `{` and `}`.
@@ -5885,23 +6551,32 @@ test {
     _ = @import("scope.zig");
     _ = @import("sound_tool.zig");
     _ = @import("schema.zig");
+    _ = @import("shortcut.zig");
     _ = @import("dev.zig");
     _ = @import("macapp.zig");
+    _ = @import("pkgbundle.zig");
     _ = @import("flavor.zig");
     _ = @import("held.zig");
     _ = @import("stage.zig");
+    _ = @import("spectest.zig");
+    _ = @import("specrelease.zig");
     _ = @import("static.zig");
     _ = @import("statichtml.zig");
     _ = @import("export.zig");
     _ = rebuild;
     _ = @import("sitemap.zig");
     _ = @import("site.zig");
+    _ = @import("ports.zig");
+    _ = @import("jsfx.zig");
     _ = @import("hosts.zig");
     _ = @import("urlscheme.zig");
     _ = @import("pkgfile.zig");
     _ = npmm;
+    _ = @import("project.zig");
+    _ = @import("appserver.zig");
     _ = sortm;
     _ = @import("macosgpu.zig");
+    _ = grantsm;
     _ = @import("media.zig");
     _ = @import("file_hash.zig");
     _ = limitm;
@@ -5915,6 +6590,8 @@ test {
     _ = @import("migrate.zig");
     _ = @import("retag.zig");
     _ = jsstripm;
+    _ = jsfilem;
+    _ = bundlem;
     _ = keepm;
     _ = @import("typewalk.zig");
     _ = labelsm;

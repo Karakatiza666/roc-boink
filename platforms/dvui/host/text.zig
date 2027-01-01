@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const sheet_mod = @import("text_sheet.zig");
 
 const gpa = std.heap.c_allocator;

@@ -1215,6 +1215,9 @@ resolve = |attrs, texts| {
 							if (v != "") st.out.append(Bare(n)) else st.out
 						} else if k == 14 {
 							st.out.append(Style(n, v))
+						} else if k == 15 {
+							# A media hole (`bind:paused`): state of the player, not markup.
+							st.out
 						} else if n.starts_with(".") {
 							# A value of a custom element (`Js`).
 							name = n.drop_prefix(".")
@@ -1288,6 +1291,9 @@ expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\
 expect View.render(View.el("div", [], [View.el("style", [], [View.text("a > b { content: \"<&>\" }")]), View.el("p", [], [View.text("a > b")])]), {}) == "<div><style>a > b { content: \"<&>\" }</style><p>a &gt; b</p></div>"
 
 expect View.render(View.el("input", [Hole(11, "value", View.str_fn(|m| m)), Hole(13, "checked", View.flag_fn(|_| Bool.True))], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
+
+# A media hole (kind 15, `bind:time`) writes no attribute.
+expect View.render(View.el("video", [Static("src", "a.webm"), Hole(15, "time", View.str_fn(|_| "2"))], []), {}) == "<video src=\"a.webm\"></video>"
 
 # JF1, SSR1 and SSR2: a textarea's value is its escaped text, with one more line feed when it
 # starts with a line break; no `value` attribute. A native host's render (`render_in`) keeps it.

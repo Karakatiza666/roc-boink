@@ -823,9 +823,10 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | Kind | Operation | Arguments | Answer | Waits |
 |---|---|---|---|---|
 | 0 | mode probe | — | status 0 (host); 7 in `Io.scripted` | no |
-| 1 | HTTP request | `num` timeout ms (0 none); `text` `"METHOD URL\nname\tvalue\n..."` (a `boink-` name is a directive, never sent: `boink-max-bytes`, `boink-redirect`, `boink-credentials`, `boink-file`, `boink-init`; core `Http`, F3); `body` | status: the HTTP status, 0 network error (`text` the reason), 1 timeout, 2 canceled, 4 opaque (web: no-cors, a manual redirect); `text` response headers as `name\tvalue` lines, then `boink-url` the final URL; `body` | yes |
+| 1 | HTTP request | `num` timeout ms (0 none); `text` `"METHOD URL\nname\tvalue\n..."` (a `boink-` name is a directive, never sent: `boink-max-bytes`, `boink-redirect`, `boink-credentials`, `boink-file`, `boink-init`; core `Http`, F3). `boink-file` is `ID`, the picked file as the body, or `ID\tSTART\tLEN`, at most `LEN` bytes of it from byte `START` (`Http.file_part_body`; a file that is gone is a network error, 0); `body` | status: the HTTP status, 0 network error (`text` the reason), 1 timeout, 2 canceled, 4 opaque (web: no-cors, a manual redirect); `text` response headers as `name\tvalue` lines, then `boink-url` the final URL; `body` | yes |
 | 2 | sleep | `num` ms | 200, or 2 | yes |
 | 3 | yield | — | 200, or 2 | yes (returns at once with budget) |
+| 4 | random bytes (`io.random_bytes!`) | `num` the count, at most 65536 (a larger count: 6, no body) | 200 `body` the bytes of a secure random source | no |
 | 5 | now | — | `num` ms since the epoch (an I64 as U64) | no |
 | 6 | current URL (`Ctx.current_url!`) | — | 200 `text` path, query and fragment (web); `""` where there is no URL | no |
 | 10 | read a line | — | 200 and `text`, 0 end of input, 2 | yes |
@@ -844,8 +845,8 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 33, 34 | open a watch; its next change | 33: `text` path → `num` id (owned by the innermost scope); 34: `num` id | 34: 200 `text` `c\|m\|r\tNAME`, `o\t` overflow; 3 gone | 34 |
 | 35 | file chooser | `num` 0 open, 1 save, 2 directory; `text` `title\0default\0label\0exts...` | 200 path, 7 dismissed | yes |
 | 36, 37, 38 | data directory; delete; make a directory | `text` path | 200 (36: `text` the directory) | 37, 38 |
-| 40, 41 | clipboard text; set it | 41: `text` | 40: 200 `text`, 7 empty | no |
-| 45, 46 | open in the default app; notify | `text` URL or path; `title\0body` | 200, `num` the program's exit code | yes |
+| 40, 41 | clipboard text; set it (core `Clipboard`) | 41: `text` | 40: 200 `text`, 7 empty; 41: 200. Both: 2 canceled, 3 not on this host (`text` the reason), 5 denied | web yes; others no |
+| 45, 46 | open in the default app; notify | `text` URL or path; `title\0body` | 200, `num` the program's exit code (macOS: 45 only, by NSWorkspace, `num` 0; 6 failed) | yes |
 | 47 | environment variable | `text` name | 200 `text`, 7 not set | no |
 | 50 | run a child to its end (`pf.Process`) | `text` `cwd\0program\0args...`, `body` stdin, `num` max output | 200, `num` exit code \| stdout length << 32, `body` stdout ++ stderr; 8 too large | yes |
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
@@ -863,8 +864,8 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 77 | durable storage (`durable_storage!`): ask the host not to evict the app's storage | | 200, `num` 1 granted, 0 refused; 6 failed | yes (web: `navigator.storage.persist()`) |
 | 78 | exclusive take (`io.exclusive!`): wait for the lock `text` (web: Web Locks named under `storagePrefix`, add-on locks.js; native: a `flock` of `<data dir>/boink-locks/<name>.lock`, polled every 10 ms) | `text` name | 200, `num` the hold; 2 canceled; 6 failed (this task holds the name, no lock file, no add-on) | yes |
 | 79 | exclusive release: end hold `num` (the host ends a hold with its task too) | `num` hold | 200; 4 no such hold | no |
-| 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web); no (macOS: the engine reads on the main thread) |
-| 81 | digest of a picked file (`Ctx.digest_file!`) | `num` the file id; `text` as 16 | 200 `body` the hash; 4, 6 as 80; no size bound (a file is hashed in chunks) | as 80 |
+| 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web; macOS: a file on disk is read on the IO pool) |
+| 81 | digest of a picked file (`Ctx.digest_file!`, `digest_file_range!`) | `num` the file id; `text` `ALG` as 16, or `ALG\tSTART\tLEN` for at most `LEN` bytes from byte `START` | 200 `body` the hash; 4, 6 as 80; no size bound (a file is hashed in chunks) | as 80 |
 | 82 | save (`Ctx.save_file!`, `save_copy!`) | `num` 0 saves `body`, a file id saves a copy of it; `text` the suggested name | 200 `text` where it went (web: always 200 and the name, a download), 7 dismissed, 4 no such file, 6 failed | yes (macOS: the save panel) |
 | 83 | release a picked file (`Ctx.release_file!`) | `num` the file id | 200; 4 no such file | no |
 | 84 | URL of a picked file (`Ctx.file_url!`) | `num` the file id | 200 `text` (web `blob:`, macOS `file://` and the path); 4 | no |
@@ -881,12 +882,49 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 128, 129, 130 | surface of `<canvas data-gpu=NAME>` (`text` NAME); resized (`num` the surface, `text` `W\tH` the size the app knows); frame (`num` the surface) | | 128, 129: 200 `num` the surface, `text` `W\tH` in device pixels; 130: 200 at the next display frame | yes |
 | 131 | texture | `num` WIDTH * 2^32 + HEIGHT; `text` `FORMAT\tUSAGE\tMIPS\tOWNER\tDIMENSION\tLAYERS\tDEPTH\tSAMPLES\tGENERATE` (tags by Roc name, every field present); `body` the levels, slices and tight rows of gpu-worker-design.md 6.4, or empty | 200 `num` the texture; 3 bytes in a depth format, a format and usage pair, a sample count or generated mips that WebGPU core does not give; 8; 9 | yes |
 | 132 to 139 | GPU stage 2 (sampler, target surface, render) and kept free | | 3 in stage 1 | |
-| 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | 140: `text` `NAME\tTIMEOUT_MS\tON_CANCEL`, `body` the input; 141, 142: `num` the job id | 140: 200 `num` the job id; 141: 200 `body` the output, 2 canceled, 7 timeout, 11 lost (`text`); 142: 200. The web never answers 12 (refused) | 140, 142 no; 141 yes |
-| 150, 151 | Worker service open, close (`core.Worker.open!`, `close!`) | 150: `text` `NAME\tMARK` (the mark of 140), `body` the start bytes; 151: `num` the port | 150: 200 `num` the port, 11 lost (`text`: the start failed or crashed, or no such name), 2 canceled; 151: 200 | 150 yes; 151 no |
+| 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | 140: `text` `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK` (`MEMORY_MIB` 0: no limit; the web and Blitz do not read it), `body` the input; 141, 142: `num` the job id | 140: 200 `num` the job id; 141: 200 `body` the output, 2 canceled, 7 timeout, 11 lost (`text`); 142: 200. The web never answers 12 (refused) | 140, 142 no; 141 yes |
+| 240 | platform `Worker.await!` (macOS, iOS, Android) | `num` the job id | 3 done (then `Host.work_take!`), 2 canceled, 7 timeout, 11 lost (`text`), 12 refused | yes |
+| 150, 151 | Worker service open, close (`core.Worker.open!`, `close!`) | 150: `text` as 140 (the hosts read only `NAME` and `MEMORY_MIB`), `body` the start bytes; 151: `num` the port | 150: 200 `num` the port, 11 lost (`text`: the start failed or crashed, or no such name), 2 canceled; 151: 200 | 150 yes; 151 no |
 | 152 | one message to a service and its answer (the test path, `tests/spec/service`) | `num` the port, `body` the message | 200 `body` the answer; 11 lost (`text`, the service crashed); 12 refused (closed or lost) | yes |
 | 153 to 159 | kept for Worker services | | 3 | |
+| 160 | open a capture stream (core `Media.open!`) | `text` `AUDIO\tCAMERA\tDEVICE`: `1` or `0`; `none`, `front`, `back`, `any`; a device id or empty | 200 `num` the stream id, `text` `WIDTH\tHEIGHT` (0 for audio only); 2 canceled; 3 not on this host (`text`); 4 no device; 5 denied; 6 failed (`text`). The stream is owned by the innermost scope: it stops when the task ends | yes |
+| 161 | the next audio level | `num` the stream | 200 `text` the RMS level, 0 to 1, as a decimal (about every 50 ms); 2 canceled; 4 no such stream | yes |
+| 162 | start a recording | `num` the stream; `text` a MIME hint or empty | 200 `num` the recording; 3 the format is not here; 4 no such stream | no |
+| 163 | finish a recording | `num` the recording | 200 `num` a picked-file id, `text` `MIME\tMS\tSIZE`; 4; 6 failed | yes |
+| 164 | close a stream | `num` the stream | 200; 4 | no |
+| 165 | a photo from a stream | `num` the stream; `text` a MIME type (`image/jpeg`) | 200 `num` a picked-file id, `text` `MIME\t0\tSIZE`; 3 an audio stream; 4 | yes |
+| 166 | waveform of a picked file (`Io.restrict` group `files`) | `num` the file id; `text` the bucket count | 200 `body` one byte for each bucket, the peak 0 to 255; 4; 6 not audio | yes |
+| 167 | play a sound | `text` the URL | 200 when it ends; 2 canceled (the sound stops); 6 failed | yes |
+| 168 | permission state (always allowed by `Io.restrict`) | `text` `microphone` or `camera` | 200 `text` `granted`, `denied`, `prompt` or `unknown` | web yes |
+| 169 | devices | none | 200 `body` lines `KIND\tID\tLABEL`, KIND `mic`, `camera`, `speaker` | yes |
+| 170 to 179 | kept for media | | 3 | |
+| 180 to 188 | notification post, cancel, permission; reveal, Quick Look, open a handle; print the window, PDF of an element; announce (design 0010; `Io.restrict` group `desktop`) | | 3 until a host has the service | |
+| 190 to 198 | folder pick, list, open in folder, write in folder, delete or make in folder, remember, recall, forget, make an app file (group `files`) | | 3 until a host has the service | |
+| 200 | the region (core `Region.current!`, always allowed) | `text` `boink:core.Region` | 200 `text` the lines of `Region.of_text` (macOS, web); 3 not on this host | web yes |
+| 210 to 213 | TCP connect, read, write, close (group `net`) | | macOS; 3 on the other hosts | |
+| 220 to 226 | SQLite open, exec, query, next page, begin, end, close (group `files`) | | 3 until a host has the service | |
+| 230 | JS effect call (core `Js.Call.ask!`) | `text` `boink:core.Js\tMODULE.NAME\nJSON`, the input as JSON | 200 `text` the answer JSON (empty reads as `{}`); 2 canceled; 3 not here (`text`); 4 a freed handle (`text`); 5 no module or export; 6 `text` the failure JSON (`fx.fail`); 7 `text` the thrown message; 9 `text` the answer has no JSON form | yes |
+| 231 | free a JS handle (`Js.free!`) | `num` the handle | 200; 4 no such handle | no |
+| 232 | start a JS stream (`Js.Events.listen!`) | `text` as 230 | 200 `num` the listener id, owned by the innermost scope. Errors as 230 | yes (until the JS function returns) |
+| 233 | the next value of a stream (`next!`) | `num` the listener | 200 `text` the value JSON; 2 canceled; 4 no such listener (`text`); 6, 7, 9 as 230; 8 the stream ended | yes |
+| 234 | stop a stream (`stop!`) | `num` the listener | 200; 4 | no |
+| 235 to 239 | kept for JS effects | | 3 | |
 
-GPU kinds 120 to 131 (statuses 2 canceled, 3, 6, 8, 9, 11 device lost) run on the web (`platforms/web/www/gpu.js`, an add-on that `boink build` puts in a site only for a wasm with the kind 120 mark), on the native hosts of `hostlib/gpu` (wgpu-native: Android and macOS) and on Blitz (`platforms/blitz/host/src/gpu_compute.rs`, the device of the window). DVUI and iOS answer 3 for kinds 120 to 131; macOS and Android answer 3 when the app has no GPU library. The web (`render.js`) and Blitz (`host/src/render.rs`) run kinds 132 to 135; every other host answers 3 for them, and every host for 138, 139 and 143 to 149. Kinds 136 and 137 (command lists and limits) and the frame loop of `main.game` run on the web (`game.js`), on Blitz (`host/src/game.rs`) and on the hosts of `hostlib/gpu`. Every host of 0.0.8 has the Worker (kinds 140 to 142). The web runs Worker services (kinds 150 to 152, `jobs.js`: a dedicated worker with one kept instance for each service), and macOS, iOS, Android, DVUI (`hostlib/jobs`) and Blitz (`host/src/jobs/services.rs`) run them on a thread for each service. Blitz and DVUI also send the `Post` records (0x0601) of a frame list to the services and gives their answers in `Frame.Raw.mail`. Kinds 127, 140, 142 and 151 do not wait (web: `NO_WAIT` in host.zig, the plain import `js_io`).
+Kinds 230 to 239 are JS effects (core `Js`, web only). `Io.restrict` passes them only when all six
+groups of `Io.Allow` are true: JS can do anything. The mark `boink:core.Js` in the `text` of 230 and
+232 is what `boink build` looks for. The template subscription `Sub("js", text, decode)` of
+`<boink:listen>` has the same `text` as 232 (`Js.Events.sub_arg`; with arguments that have no JSON
+form, no JSON follows the line break, and the runtime stops the stream with a `t` event). Its events
+are `v\tJSON` a value, `f\tJSON` a failure, `t\tMESSAGE` a throw and `e\t` the end; after `f`, `t` or
+`e` the runtime stops the stream (`Js.Events.read_event`).
+
+Kinds 160 to 179 are in the `desktop` group of `Io.restrict`, but 166 (`files`) and 168 (always).
+Core `Media` sends its mark `boink:core.Media` as the `body` of each media operation; a host ignores
+it, and `boink build` finds it in the wasm. The `loadedmetadata` event of `<audio>` and `<video>`
+gives `DURATION\tWIDTH\tHEIGHT` (`Media.info`). A media operation that a host does not have answers
+3 with a reason; a host never stops the app on one.
+
+GPU kinds 120 to 131 (statuses 2 canceled, 3, 6, 8, 9, 11 device lost) run on the web (`platforms/web/www/gpu.js`, an add-on that `boink build` puts in a site only for a wasm with the kind 120 mark), on the native hosts of `hostlib/gpu` (wgpu-native: Android and macOS) and on Blitz (`platforms/blitz/host/src/gpu_compute.rs`, the device of the window). DVUI and iOS answer 3 for kinds 120 to 131; macOS and Android answer 3 when the app has no GPU library. The web (`render.js`) and Blitz (`host/src/render.rs`) run kinds 132 to 135; every other host answers 3 for them, and every host for 138, 139 and 144 to 149. Kind 143 is the platform Worker of macOS, iOS and Android (it was kind 40, which is the clipboard kind). Kinds 136 and 137 (command lists and limits) and the frame loop of `main.game` run on the web (`game.js`), on Blitz (`host/src/game.rs`) and on the hosts of `hostlib/gpu`. Every host of 0.0.8 has the Worker (kinds 140 to 142). The web runs Worker services (kinds 150 to 152, `jobs.js`: a dedicated worker with one kept instance for each service), and macOS, iOS, Android, DVUI (`hostlib/jobs`) and Blitz (`host/src/jobs/services.rs`) run them on a thread for each service. Blitz and DVUI also send the `Post` records (0x0601) of a frame list to the services and gives their answers in `Frame.Raw.mail`. Kinds 127, 140, 142 and 151 do not wait (web: `NO_WAIT` in host.zig, the plain import `js_io`).
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:

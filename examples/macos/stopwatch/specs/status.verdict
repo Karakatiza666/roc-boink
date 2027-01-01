@@ -1,0 +1,20 @@
+test "Stopwatch: status item and Dock tile"
+ok 1 expect-attr css "status-item" "title" "0:00"
+ok 2 expect-attr css "dock-tile" "badge" ""
+ok 3 expect-attr css "dock-tile" "progress" "idle"
+ok 4 status-item "watch" "Start"
+ok 5 advance 1250
+ok 6 expect-attr css "status-item" "title" "0:01"
+ok 7 expect-attr css "dock-tile" "progress" "determinate 1 60"
+ok 8 click role button "Lap"
+ok 9 expect-attr css "dock-tile" "badge" "1"
+ok 10 close-window
+ok 11 expect-attr role window "Stopwatch" "visible" "false"
+ok 12 expect-running
+ok 13 status-item "watch" "Show Window"
+ok 14 expect-attr role window "Stopwatch" "visible" "true"
+ok 15 status-item "watch" "Stop"
+ok 16 expect-attr css "dock-tile" "progress" "idle"
+ok 17 expect-text css "text" @0 "0:01.25"
+ok 18 expect-law
+passed 18 of 18

@@ -10,7 +10,7 @@ The files of a release keep their names. The URLs in `manifest.json` are `base_u
 
 Every file goes into `dist/VERSION/`, and from there to the release page. A release page has no directories.
 
-**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are twenty-six: sixteen packages, eight platforms and two apps.
+**Bundles.** Each is `NAME-HASH.tar.zst`, a Roc URL bundle. There are twenty-seven: sixteen packages, nine platforms and two apps.
 
 | Bundle | Kind in `manifest.json` | Made by | Row in `urls.txt` |
 |---|---|---|---|
@@ -26,6 +26,7 @@ Every file goes into `dist/VERSION/`, and from there to the release page. A rele
 | `roc-boink-live` | package | `scripts/release.sh`, with `rocco` | yes |
 | `rocco` | package | `scripts/release.sh`, with `ROCCONSTEIN_URLS` (below) | yes |
 | `roc-boink-web` | platform | `scripts/release.sh` | yes |
+| `roc-boink-spec-platform` | platform | `scripts/release-spec.sh`, called by `scripts/release.sh` | yes |
 | `roc-boink-blitz` | platform | `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-plugin-api` | package | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
 | `roc-boink-plugin` | platform | `scripts/release-plugin.sh`, called by `scripts/release-platforms.sh VERSION` | yes |
@@ -54,6 +55,17 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | `boink-VERSION-x86_64-windows.tar.gz` | x86_64 Windows |
 | `boink-VERSION-aarch64-macos.tar.gz` | Apple silicon |
 
+**Spec archives.** The web spec runner of `boink test --host=web`, one archive for each system that runs web specs, and the spec host of each other platform, made by `scripts/release-spec.sh`, which `scripts/release.sh` calls. Each has a row in `manifest.json` (`"kind": "spec"`) and a line in `SHA256SUMS`, and none in `urls.txt`: Roc does not download it, boink does (section "The spec stages").
+
+| Archive | For | System |
+|---|---|---|
+| `boink-spec-web-x86_64-linux.tar.gz` | `--host=web`, and the emit tool of the hosts below | x86_64 Linux |
+| `boink-spec-web-aarch64-macos.tar.gz` | `--host=web` | Apple silicon |
+| `boink-spec-blitz-x86_64-linux.tar.gz` | `--host=blitz` | x86_64 Linux |
+| `boink-spec-dvui-x86_64-linux.tar.gz` | `--host=dvui` | x86_64 Linux |
+| `boink-spec-macos-x86_64-linux.tar.gz` | `--host=macos` on Linux (the Linux test host) | x86_64 Linux |
+| `boink-spec-android-x86_64-linux.tar.gz` | `--host=android` | x86_64 Linux |
+
 **Editor.** The VS Code extension, one file made by `scripts/release-vscode.sh`, which `scripts/release-platforms.sh VERSION` calls. It has a row in `manifest.json` and a line in `SHA256SUMS`, and none in `urls.txt`, because Roc does not fetch an editor extension.
 
 | Asset | Kind in `manifest.json` | Made by |
@@ -68,7 +80,7 @@ With them goes `boink-sound-VERSION-TARGET` (`.exe` on Windows), the encoder for
 | The add-ons of the runtime (`roc-boink-router.js` to `roc-boink-tape.js`) and their other files, for a hand-written page: its mount option `addons` names the add-ons. The scripts are stripped of comments and indentation like the runtime; the bundle `roc-boink-web` holds them in `www/` too, and `boink build` takes them from there for each site. The table below says what loads each | `scripts/release.sh` |
 | `manifest.json`: version, commit, Roc version, base URL, and the name, hash, file, URL, sha256 and size of every bundle, the runtime and the archives | `scripts/release.sh`; the platform and tools steps add their rows |
 | `manifest-macos.json`: the same for the macOS half (core, appkit and the macOS platform) | `scripts/release-macos.sh bundle VERSION` on the Mac; it lands in `dist/macos-VERSION/` and is copied (section 3) |
-| `urls.txt`: one line for each bundle that an app header names, the name then the URL | `scripts/release.sh`; the platform steps add their rows |
+| `urls.txt`: one line for each bundle that an app header names, the name then the URL. Two more rows are not bundles of this release: `basic-webserver` (the pin of `scripts/e2e-deploy.sh`) and `http` (the URL of `examples/ssr/server.roc`), for the server of `boink new --ssr`. The release checks do not serve or fetch them | `scripts/release.sh`; the platform steps add their rows |
 | `SHA256SUMS`: the checksum of every other file | `scripts/release.sh`; each later step makes it again |
 | `header.roc`: the header of a web app, hand-written or with templates (each header file ends with `roc: "<.roc-version>"`; `scripts/release.sh` fails when the compiler is another nightly) | `scripts/release.sh` |
 | `header-blitz.roc`: the header of a Blitz app | `scripts/release-platforms.sh VERSION` |
@@ -120,6 +132,22 @@ An add-on makes the URL of its other files from its own URL: `roc-boink-packs.js
 The macOS platform has no header file: a macOS app takes its URLs from `manifest-macos.json` (section 6). `scripts/release.sh` copies the license files from the repository (`LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/`). A release page has no directories, so each `/` of a path under `licenses/` becomes `-`: `licenses/joy/LICENSE` becomes `licenses-joy-LICENSE`. Every bundle and every archive also holds its own license files, and the extension holds `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` (only the sections of the npm packages that it bundles). Upload them all with the rest.
 
 `roc-boink-web` is the one web platform URL. Its root is the release platform (the release host, the release law), so `roc build app.roc` is the production build. `check/` holds the check platform (the check host, the render law) and `dev/` the dev platform (the dev host, `dev_specs`, and in `dev/www/` the files of the `boink dev` server), each a whole platform directory with its own `main.roc`, `Host.roc`, `Law.roc`, `Task.roc`, `WebSocket.roc` and `targets/wasm32/host.wasm`; the license files are at the root only. `boink check`, `boink build --check` and `boink dev` build an app that names the URL on `check/` or `dev/` with `roc --replace-dep <URL> <roc cache>/<hash>/check/main.roc` (`zig/boink/src/stage.zig`).
+
+### The spec stages
+
+`boink test` of an app on a release URL takes the test-only parts from the same release, beside the app's platform bundle (`zig/boink/src/specrelease.zig`). `scripts/release-spec.sh VERSION OUT_DIR` makes them; `scripts/release.sh` runs it after `SHA256SUMS`, and it makes `SHA256SUMS` again.
+
+| Host | What the release holds | How boink finds it |
+|---|---|---|
+| `native` (the default of a web app) | `roc-boink-spec-platform`: `platforms/spec` with the modules of `packages/spec`, core by its release URL, and the built host `targets/x64glibc/host.o` (`zig build-obj` of `platforms/spec/host/main.zig`) | The row of `urls.txt` beside the web bundle. Roc downloads the bundle; boink links the app with the host (zig) |
+| `web` | `boink-spec-web-SYSTEM.tar.gz`: `bin/web` (`tests/spec/web.roc`), `bin/emit` (`tests/spec/emit.roc`), `www/` (the `test-*.js` scripts of `platforms/web/www`, which the web bundle leaves out), `tests/spec/cdp.mjs`, the license files of basic-cli | The line of `SHA256SUMS` beside the web bundle. boink checks the download against it and unpacks it |
+| `blitz`, `dvui`, `macos`, `android` | `boink-spec-HOST-x86_64-linux.tar.gz`: `platform/`, the platform to build the app on (the tracked modules and license files of `platforms/HOST`, core by its release URL, only the target x64glibc), and the host. `dvui`: `host.o` (`zig build spec-dvui-host`). `macos`: `libhost.a` (`zig build macos-linux`, the Linux test host). `android`: `libhost.a` (`zig build android-linux`). `blitz`: no host file; `platform/targets/x64glibc/` has the spec host of `scripts/blitz.sh spec-host dist` (cargo feature `spec`, with the cargo profile and path remaps of the release host) and its C runtime. The link inputs have no debug info (`scripts/release-normalize.py`) | The line of `SHA256SUMS` beside the platform bundle. boink checks the download and unpacks it, builds the app with `--replace-dep URL <archive>/platform/main.roc`, and links the archive of the app with the host (zig). The emit tool is `bin/emit` of the web archive of the same release |
+
+The host archives are for x86_64 Linux only: boink runs these hosts on x86_64 Linux only. On a Mac, `boink test --host=macos` uses the Swift test host, which only a checkout has (`scripts/macos.sh host test`). An app on a release URL refuses there with a message.
+
+The browser and the Playwright driver are not in the release. `boink test --host=web --install-browser` downloads them from their own sites and checks each file against the SHA-256 pins in boink (`browser_pins` in `zig/boink/src/specrelease.zig`). After a change of `PLAYWRIGHT_VERSION` in `scripts/fetch-tools.sh` or of the Node of `tools/node`, change the pins: the URL and the SHA-256 of the Node archive (`SHASUMS256.txt` of nodejs.org), of the playwright-core tarball of npm, and of the chromium-headless-shell zip of each system (`browsers.json` of playwright-core gives the revision and the Chrome version).
+
+A local stage build of these assets only: make a release directory with `urls.txt` (a `roc-boink-core` row) and `manifest.json` in `.tmp`, then run `SPEC_SYSTEMS=x86_64-linux scripts/release-spec.sh VERSION DIR`. `SPEC_HOSTS` limits the host archives (default `dvui macos android blitz`; empty for none). The blitz host needs cargo and takes long. `tests/boink/test_release_spec/run.sh` does this with `SPEC_HOSTS=dvui`, and runs `boink test` of the web and DVUI templates on it from a local server.
 
 ## rocconstein and roc-boink
 
@@ -204,7 +232,7 @@ The default `base_url` is `https://github.com/Karakatiza666/roc-boink/releases/d
 
 The script needs `python3` and the pinned `roc` (`tools/roc/roc`, or ROC). It stops when `scripts/licenses-check.py` finds that the license files do not agree with the tree. The steps of this page need Node.js and npm only for the VS Code extension (section 3). The browser checks of CI (`scripts/release-apps.sh`, Playwright) and the Brotli sizes of `scripts/perf-record.sh` use Node.js too.
 
-At its end the script checks the release as an app sees it. It uses an empty home and Roc cache, fills the cache from a local server of the new directory, then runs `roc deps` and `roc check` on apps that name the release URLs. Then `scripts/release-stages.sh` builds two apps that name `roc-boink-web` by its release URL (`tests/release/apps/spa`, hand-written, and `examples/todomvc`, with templates) with only `roc` and `boink` on `PATH` and a new home: release with plain `roc build`, check with `boink build --check`, and dev with the build line of `boink dev`. A release build must have the size and the sections of the build of the same app on the platform's path in the tree (data, imports, exports, memory, globals and custom sections byte-equal), and the size of its `perf/sizes.tsv` record. A check or dev build must equal the same build with the replacement given by hand (`--replace-dep <URL> <cache>/<hash>/check/main.roc`, or `dev/`), differ from the release build, and export `debug_on` (check) or `dev_specs` (dev of a template app). The site stage runs `boink build` with no `--output` on both apps and lists `dist/`: `index.html`, `404.html`, the host files and `_boink/` with `boot.js` and the runtime, the add-ons (`router`, `pointer`, `stream`) and the wasm under hashed names. Each hashed name must be the first 8 hex digits of the SHA-256 of the release asset it comes from (`roc-boink-runtime.js`, `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`) or of the release wasm of the same app, and no file of the site may be boink's own bookkeeping (the manifest is in `.boink/`). Last, spa names the bundle by the local server's URL in a second new home, and `boink build --check` must download it (`roc deps`). Then `boink dev` runs on todomvc named by the release URL, on a free port: its server must be `dev/www/dev.mjs` of the bundle in roc's cache, the page must load the bundle's dev client, and the page's wasm must export `dev_specs`. `WORK/stages.tsv` has one row per check.
+At its end the script checks the release as an app sees it. It uses an empty home and Roc cache, fills the cache from a local server of the new directory, then runs `roc deps` and `roc check` on apps that name the release URLs. Then `scripts/release-stages.sh` builds two apps that name `roc-boink-web` by its release URL (`tests/release/apps/spa`, hand-written, and `examples/todomvc`, with templates) with only `roc` and `boink` on `PATH` and a new home: release with plain `roc build`, check with `boink build --check`, and dev with the build line of `boink dev`. A release build must have the size and the sections of the build of the same app on the platform's path in the tree (data, imports, exports, memory, globals and custom sections byte-equal), and the size of its `perf/sizes.tsv` record. A check or dev build must equal the same build with the replacement given by hand (`--replace-dep <URL> <cache>/<hash>/check/main.roc`, or `dev/`), differ from the release build, and export `debug_on` (check) or `dev_specs` (dev of a template app). The site stage runs `boink build` with no `--output` on both apps and lists `dist/`: `index.html`, `404.html`, the host files and `_boink/` with `boot.js` and the runtime, the add-ons (`router`, `pointer`, `stream`) and the wasm under hashed names. Each hashed name must be the first 8 hex digits of the SHA-256 of the release asset it comes from (`roc-boink-runtime.js`, `roc-boink-router.js`, `roc-boink-pointer.js`, `roc-boink-stream.js`) or of the release wasm of the same app, and no file of the site may be boink's own bookkeeping (the manifest is in `.boink/`). Last, spa names the bundle by the local server's URL in a second new home, and `boink build --check` must download it (`roc deps`). Then `boink dev` runs on todomvc named by the release URL, on a free port: its server must be `dev/www/dev.mjs` of the bundle in roc's cache, the page must load the bundle's dev client, and the page's wasm must export `dev_specs`. Then the spec stages: `boink test` of the web template (`templates/new/web`, with `specs/counter.scm`) whose header names `roc-boink-web` by the local server's URL, so that boink downloads `urls.txt`, `SHA256SUMS` and the spec archive from beside the bundle. Plain `boink test` (the native host) must pass on `roc-boink-spec-platform`, which Roc downloads. `boink test --host=web` runs when `BOINK_SPEC_BROWSER_DIR` and `BOINK_SPEC_DRIVER_DIR` name a browser and a driver (for example `tools/ms-playwright` and `tools/playwright/node_modules/.bin` of the checkout); else its row is only reported. `STAGES=spec` (or `STAGES=web`) runs only those checks. `WORK/stages.tsv` has one row per check.
 
 The production wasm from the URL equals the build in the repository in size and content, but its function order can differ: roc orders the functions of a package by the text of its URL or path.
 
@@ -241,15 +269,17 @@ The convention, for a tool that makes apps (for example Talon). Each rule is bin
 
 | Rule | Meaning |
 |---|---|
-| 1. Placeholders only in the header | A placeholder `{{KEY}}` is only the whole string of a `src/app.roc` header entry, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`src/lib/components/Counter.boink` and others) and no other part of `src/app.roc` has a placeholder. The header stays Roc that parses. |
+| 1. Placeholders only in a header | A placeholder `{{KEY}}` is only the whole string of an entry of the app header of `src/app.roc`, `src/server.roc` or `src/Build.roc`, for example `pf: platform "{{roc-boink-web}}"` or `core: "{{roc-boink-core}}"`. No other file (`src/lib/components/Counter.boink` and others) and no other part of these files has a placeholder. The header stays Roc that parses. |
 | 2. No `roc:` entry | No template header has a `roc:` entry. The tool that makes the app writes the Roc pin itself (`boink new` adds `roc: "<.roc-version>"` as the last header entry). |
-| 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. |
+| 3. KEY is the asset name | KEY is the asset file name without `-<hash>.tar.zst`: `roc-boink-web-<hash>.tar.zst` gives `{{roc-boink-web}}`. It is the first column of `urls.txt`, or `name` in `manifest-macos.json`. The two rows of packages from roc-lang (`basic-webserver`, `http`) are the exception: their URL is a release of roc-lang. |
 | 4. The same release | A placeholder is the URL of a bundle of the same release as the template. An unknown KEY is an error: a tool must not write a file with a placeholder left in it. |
 | 5. No filled URLs | No template file has a URL (`https://`) or an asset name (`-<hash>.tar.zst`), so the bundle hash does not depend on the hashes of the other bundles. |
 
 The app is the template with each placeholder replaced, and nothing else.
 
-A template has its app in `src/`: the app file is `src/app.roc`, with `src/routes/` and `src/lib/` (`components/`, `functions/`, `types/`, `services/`) beside it, and `.gitignore` at the top. A tool copies every file, the `.gitkeep` files too: they keep the empty directories in the project's git repository.
+A template has its app in `src/`: the app file is `src/app.roc`, with `src/routes/` and `src/lib/` (`components/`, `functions/`, `types/`, `services/`) beside it, its specs in `src/specs/`, and `.gitignore` at the top. A tool copies every file, the `.gitkeep` files too: they keep the empty directories in the project's git repository.
+
+The template `web-ssr` (`boink new --ssr`) is in no platform bundle: it needs `src/server.roc` and `src/Build.roc` too.
 
 `boink new` is the reference consumer. It embeds `templates/new/` at build time, downloads `urls.txt` (or `manifest-macos.json`) of its own version from the release, and fills the placeholders.
 
@@ -278,6 +308,7 @@ Each bundle has `package.toml` at its root, next to `main.roc`. The Talon regist
 | `roc-boink-dvui` | `packages/dvui/package.toml` |
 | `roc-boink-mobile` | `packages/mobile/package.toml` |
 | `roc-boink-web` | `platforms/web/package.toml` |
+| `roc-boink-spec-platform` | `platforms/spec/package.toml` |
 | `roc-boink-blitz` | `platforms/blitz/package.toml` |
 | `roc-boink-macos` | `platforms/macos/package.toml` |
 | `roc-boink-plugin` | `platforms/plugin/package.toml` |

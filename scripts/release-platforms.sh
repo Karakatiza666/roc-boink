@@ -137,38 +137,6 @@ tools_steps() { local t; for t in $TOOLS_TARGETS; do echo "scripts/release-tools
 
 die() { echo "release-platforms: $*" >&2; exit 1; }
 
-# keep_targets MAIN TARGET...: the `targets` section of MAIN with only these targets (each
-# `\t\tNAME: {` ... `\t\t},` block of another target goes, with the comment lines just above it).
-keep_targets() {
-	python3 -I - "$@" <<'PY'
-import re, sys
-path, keep = sys.argv[1], sys.argv[2:]
-lines = open(path).read().split("\n")
-out, i, section, seen = [], 0, False, []
-while i < len(lines):
-    l = lines[i]
-    if l.startswith("\ttargets: {"):
-        section = True
-    elif section and l == "\t}":
-        section = False
-    m = re.match(r"^\t\t([a-z0-9]+): \{$", l) if section else None
-    if m:
-        if m.group(1) not in keep:
-            while out and out[-1].startswith("\t\t#"):
-                out.pop()
-            while not lines[i].startswith("\t\t},"):
-                i += 1
-            i += 1
-            continue
-        seen.append(m.group(1))
-    out.append(l)
-    i += 1
-if sorted(seen) != sorted(keep):
-    sys.exit(f"{path}: the targets section has {seen}, not all of {keep}")
-open(path, "w").write("\n".join(out))
-PY
-}
-
 # target_inputs MAIN TARGET: the files of TARGET's `inputs` in MAIN, one a line (not `app`).
 target_inputs() {
 	python3 -I - "$1" "$2" <<'PY'
@@ -783,7 +751,10 @@ serve)
 	serve_pid=
 	trap '[ -z "$serve_pid" ] || kill "$serve_pid" 2> /dev/null || true; rm -rf "$w"' EXIT
 	serve_dir "$rel" "$w"
-	while read -r name url; do echo "$name http://127.0.0.1:$serve_port/${url##*/}"; done < "$rel/urls.txt"
+	while read -r name url; do
+		[[ " $THIRD_PARTY " == *" $name "* ]] || url=http://127.0.0.1:$serve_port/${url##*/}
+		echo "$name $url"
+	done < "$rel/urls.txt"
 	wait "$serve_pid"
 	;;
 [0-9]*.[0-9]*.[0-9]*)

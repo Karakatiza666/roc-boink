@@ -1156,7 +1156,8 @@ pub fn Engine(comptime H: type) type {
         }
         inline fn holeSite(h: *const Hole) Site {
             if (!COUNTERS) return {};
-            return site(@fromBackingInt(@intCast(h.kind)), h.deps);
+            // A media hole counts as a property (CallKind has no media).
+            return site(if (h.kind == compile.HOLE_MEDIA) .prop else @fromBackingInt(@intCast(h.kind)), h.deps);
         }
         const NO_SITE: Site = if (COUNTERS) .{ .kind = .none, .deps = 0 } else {};
 

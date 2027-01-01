@@ -50,7 +50,9 @@ platform ""
 
 import plugin.BoinkPlugin exposing [Batch, Diag, Emitted, Env, Input, Op, Opt, Output, Started, Tool, Use]
 import plugin.Build
+import plugin.MacBundle
 import plugin.Npm
+import plugin.Server
 import plugin.Web
 import Host
 
@@ -81,7 +83,7 @@ JoinRequest : { plugin : Str, facts : List({ name : Str, facts : Str }) }
 ## The requests that not every version of this platform knows. The reply to `configure` lists
 ## them, and boink sends no such request that is not in the list.
 ops : List(Str)
-ops = ["npm"]
+ops = ["npm", "server", "apps", "macos"]
 
 ## A plugin as the reply to `configure` lists it. An `Exe` entry also has its file, its
 ## pinned `sha256` and its options as a JSON object (text); boink runs it itself.
@@ -147,6 +149,9 @@ main_for_host! = |_version| {
 				Ok({ op: "join" }) => write!(join($started, line))
 				Ok({ op: "web" }) => Host.write_line!(web_reply(build.web))
 				Ok({ op: "npm" }) => Host.write_line!(npm_reply(build.npm))
+				Ok({ op: "server" }) => Host.write_line!(server_reply(build.server))
+				Ok({ op: "apps" }) => Host.write_line!(apps_reply(build.apps))
+				Ok({ op: "macos" }) => Host.write_line!(macos_reply(build.macos))
 				Ok({ op: "finish" }) => {
 					Host.write_line!(Encoding.Json.to_str({ ok: Bool.True }))
 					$done = Bool.True
@@ -188,6 +193,31 @@ npm_reply = |n| {
 
 expect npm_reply(Pnpm([{ name: "uplot", version: "1.6.32" }])) == "{\"list\":[{\"name\":\"uplot\",\"version\":\"1.6.32\"}],\"ok\":true,\"tool\":\"pnpm\"}"
 expect npm_reply(None) == "{\"list\":[],\"ok\":true,\"tool\":\"\"}"
+
+## The reply line of `server`: the server program of the app's `Build.roc` (`Server`).
+server_reply : Server -> Str
+server_reply = |s| {
+	p = s.parts()
+	Encoding.Json.to_str({ ok: Bool.True, file: p.file, all: p.all, paths: p.paths, env: p.env, output: p.output })
+}
+
+expect server_reply(Server.roc("s.roc").env([("A", "1")])) == "{\"all\":true,\"env\":[{\"name\":\"A\",\"value\":\"1\"}],\"file\":\"s.roc\",\"ok\":true,\"output\":\"build/server\",\"paths\":[]}"
+expect server_reply(Server.none) == "{\"all\":true,\"env\":[],\"file\":\"\",\"ok\":true,\"output\":\"\",\"paths\":[]}"
+
+## The reply line of `apps`: the app files of a project (`apps` of `Build`).
+apps_reply : List(Str) -> Str
+apps_reply = |apps| Encoding.Json.to_str({ ok: Bool.True, apps })
+
+expect apps_reply(["a/app.roc"]) == "{\"apps\":[\"a/app.roc\"],\"ok\":true}"
+
+## The reply line of `macos`: the `.app` data of the app's `Build.roc` (`MacBundle`).
+macos_reply : MacBundle -> Str
+macos_reply = |m| {
+	p = m.parts()
+	Encoding.Json.to_str({ ok: Bool.True, texts: p.texts, documents: p.documents, plain_http: p.plain_http, dock_icon: p.dock_icon, sandboxed: p.sandboxed, entitlements: p.entitlements })
+}
+
+expect macos_reply(MacBundle.none.name("A")) == "{\"dock_icon\":true,\"documents\":[],\"entitlements\":[],\"ok\":true,\"plain_http\":[],\"sandboxed\":false,\"texts\":[{\"key\":\"name\",\"value\":\"A\"}]}"
 
 ## `configure` of every plugin of the list, in order: the reply, and the started plugins.
 ## The first plugin whose `configure` fails stops it.

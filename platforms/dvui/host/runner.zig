@@ -24,7 +24,7 @@ const sys = os.sys;
 const roc = @import("roc.zig");
 const script = @import("script.zig");
 const tasks = @import("tasks.zig");
-const jobs = @import("jobs.zig");
+const jobs = @import("hostio").pool;
 
 const gpa = std.heap.c_allocator;
 

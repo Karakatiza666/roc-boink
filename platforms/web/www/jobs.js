@@ -3,12 +3,14 @@
 // `await options.addons.jobs()`, at the first job, then `jobs(files, prefix, root, module, signal)`
 // (`module` the app's compiled wasm, `signal` aborts when the app's instance ends). The handler
 // takes `(k, id, text, body, task)`, and for the wait `(k, id, text, body, task, ac)`:
-//   140  submit: `text` "NAME\tTIMEOUT_MS\tON_CANCEL" (1: Finish), `body` the input. The job
-//        belongs to the task: its end (also a cancel) cancels the job.
+//   140  submit: `text` "NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tON_QUIT\tMARK" (1: Finish;
+//        MEMORY_MIB and ON_QUIT are not read here), `body` the input. The job belongs to the task: its end (also a
+//        cancel) cancels the job.
 //   141  wait: [200, '', output], [2] canceled, [7] timed out, [11, why] lost, [3, why] no workers.
 //   142  cancel: a queued job never starts; a running one is stopped (`terminate`), or with Finish
 //        runs on and its answer is dropped.
-//   150  open a service: `text` "NAME\tMARK", `body` the start bytes. [200, '', -, port], [11, why]
+//   150  open a service: `text` as 140 (only NAME is read), `body` the start bytes.
+//        [200, '', -, port], [11, why]
 //        when its start fails or crashes. A service is not the task's: it lives until 151 or the
 //        end of the app's instance.
 //   151  close: the worker of the port is terminated; its waiting messages get [12].

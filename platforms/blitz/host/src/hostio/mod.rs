@@ -11,7 +11,8 @@
 //!   `stdio`: kinds 10 and 11 (a stdin reader thread, a stdout and stderr writer
 //!   thread); `desktop`: the clipboard (kinds 40 and 41, and Blitz's copy and paste),
 //!   the file chooser (35), open and notify (45, 46), whose tools are children on their own
-//!   (`detached`).
+//!   (`detached`); `notify`: core `Notify` (kinds 180 to 182), the posts that wait for
+//!   their time.
 //! - `Cancel`: the handle of one operation in flight. The task that waits for it cancels
 //!   it when its wait is canceled (or the task ends): the flag is set and the hook runs
 //!   (shut a socket down, kill a child's process group), so a blocked thread returns.
@@ -29,6 +30,7 @@ pub mod http;
 pub mod jar;
 #[cfg(test)]
 mod net_tests;
+pub mod notify;
 pub mod os;
 pub mod pool;
 #[cfg(unix)]

@@ -16,6 +16,8 @@ pub const boink_gpu = true;
 pub const boink_frames = true;
 /// The shared root exports the test entries.
 pub const boink_test_entries = true;
+/// No microphone or camera, as on Android: kinds 160 to 179 answer 3 (svc_media.zig).
+pub const boink_no_media = true;
 /// Zig panics go to `boink_host_fatal`, as in the library.
 pub const panic = android.panic;
 

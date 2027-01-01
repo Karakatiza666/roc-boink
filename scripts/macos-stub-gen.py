@@ -54,9 +54,16 @@ ROOTS = [
     ("libswiftObjectiveC.tbd", "usr/lib/swift/libswiftObjectiveC.tbd"),
     ("CoreFoundation.tbd", "System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd"),
     ("CoreGraphics.tbd", "System/Library/Frameworks/CoreGraphics.framework/CoreGraphics.tbd"),
+    ("CoreText.tbd", "System/Library/Frameworks/CoreText.framework/CoreText.tbd"),
     ("Foundation.tbd", "System/Library/Frameworks/Foundation.framework/Foundation.tbd"),
     ("QuartzCore.tbd", "System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd"),
     ("AppKit.tbd", "System/Library/Frameworks/AppKit.framework/AppKit.tbd"),
+    ("UserNotifications.tbd", "System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd"),
+    # Quick Look: QLPreviewPanel is of QuickLookUI, which Quartz re-exports.
+    ("Quartz.tbd", "System/Library/Frameworks/Quartz.framework/Quartz.tbd"),
+    ("CoreMedia.tbd", "System/Library/Frameworks/CoreMedia.framework/CoreMedia.tbd"),
+    # Media: AVAudioFile and AVAudioPCMBuffer are of AVFAudio, which AVFoundation re-exports.
+    ("AVFoundation.tbd", "System/Library/Frameworks/AVFoundation.framework/AVFoundation.tbd"),
 ]
 TARGETS = {"arm64-macos", "arm64e-macos"}
 # Names a generated libSystem.tbd always has: the link needs them though no object references them

@@ -386,6 +386,8 @@ struct State {
     /// The timers of delayed awaits (RT14): the pending block and its time on the
     /// scheduler's clock (ns; 0 before the scheduler runs).
     delays: Vec<(u64, u64)>,
+    /// The `Notify` posts that wait for their time, on the same clock.
+    notifications: hostio::notify::Schedule,
 }
 
 struct Global(UnsafeCell<Option<State>>);
@@ -453,6 +455,7 @@ impl State {
             sim_watches: Vec::new(),
             sim_spawns: Vec::new(),
             delays: Vec::new(),
+            notifications: Default::default(),
         }
     }
 }
@@ -779,7 +782,7 @@ pub fn wait_bound() -> Option<u64> {
     if ts().queue.as_ref().is_some_and(|q| q.has_items()) || view::task_starts_pending() {
         return Some(0);
     }
-    [sched::next_deadline(), next_delay(), crate::jobs::next_deadline()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
+    [sched::next_deadline(), next_delay(), ts().notifications.next(), crate::jobs::next_deadline()].into_iter().flatten().min().map(|d| d.saturating_sub(sched::now()))
 }
 
 /// One loop turn of the real host: start mounted task nodes, wait at most `max_ns` for
@@ -799,6 +802,7 @@ pub fn real_turn(max_ns: u64) {
     drain();
     crate::jobs::expire(sched::now());
     fire_delays(sched::now());
+    fire_notifications(sched::now());
     sched::turn();
     ts().turn_no += 1;
     crate::gpu_compute::end_turn();
@@ -1203,6 +1207,7 @@ pub fn deinit() {
         roc::decref_fn(f);
     }
     s.delays.clear();
+    s.notifications.clear();
     if mode() == Mode::Record {
         return;
     }
@@ -1254,7 +1259,8 @@ fn advance(by: u64) {
     loop {
         let d_delay = next_delay();
         let d_job = crate::jobs::next_deadline();
-        let Some(d) = [sched::next_deadline(), d_delay, d_job].into_iter().flatten().min() else { break };
+        let d_notify = ts().notifications.next();
+        let Some(d) = [sched::next_deadline(), d_delay, d_job, d_notify].into_iter().flatten().min() else { break };
         if d > target {
             break;
         }
@@ -1265,6 +1271,9 @@ fn advance(by: u64) {
         }
         if d_job == Some(d) {
             crate::jobs::expire(d);
+        }
+        if d_notify == Some(d) {
+            fire_notifications(d);
         }
         settle();
     }
@@ -2010,6 +2019,23 @@ fn digest(alg: &str, bytes: &[u8]) -> Answer {
     answer(200, out.len() as u64, b"", &out)
 }
 
+/// The largest count of kind 4.
+const RANDOM_MAX: u64 = 65536;
+
+/// Kind 4 (`Io.random_bytes!`): `num` bytes of the operating system's random source, real ones
+/// in the simulation too.
+fn random_bytes(num: u64) -> hostio::files::Answer {
+    let failed = |why: &str| (6, 0, why.into(), Vec::new());
+    if num > RANDOM_MAX {
+        return failed("more than 65536 random bytes");
+    }
+    let mut out = vec![0; num as usize];
+    match getrandom::fill(&mut out) {
+        Ok(()) => (200, num, Vec::new(), out),
+        Err(_) => failed("no random source"),
+    }
+}
+
 /// Kinds 70 to 77, 83 and 84 (`store.rs`). A read answers at once. A write (71, 72, 75, 76)
 /// of the local area on the real host answers when its file is written (the task waits for
 /// the turn's flush: 200, 8 for a full disk or quota, 6 for any other failure); elsewhere
@@ -2339,6 +2365,9 @@ fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");
     }
     match kind {
+        4 => return file_answer(random_bytes(num)),
+        // Core `Media` (kinds 160 to 179): Blitz has no microphone, camera or sound.
+        160..=179 => return answer(3, 0, b"media: not on Blitz", b""),
         5 => return answer(200, if m == Mode::Real { wall_ms() } else { vms() }, b"", b""),
         16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
@@ -2363,13 +2392,13 @@ fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
         }
         // A kind that runs in a task has no business off one; any other kind is unknown, which
         // an answer says (3), as the DVUI host does.
-        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56 | 105..=109) {
+        if matches!(kind, 1 | 2 | 3 | 10 | 12 | 13 | 14 | 15 | 17 | 30..=41 | 45 | 46 | 50..=56 | 105..=109 | 180..=182) {
             guard::fatal("Host.call!: this kind runs in a task");
         }
         note(format!("kind {kind}: unknown off a task"));
         return answer(3, 0, b"unknown host operation", b"");
     };
-    if matches!(kind, 1 | 2 | 10 | 13) {
+    if matches!(kind, 1 | 2 | 10 | 13 | 180) {
         inf(i).busy_turns = 0;
     }
     let serial = inf(i).serial;
@@ -2487,6 +2516,7 @@ fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
             res_call(i, kind, num, a)
         }
         80..=82 => picked_call(i, kind, num, a),
+        180..=182 => notify_call(i, kind, a),
         105..=109 => xfer_call(i, kind, num, a),
         140..=142 => job_call(i, kind, num, a),
         120..=138 => gpu_call(i, kind, num, a),
@@ -2499,9 +2529,12 @@ fn host_call(kind: u32, num: u64, a: &mut Args) -> Answer {
         149 => text_call(i, num, a),
         // The free kinds.
         139 | 148 => answer(3, 0, b"not on blitz", b""),
+        // Core `Print`.
+        186 | 187 => answer(3, 0, b"print: not on Blitz", b""),
         _ => {
+            // A kind with no service here answers 3 (`NotHere`), never 0.
             note(format!("t{serial} kind {kind}: unknown"));
-            answer(0, 0, b"unknown host operation", b"")
+            answer(3, 0, b"not on blitz", b"")
         }
     }
 }
@@ -3283,7 +3316,7 @@ pub fn ws_call(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
             }
             answer(200, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3381,7 +3414,7 @@ fn ws_call_real(kind: u32, conn: u64, num: u64, a: &mut Args) -> Answer {
         25 => res_answer(hostio::ws::close(conn, u16::try_from(num).unwrap_or(0), &a.body())),
         26 | 27 => res_answer(hostio::ws::ping(conn, kind == 27, a.body())),
         28 => res_answer(hostio::ws::buffered(conn)),
-        _ => answer(0, 0, b"unknown WebSocket operation", b""),
+        _ => answer(3, 0, b"unknown WebSocket operation", b""),
     }
 }
 
@@ -3657,6 +3690,64 @@ fn xfer_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     }
 }
 
+/// Core `Notify` (kinds 180 post, 181 cancel: only a waiting post can go, 182 permission: a
+/// desktop notification needs none).
+fn notify_call(i: *mut Info, kind: u32, a: &mut Args) -> Answer {
+    let serial = inf(i).serial;
+    let text = a.text();
+    a.release();
+    if inf(i).canceled {
+        sched::begin_wait();
+        return wait_status(false);
+    }
+    if kind == 181 {
+        ts().notifications.remove(&text);
+        return answer(200, 0, b"", b"");
+    }
+    let real = mode() == Mode::Real;
+    // The simulation shows nothing, so it has notifications on every system.
+    if cfg!(windows) && real {
+        return answer(3, 0, b"desktop notifications are not supported on Windows", b"");
+    }
+    if kind == 182 {
+        return answer(200, 0, b"", b"");
+    }
+    let Some(post) = hostio::notify::parse(&text) else {
+        return answer(6, 0, b"a notification post is malformed", b"");
+    };
+    if post.has_actions {
+        return answer(3, 0, b"actions", b"");
+    }
+    let now_ms = if real { wall_ms() } else { vms() } as i64;
+    if post.at_ms > now_ms {
+        let wait_ns = ((post.at_ms - now_ms) as u64).saturating_mul(MS);
+        ts().notifications.put(&post, (sched::st().clock)().saturating_add(wait_ns));
+        return answer(200, 0, b"", b"");
+    }
+    ts().notifications.remove(post.id);
+    let shown = format!("{}\0{}", post.title, post.body);
+    if !real {
+        note(format!("t{serial} notify {shown}"));
+        return answer(200, 0, b"", b"");
+    }
+    match io_wait(i, |w| hostio::desktop::launch(w, true, &shown)) {
+        Some(c) if c.status == 200 && c.num != 0 => answer(6, 0, b"the notification program failed", b""),
+        done => done_answer(done),
+    }
+}
+
+/// Show the waiting `Notify` posts due at clock time `now`, in time order.
+fn fire_notifications(now: u64) {
+    loop {
+        let Some(w) = ts().notifications.take_due(now) else { return };
+        if mode() == Mode::Real {
+            hostio::desktop::notify_unwaited(&w.title, &w.body);
+        } else {
+            note(format!("notify {}\0{}", w.title, w.body));
+        }
+    }
+}
+
 /// Files, processes and the desktop on the real host (`hostio`).
 fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
     let serial = inf(i).serial;
@@ -3783,7 +3874,7 @@ fn real_res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
             };
             answer(if ok { 200 } else { 3 }, 0, b"", b"")
         }
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 
@@ -3819,7 +3910,7 @@ fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
         51 => spawn_call(i, a),
         52 | 55 => proc_wait(i, kind, num, a),
         53 | 54 | 56 => proc_ctl(i, kind, num),
-        _ => answer(0, 0, b"unknown host operation", b""),
+        _ => answer(3, 0, b"not on blitz", b""),
     }
 }
 
@@ -4198,4 +4289,19 @@ fn res_command(w: &[String]) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_bytes_have_the_asked_length_up_to_65536() {
+        for n in [0, 1, 32, 65536] {
+            let (status, _, _, bytes) = random_bytes(n);
+            assert_eq!((status, bytes.len()), (200, n as usize));
+        }
+        assert_ne!(random_bytes(32).3, random_bytes(32).3);
+        assert_eq!(random_bytes(65537).0, 6);
+    }
 }

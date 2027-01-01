@@ -1,0 +1,10 @@
+# tests/macos/window_stray on the Linux test host (zig build macos-linux-test, MS-W2): two
+# windows; Close unmounts one, and the key window is the other one. The app ends when the last
+# window goes (`windows: the app ends`).
+start
+windows
+dump
+click button "Close 2"
+windows
+click button "Close 1"
+dump

@@ -28,13 +28,31 @@ import BoinkEngine
 /// sight where it is when rows come in above it (scroll anchoring), and tells the app's
 /// range handler the rows in sight. It asks once the run loop is idle after the visible
 /// rows or the row count changed (A5).
-final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
+///
+/// A list with `column` children is a table (MC-S18, Tables.swift): `columns` holds its
+/// NSTableColumns, and the table asks for one cell per column of a row, which holds the row's
+/// child at the column's place. The row's own view (a stack) is then not shown: its children's
+/// views are in the cells.
+///
+/// The selection (MC-S19): `selection` on the list says how many rows the user may select, and
+/// `selected` on a row whether it shows as selected; the app owns it, and the list writes the
+/// table's selection only where a row's `selected` differs from it. A user change sends `select`
+/// to the row the table names (`selectedRow`) and `selectionchange` to the list with the places
+/// of all selected rows, from 0 (`places(ofRows:)`). A double click or Return sends `activate`
+/// to the rows (`activate(rows:)`). With `reorder` on the list the user drags rows to another
+/// place (MC-S20, Tables.swift). An outline (MC-S21, Outline.swift) and tiles (MC-S22,
+/// Tiles.swift) take the same model: the words of `selection`, `selected` and the events, with
+/// their own view's row indices.
+final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate, RowCells {
     static let bulkLimit = 64
-    let table = NSTableView()
+    let table = ListTable()
     unowned let host: Host
     /// The rows the list holds: every row, or a lazy list's mounted rows.
     private(set) var rows: [Node] = []
-    private var cells: [ObjectIdentifier: (row: Node, cell: NSTableCellView)] = [:]
+    /// The columns of a table; nil for a list of one column, which has no header.
+    private(set) var columns: TableColumns?
+    /// The cells the table has of each row, by row.
+    private var cells: [ObjectIdentifier: HeldCells] = [:]
 
     /// Keep only the cells of rows `owner` still holds. A loop, not
     /// `cells.filter`: Swift 6.3 specializes Dictionary's rethrowing
@@ -89,7 +107,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// The row count the table was last told.
     private var shownTotal = 0
     /// The list element, which hears the `scroll` event.
-    private weak var owner: Node?
+    private(set) weak var owner: Node?
     /// The report last sent, so the same one is not sent again.
     private var reportQueued = false
     /// A row the user selected outside the mounted ones: selected for the
@@ -108,19 +126,27 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// The row that holds the focus (`focusin` sent, no `focusout` yet).
     private weak var focused: Node?
     private var focusWatch: NSKeyValueObservation?
+    /// How many rows the user may select (`selection`): `none`, `single` or `multiple`.
+    private var selectionMode = "single"
+    /// A row of the list has had a `selected`: each `finish` shows the app's selection.
+    var usesSelected = false
+    /// The table row of the last click without Shift: where a Shift click's range starts.
+    private var anchorRow: Int?
+    /// The rows of the drag in progress (MC-S20), each with the node it showed when the drag
+    /// began (nil: a placeholder).
+    var dragged: [(row: Int, node: Node?)] = []
 
     init(host: Host) {
         self.host = host
         super.init(frame: .zero)
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
-        column.resizingMask = .autoresizingMask
-        table.addTableColumn(column)
-        table.headerView = nil
+        addRowColumn()
+        table.list = self
         table.usesAutomaticRowHeights = true
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.style = .inset
         table.dataSource = self
         table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(doubleClicked(_:))
         documentView = table
         hasVerticalScroller = true
         autohidesScrollers = true
@@ -129,7 +155,21 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     required init?(coder: NSCoder) { fatal("ListBox is not archived") }
 
+    /// The one column of a list without `column` children: no header, as wide as the table.
+    private func addRowColumn() {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    }
+
     // MARK: The window
+
+    /// The part of the table that the list itself shows. Not the table's `visibleRect`: that is
+    /// empty while the page has the list outside the window, where a scroll of the list must
+    /// still mount the rows of its new place.
+    private var shownRect: NSRect { contentView.documentVisibleRect }
 
     /// The node table row `i` shows, or nil for a placeholder.
     func node(at i: Int) -> Node? {
@@ -158,7 +198,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             return
         }
         var at = 0
-        for child in owner.children where child.name != nil {
+        for child in owner.children where ListBox.isRow(child) {
             runs.append(Run(first: at, count: 1, node: child))
             at += 1
         }
@@ -173,7 +213,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func walkLazyRuns(_ owner: Node, _ lz: LazyList, _ before: [Run]) {
         var leavers: [(row: Int, node: Node)] = []
         var mounted: [Node] = []
-        for n in owner.children where n.name != nil {
+        for n in owner.children where ListBox.isRow(n) {
             if !n.leaving { mounted.append(n); continue }
             if let row = before.first(where: { $0.node === n })?.first { leavers.append((row, n)) }
         }
@@ -224,7 +264,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     @discardableResult
     func report() -> Bool {
         guard windowed, let owner, total > 0, !halted else { return false }
-        let visible = table.rows(in: table.visibleRect)
+        let visible = table.rows(in: shownRect)
         guard visible.length > 0 else { return false }
         return reportLazy(owner, visible)
     }
@@ -237,7 +277,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         let first = visible.location
         let end = visible.location + visible.length
         anchorPlace = first
-        anchorOffset = Double(table.rect(ofRow: first).minY - table.visibleRect.minY)
+        anchorOffset = Double(table.rect(ofRow: first).minY - shownRect.minY)
         var moved = false
         let start = max(first - lz.overscan, 0)
         let stop = min(end + lz.overscan, lz.len)
@@ -261,11 +301,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     override func layout() {
         super.layout()
+        columns?.widths.shareUnlessDragged(in: table)
         queueReport()
     }
 
     /// The rows in sight, and the rows that have a view (the test build's counts).
-    var inSight: Int { table.rows(in: table.visibleRect).length }
+    var inSight: Int { table.rows(in: shownRect).length }
     var viewCount: Int {
         (0..<table.numberOfRows).filter { i in
             table.view(atColumn: 0, row: i, makeIfNecessary: false).map { $0.identifier != ListBox.placeholderID } ?? false
@@ -299,7 +340,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func row(holding responder: NSResponder?) -> Node? {
         var view = (responder as? NSTextView)?.delegate as? NSView ?? responder as? NSView
         while let v = view {
-            if v is NSTableCellView { return cells.values.first(where: { $0.cell === v })?.row }
+            if v is NSTableCellView { return cells.values.first(where: { $0.holds(v) })?.row }
             view = v.superview
         }
         return nil
@@ -337,17 +378,22 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         var i = 0
         for child in parent.children {
             if child === n { return i }
-            if child.name != nil { i += 1 }
+            if child.name != nil && !Host.isColumn(child) { i += 1 }
         }
         return i
     }
+
+    /// A child of the list that is one table row: an element, not a menu or a column.
+    static func isRow(_ n: Node) -> Bool { n.name != nil && !Host.isMenuElement(n) && !Host.isColumn(n) }
 
     func inserted(_ n: Node, in parent: Node) {
         if parent.lazyEach != nil {
             windowed = true
             owner = parent
         }
-        guard n.name != nil, begin() else { return }
+        // A column is no row: `finish` makes the header again.
+        if n.attrs["selected"] != nil { usesSelected = true }
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         let at = index(of: n, in: parent)
         // The batch's model is copied from `rows` once and then changed in place (a copy
         // per change was O(n) each).
@@ -362,7 +408,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             fadedOut.append(at)
             outEffect = e
         }
-        guard n.name != nil, begin() else { return }
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         if next == nil { next = rows }
         guard let at = next?.firstIndex(where: { $0 === n }) else { return }
         next?.remove(at: at)
@@ -371,7 +417,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func moved(_ n: Node, in parent: Node) {
-        guard n.name != nil, begin() else { return }
+        guard n.name != nil, !Host.isColumn(n), begin() else { return }
         if next == nil { next = rows }
         guard let from = next?.firstIndex(where: { $0 === n }) else { return }
         next?.remove(at: from)
@@ -427,8 +473,13 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func cleared() { bulk = true }
 
-    /// End the batch: make its row changes, or reload from the node tree.
+    /// End the batch: the columns of a table, then its row changes, or a reload from the node
+    /// tree.
     func finish(_ owner: Node) {
+        self.owner = owner
+        syncColumns(owner)
+        takesDrags(owner.attrs["reorder"] != nil)
+        applySelectionMode(owner.attrs["selection"])
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the LAZY record of a lazy list.
         if bulk, !windowed, owner.lazyEach != nil { windowed = true }
@@ -444,17 +495,19 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
         if bulk {
             quiet = true
-            rows = owner.children.filter { $0.name != nil }
+            rows = owner.children.filter(ListBox.isRow)
             // Only the rows that were shown have cells: keep those still here.
             keepCells(of: owner)
             appkitCount("reload")
             table.reloadData()
+            if !usesSelected { usesSelected = rows.contains { $0.attrs["selected"] != nil } }
         }
         bulk = false
         changes = 0
         quiet = false
         fadingIn.removeAll()
         fadedOut.removeAll()
+        showSelected()
     }
 
     /// End a windowed list's batch: its runs from the node tree, then the table: a reload
@@ -498,6 +551,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         bulk = false
         changes = 0
         keepAnchor(owner)
+        // The rows a scroll mounts come with their `selected`.
+        if !usesSelected { usesSelected = runs.contains { $0.node?.attrs["selected"] != nil } }
+        showSelected()
         if let p = pendingSelection, let n = node(at: p) {
             pendingSelection = nil
             if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
@@ -535,16 +591,18 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// Redraw the rows the table holds views for (those in sight and the few it prepared
     /// around them) whose view is not the one the row's node has.
     private func redrawStale() {
-        let visible = table.rows(in: table.visibleRect)
+        let visible = table.rows(in: shownRect)
         let from = max(visible.location - visible.length - 4, 0)
         let to = min(visible.location + 2 * visible.length + 4, shownTotal)
+        let place = columnPlace(table.tableColumns.first)
+        let all = IndexSet(integersIn: 0..<max(table.numberOfColumns, 1))
         for i in from..<max(to, from) {
             guard let shown = table.view(atColumn: 0, row: i, makeIfNecessary: false) else { continue }
             let stale: Bool
-            if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.cell } else { stale = shown.identifier != ListBox.placeholderID }
+            if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.byPlace[place] } else { stale = shown.identifier != ListBox.placeholderID }
             if stale {
                 appkitCount("reload")
-                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
+                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: columns == nil ? IndexSet(integer: 0) : all)
             }
         }
     }
@@ -555,20 +613,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let n = node(at: row) else { return placeholder() }
-        if let held = cells[ObjectIdentifier(n)] { return held.cell }
+        let place = columnPlace(tableColumn)
+        if let held = cells[ObjectIdentifier(n)]?.byPlace[place] { return held }
         if n.view == nil { host.realize(n) }
         let cell = NSTableCellView()
-        if let view = n.view {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(view)
-            appkitCount("constraints", 4)
-            NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
-                view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
-                view.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                view.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-            ])
-        }
+        hold(cellView(of: n, place), in: cell, place: place)
+        if columns != nil { cell.menu = n.view?.menu }
         if windowed, estimate == 0 {
             // Placeholders and rows not yet measured take the first drawn
             // row's height, so the scroller is sized for rows like it.
@@ -576,22 +626,97 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             estimate = fitting > 16 ? fitting : 16
             table.rowHeight = CGFloat(estimate)
         }
-        cells[ObjectIdentifier(n)] = (n, cell)
+        cells[ObjectIdentifier(n), default: HeldCells(row: n)].byPlace[place] = cell
         return cell
+    }
+
+    // MARK: Columns (Tables.swift)
+
+    /// The table's columns from the list's `column` children: a list that has some becomes a
+    /// table with a header, and loads its rows again when its columns change.
+    private func syncColumns(_ owner: Node) {
+        let hasColumns = owner.children.contains(where: Host.isColumn)
+        if columns != nil, !hasColumns {
+            // The last column went: one column again.
+            for column in table.tableColumns { table.removeTableColumn(column) }
+            addRowColumn()
+            hasHorizontalScroller = false
+            columns = nil
+            cells.removeAll()
+            bulk = true
+            return
+        }
+        if columns == nil {
+            guard hasColumns else { return }
+            columns = TableColumns(table: table, host: host)
+            table.headerView = ColumnHeader()
+            table.columnAutoresizingStyle = .noColumnAutoresizing
+            table.allowsColumnReordering = true
+            hasHorizontalScroller = true
+        }
+        guard let columns, columns.sync(owner) else { return }
+        cells.removeAll()
+        bulk = true
+    }
+
+    /// The place of a table column among the list's columns (0 for a list without columns).
+    private func columnPlace(_ column: NSTableColumn?) -> Int { columns?.place(of: column) ?? 0 }
+
+    /// What the cell of row `n` at column `place` shows: the row's view, or in a table the
+    /// row's child at that place (nil past its last child: an empty cell).
+    private func cellView(of n: Node, _ place: Int) -> NSView? {
+        guard columns != nil else { return n.view }
+        let views = host.childViews(n)
+        return place < views.count ? views[place] : nil
+    }
+
+    /// Put `view` in `cell` (Tables.swift `holdInCell`), with its column's `text-align`.
+    private func hold(_ view: NSView?, in cell: NSTableCellView, place: Int) {
+        holdInCell(view, cell, align: columns?.textAlign(ofPlace: place))
+    }
+
+    /// A row of a table changed (its children, or its context menu): each cell the table has
+    /// of it holds the child at its place again (`refresh` of the row, Views.swift).
+    func placeCells(_ row: Node) {
+        guard let held = cells[ObjectIdentifier(row)] else { return }
+        for (place, cell) in held.byPlace {
+            hold(cellView(of: row, place), in: cell, place: place)
+            cell.menu = row.view?.menu
+        }
+    }
+
+    /// A click on the header of `column` (the spec's `click`): the table's sort changes as
+    /// AppKit changes it.
+    func pressColumn(_ column: Node) { columns?.pressColumn(column) }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        columns?.sortChanged()
+    }
+
+    func tableViewColumnDidResize(_ note: Notification) {
+        guard !quiet, let columns else { return }
+        _ = columns.widths.resized(note, in: table)
     }
 
     func tableViewSelectionDidChange(_ note: Notification) {
         guard !quiet, !host.applying else { return }
+        // The places as the user left them, before the `select` handler's batch.
+        var told: String?
+        if let owner, owner.listeners["selectionchange"] != nil {
+            told = places(ofRows: table.selectedRowIndexes).map(String.init).joined(separator: " ")
+        }
         let at = table.selectedRow
-        guard at >= 0 else { return }
-        if let n = node(at: at) {
+        if at >= 0, let n = node(at: at) {
             pendingSelection = nil
             host.dispatch("select", at: n)
-        } else if windowed {
+        } else if at >= 0, windowed {
             pendingSelection = at
             queueReport()
         }
+        if let owner, let told { host.dispatch("selectionchange", at: owner, text: told) }
     }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { selectionMode != "none" }
 
     static let placeholderID = NSUserInterfaceItemIdentifier("placeholder")
 
@@ -644,24 +769,170 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func keepAnchor(_ owner: Node) {
         guard let lz = owner.lazyEach, lz.shift != 0 else { return }
         owner.lazyEach?.shift = 0
-        guard let was = anchorPlace else { return }
+        // At the top nothing is anchored (as CSS scroll anchoring and the Blitz host): a row that
+        // comes first, as after a sort, shows.
+        guard let was = anchorPlace, was > 0 || anchorOffset < 0 else { return }
         let place = was + lz.shift
         guard place >= 0, place < shownTotal else { return }
         scrollOffset(to: table.rect(ofRow: place).minY - CGFloat(anchorOffset))
         anchorPlace = place
     }
 
-    /// Select table row `at` as the user would.
-    func select(row at: Int) {
-        table.scrollRowToVisible(at)
-        table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: false)
+    // MARK: Selection and activate (MC-S19)
+
+    /// `selection`: the user may select no row, one or several. A narrower mode drops the rows it
+    /// does not allow, which the app does not hear (it set the mode).
+    private func applySelectionMode(_ word: String?) {
+        let mode = word ?? "single"
+        guard mode != selectionMode else { return }
+        guard ["none", "single", "multiple"].contains(mode) else { fatal("selection \(mode) is not none, single or multiple") }
+        selectionMode = mode
+        table.allowsMultipleSelection = mode == "multiple"
+        var keep = table.selectedRowIndexes
+        if mode == "none" { keep = IndexSet() } else if mode == "single", keep.count > 1, let first = keep.first { keep = IndexSet(integer: first) }
+        selectQuietly(keep)
     }
 
-    /// Select the row `n` as the user would.
-    func select(_ n: Node) {
-        guard let at = index(of: n) else { return }
-        select(row: at)
+    /// Show the app's selection at the batch's end: each mounted row with a `selected` attribute
+    /// is selected or not as it says; every other row keeps the table's selection (a row with no
+    /// `selected`, a lazy list's places that are not mounted). With `single` the first row the
+    /// app selects wins. Insertions and removals move the selected rows (AppKit).
+    private func showSelected() {
+        guard usesSelected else { return }
+        let shown = table.selectedRowIndexes
+        var want = shown
+        var chosen: Int?
+        for (row, n) in mountedRows() {
+            switch n.attrs["selected"] {
+            case "true"?:
+                want.insert(row)
+                if chosen == nil { chosen = row }
+            case "false"?: want.remove(row)
+            default: break
+            }
+        }
+        if selectionMode == "none" {
+            want = IndexSet()
+        } else if selectionMode == "single", want.count > 1, let one = chosen ?? want.first {
+            want = IndexSet(integer: one)
+        }
+        selectQuietly(want)
     }
+
+    /// Select the table rows `rows`, which is not the user's change: the app hears nothing.
+    private func selectQuietly(_ rows: IndexSet) {
+        guard rows != table.selectedRowIndexes else { return }
+        let was = quiet
+        quiet = true
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        quiet = was
+    }
+
+    /// The table row and node of each mounted row that is not waiting for its outro.
+    private func mountedRows() -> [(row: Int, node: Node)] {
+        var mounted: [(row: Int, node: Node)] = []
+        if windowed {
+            for run in runs { if let n = run.node, !n.leaving { mounted.append((row: run.first, node: n)) } }
+        } else {
+            for (row, n) in rows.enumerated() where !n.leaving { mounted.append((row: row, node: n)) }
+        }
+        return mounted
+    }
+
+    /// The table rows of rows that wait for their outro, in order: they are no place.
+    private func leavingRows() -> [Int] {
+        if windowed { return runs.compactMap { $0.node?.leaving == true ? $0.first : nil } }
+        return rows.indices.filter { rows[$0].leaving }
+    }
+
+    /// The places of the table rows `selected`, in order: the place of a row in the list from 0,
+    /// which a row waiting for its outro does not count.
+    func places(ofRows selected: IndexSet) -> [Int] {
+        let leavers = leavingRows()
+        var before = 0
+        var places: [Int] = []
+        for row in selected {
+            while before < leavers.count, leavers[before] < row { before += 1 }
+            if before < leavers.count, leavers[before] == row { continue }
+            places.append(row - before)
+        }
+        return places
+    }
+
+    /// The place before which the gap above table row `row` is: the rows above it that do not
+    /// wait for their outro.
+    func place(ofGap row: Int) -> Int { row - leavingRows().filter { $0 < row }.count }
+
+    /// The table row of `place`.
+    func row(ofPlace place: Int) -> Int {
+        var row = place
+        for leaver in leavingRows() where leaver <= row { row += 1 }
+        return row
+    }
+
+    /// Select table row `at` as a click does: alone; with `extend` (Shift, `multiple` only) also
+    /// the rows from the last click to it; with `toggle` (Command, `multiple` only) it goes in or
+    /// out of the selection.
+    func select(row at: Int, extend: Bool = false, toggle: Bool = false) {
+        guard selectionMode != "none" else { return }
+        table.scrollRowToVisible(at)
+        let several = selectionMode == "multiple"
+        if several, extend, let from = anchorRow {
+            table.selectRowIndexes(IndexSet(integersIn: min(from, at)...max(from, at)), byExtendingSelection: true)
+            return
+        }
+        anchorRow = at
+        if several, toggle, table.isRowSelected(at) {
+            table.deselectRow(at)
+            return
+        }
+        table.selectRowIndexes(IndexSet(integer: at), byExtendingSelection: several && toggle)
+    }
+
+    /// Select the row `n` as a click does (`select(row:extend:toggle:)`).
+    func select(_ n: Node, extend: Bool = false, toggle: Bool = false) {
+        guard let at = index(of: n) else { return }
+        select(row: at, extend: extend, toggle: toggle)
+    }
+
+    /// Select the rows at `places` as the user does, a lazy list's places that are not mounted
+    /// too (the spec's `host "select-rows"`).
+    func select(places: [Int]) {
+        guard selectionMode != "none" else { return }
+        let rows = IndexSet(places.map(row(ofPlace:)).filter { $0 < table.numberOfRows })
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+    }
+
+    /// The table's `doubleAction`: a double click on a row activates it.
+    @objc private func doubleClicked(_ sender: Any?) {
+        let at = table.clickedRow
+        if at >= 0 { _ = activate(rows: IndexSet(integer: at)) }
+    }
+
+    /// Return in the table: each selected row activates, in order. False when no mounted
+    /// selected row hears `activate`, so the key goes on.
+    func activateSelected() -> Bool { activate(rows: table.selectedRowIndexes) }
+
+    /// `activate` at each mounted row of `rows` that hears it, in order; false when none does.
+    func activate(rows: IndexSet) -> Bool {
+        guard !host.applying, !halted else { return false }
+        var sent = false
+        for row in rows {
+            guard let n = node(at: row), !n.leaving, n.listeners["activate"] != nil else { continue }
+            host.dispatch("activate", at: n)
+            sent = true
+        }
+        return sent
+    }
+}
+
+/// The cell views the table has of one row, by the place of their column (0 alone for a list
+/// without columns).
+private struct HeldCells {
+    let row: Node
+    var byPlace: [Int: NSTableCellView] = [:]
+
+    func holds(_ view: NSView) -> Bool { byPlace.values.contains { $0 === view } }
 }
 
 /// The rows in sight of a lazy list, as the range handler last heard them.
@@ -733,8 +1004,8 @@ extension Host {
         drain()
     }
 
-    /// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`): the first lazy list at or
-    /// in the first element that `SELECTOR` (`#id`, or an element's name) matches scrolls so that the row
+    /// `ctx.scroll_to!` (`SELECTOR\nk KEY ALIGN` or `SELECTOR\ni INDEX ALIGN`): the first lazy list or tiles at or
+    /// in the first element that `SELECTOR` (`#id`, or an element's name) matches scrolls so that the place
     /// shows. A key that the list does not show does nothing.
     func scrollTo(_ text: String) {
         guard let nl = text.firstIndex(of: "\n") else { return }
@@ -746,10 +1017,10 @@ extension Host {
         func hit(_ n: Node) -> Bool {
             selector.hasPrefix("#") ? n.attrs["id"] == String(selector.dropFirst()) : n.name == Host.elementName(selector)
         }
-        // The first lazy list at or in a match.
+        // The first lazy list or tiles at or in a match.
         func lazyIn(_ n: Node, _ inside: Bool) -> Node? {
             let here = inside || hit(n)
-            if here, n.lazyEach != nil, n.view is ListBox { return n }
+            if here, n.lazyEach != nil, n.view is ListBox || n.view is TilesBox { return n }
             for child in n.children {
                 if let found = lazyIn(child, here) { return found }
             }
@@ -765,7 +1036,7 @@ extension Host {
         }
         var target: Node?
         if let match = firstMatch(root) { target = lazyIn(match, true) }
-        guard let list = target, let lz = list.lazyEach, let box = list.view as? ListBox, lz.len > 0 else { return }
+        guard let list = target, let lz = list.lazyEach, lz.len > 0 else { return }
         let place: Int
         if request.hasPrefix("i") {
             place = min(Int(what) ?? 0, lz.len - 1)
@@ -775,7 +1046,8 @@ extension Host {
         } else {
             return
         }
-        box.scroll(toPlace: place, align: align)
+        (list.view as? ListBox)?.scroll(toPlace: place, align: align)
+        (list.view as? TilesBox)?.scroll(toPlace: place, align: align)
     }
 
     /// Give a list row that has none its views, with every attribute and

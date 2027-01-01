@@ -236,6 +236,11 @@ Http :: {
 	file_body : Http, U32 -> Http
 	file_body = |req, file| req.directive("boink-file", file.to_str())
 
+	## At most `len` bytes of the picked file `file` from byte `start` as the body: one
+	## part of an upload. `Io.digest_file_range!` gives the hash of the same part.
+	file_part_body : Http, U32, U64, U64 -> Http
+	file_part_body = |req, file, start, len| req.directive("boink-file", "${file.to_str()}\t${start.to_str()}\t${len.to_str()}")
+
 	## A request body that the task writes while it is sent (`open!`, then
 	## `write!` and `end_body!`), with `content-type` `media_type` ("" none).
 	## Replaces a `body`. Web: Chromium (fetch's `duplex: "half"`, which needs

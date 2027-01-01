@@ -1,0 +1,155 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Media
+import core.Writer
+
+# A voice memo. `Record` opens the microphone and records it, and a meter shows its level until
+# `Stop`; then the clip is a picked file. `Cancel` ends the recording task: the end of its scope
+# closes the microphone and drops the recording. `Wave` draws nothing here: it shows the peaks.
+Model : { said : Str, level : F64, levels : U64, stopping : Bool, clips : List(Media.Clip) }
+
+problem_text : Media.Problem -> Str
+problem_text = |problem|
+	match problem {
+		Denied => "denied"
+		NoDevice => "no device"
+		NotHere(why) => "not here: ${why}"
+		Canceled => "canceled"
+		Failed(why) => "failed: ${why}"
+	}
+
+say! : Io(Model), Str => {}
+say! = |io, said| io.write!(|m| { ..m, said })
+
+# The recording task, under the key "memo". `hint` is the MIME hint of the recording.
+record_as! : Io(Model), Str => Try({}, [Canceled])
+record_as! = |io, hint| {
+	stream = match Media.open!(io, Media.microphone) {
+		Ok(opened) => opened
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => {
+			say!(io, problem_text(e))
+			return Ok({})
+		}
+	}
+	recording = match Media.record!(io, stream, hint) {
+		Ok(started) => started
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => {
+			say!(io, problem_text(e))
+			return Ok({})
+		}
+	}
+	io.write!(|m| { ..m, said: "recording", levels: 0, stopping: Bool.False })
+	meter!(io, stream)?
+	match Media.finish!(io, recording) {
+		Ok(clip) => io.write!(|m| { ..m, said: "saved ${clip.mime} ${clip.ms.to_str()} ms ${clip.size.to_str()} B", clips: [clip] })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => say!(io, problem_text(e))
+	}
+	Ok({})
+}
+
+record! : Io(Model) => Try({}, [Canceled])
+record! = |io| record_as!(io, "")
+
+record_webm! : Io(Model) => Try({}, [Canceled])
+record_webm! = |io| record_as!(io, "audio/webm")
+
+# The level about every 50 ms, until `Stop`.
+meter! : Io(Model), Media.Capture => Try({}, [Canceled])
+meter! = |io, stream| {
+	if io.read!(|m| m.stopping) {
+		return Ok({})
+	}
+	match Media.level!(io, stream) {
+		Ok(level) => io.write!(|m| { ..m, level, levels: m.levels + 1 })
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => {
+			say!(io, problem_text(e))
+			return Ok({})
+		}
+	}
+	meter!(io, stream)
+}
+
+cancel! : Io(Model) => Try({}, [Canceled])
+cancel! = |io| {
+	say!(io, "canceled")
+	Ok({})
+}
+
+wave! : Io(Model) => Try({}, [Canceled])
+wave! = |io| {
+	for clip in io.read!(|m| m.clips) {
+		match Media.waveform!(io, clip.file, 4) {
+			Ok(peaks) => say!(io, "peaks ${Str.join_with(peaks.map(|p| p.to_str()), ",")}")
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => say!(io, problem_text(e))
+		}
+	}
+	Ok({})
+}
+
+play! : Io(Model) => Try({}, [Canceled])
+play! = |io| {
+	for clip in io.read!(|m| m.clips) {
+		match io.file_url!(clip.file) {
+			Ok(url) =>
+				match Media.play_sound!(io, url) {
+					Ok({}) => say!(io, "played")
+					Err(Canceled) => return Err(Canceled)
+					Err(e) => say!(io, problem_text(e))
+				}
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => say!(io, "the clip is gone")
+		}
+	}
+	Ok({})
+}
+
+permission! : Io({}), Writer(Str) => Try({}, [Canceled])
+permission! = |io, w| {
+	word = match Media.permission!(io, Microphone) {
+		Granted => "granted"
+		Denied => "denied"
+		Ask => "ask"
+		Unknown => "unknown"
+	}
+	w.write!(|_| "microphone ${word}")
+	Ok({})
+}
+
+devices! : Io({}), Writer(Str) => Try({}, [Canceled])
+devices! = |io, w| {
+	said = match Media.devices!(io) {
+		Ok(found) => "devices: ${Str.join_with(found.map(|d| d.label), ", ")}"
+		Err(Canceled) => return Err(Canceled)
+		Err(e) => problem_text(e)
+	}
+	w.write!(|_| said)
+	Ok({})
+}
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { said: "none", level: 0, levels: 0, stopping: Bool.False, clips: [] }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{said}</text>
+	<text>levels {levels.to_str()}</text>
+	<meter aria-label="Level" max={1} value={level} />
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.latest!("memo", record!)}>Record</button>
+		<button onclick={|_, _| stopping = Bool.True}>Stop</button>
+		<button onclick={|_, ctx| ctx.latest!("memo", cancel!)}>Cancel</button>
+		<button onclick={|_, ctx| ctx.latest!("memo", record_webm!)}>Record WebM</button>
+	</hstack>
+	<hstack spacing={8}>
+		<button onclick={|_, ctx| ctx.run!(wave!)}>Wave</button>
+		<button onclick={|_, ctx| ctx.run!(play!)}>Play</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(permission!)}>Permission</button>
+		<button onclick={|_, ctx| ctx.at(said).run!(devices!)}>Devices</button>
+	</hstack>
+</vstack>

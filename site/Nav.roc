@@ -34,11 +34,11 @@ Nav :: {}.{
 	## on one line. An id in `without` that is no shared page stops the build.
 	platforms : List(Platform)
 	platforms = [
-		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: [] },
-		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: [] },
-		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style"] },
-		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/boink-leave", "boink/games"] },
-		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games"] },
+		{ slug: "web", name: "Web", covers: "WASM apps, server rendering and static hosting.", without: ["boink/notifications", "boink/sqlite", "boink/tcp"] },
+		{ slug: "blitz", name: "Blitz", covers: "HTML and CSS views in native windows.", without: ["boink/sqlite", "boink/files", "boink/tcp", "boink/region"] },
+		{ slug: "dvui", name: "DVUI", covers: "GPU-drawn desktop apps with native widgets.", without: ["boink/style", "boink/files", "boink/tcp", "boink/region"] },
+		{ slug: "macos", name: "MacOS", covers: "Native AppKit apps written as templates.", without: ["boink/class", "boink/style", "boink/boink-frame", "boink/games"] },
+		{ slug: "mobile", name: "Mobile", covers: "Android and iOS apps with native elements.", without: ["boink/notifications", "boink/class", "boink/style", "boink/boink-window", "boink/boink-frame", "boink/games", "boink/keys", "boink/sqlite", "boink/files", "boink/tcp", "boink/region"] },
 	]
 
 	## The sections of the docs with the pages of all platforms, in the order of the sidebar. A reader
@@ -95,6 +95,7 @@ Nav :: {}.{
 				("boink/const", "{@const ...}"),
 				("boink/bind", "bind:"),
 				("boink/events", "on events"),
+				("boink/keys", "Key syntax"),
 				("boink/transition", "transition:"),
 				("boink/in-out", "in: and out:"),
 				("boink/animate", "animate:"),
@@ -111,6 +112,7 @@ Nav :: {}.{
 				("web/events", "Keys and pointer"),
 				("web/http", "fetch and CORS"),
 				("web/storage", "localStorage and tabs"),
+				("web/javascript-effects", "JavaScript effects"),
 				("web/javascript-components", "JavaScript components"),
 				("web/custom-elements", "Custom elements"),
 			],
@@ -129,6 +131,12 @@ Nav :: {}.{
 				("dvui/lazy-lists", "Lazy lists"),
 				("macos/templates", "AppKit elements"),
 				("macos/events", "AppKit events"),
+				("macos/menus", "Menu bar"),
+				("macos/toolbar", "Toolbar"),
+				("macos/panes", "Split views and panes"),
+				("macos/windows", "Windows"),
+				("macos/dialogs", "Dialogs and sheets"),
+				("macos/menu-bar-apps", "Menu bar apps"),
 				("macos/lazy-lists", "Lazy lists"),
 				("macos/animation", "Core Animation"),
 				("mobile/elements", "Phone elements"),
@@ -179,6 +187,13 @@ Nav :: {}.{
 				("boink/loads", "Loads and the cache"),
 				("boink/http", "HTTP"),
 				("boink/storage", "Storage"),
+				("boink/sqlite", "SQLite"),
+				("boink/tcp", "TCP and TLS"),
+				("boink/files", "Folders and files"),
+				("boink/clipboard", "Clipboard"),
+				("boink/random-bytes", "Random bytes and hashes"),
+				("boink/region", "Region formats"),
+				("boink/media", "Camera and audio"),
 				("boink/forms", "Forms"),
 				("boink/routing", "Routing"),
 			],
@@ -187,14 +202,18 @@ Nav :: {}.{
 			name: "Server",
 			pages: [
 				("web/ssr", "Server rendering"),
+				("web/app-server", "Your own server"),
 				("web/basic-webserver", "basic-webserver"),
 			],
 		},
 		{
 			name: "System",
 			pages: [
+				("boink/system", "System calls"),
+				("boink/grants", "Grants"),
+				("boink/notifications", "Notifications"),
 				("blitz/system", "Files and programs"),
-				("blitz/notifications", "Notifications"),
+				("blitz/notifications", "Desktop.notify!"),
 				("blitz/no-gpu", "No usable GPU"),
 				("dvui/system", "Files and programs"),
 				("macos/workers", "pf.Worker"),
@@ -207,6 +226,7 @@ Nav :: {}.{
 				("web/release", "Release build"),
 				("web/static-export", "Static export"),
 				("web/deploy", "Deploying routes"),
+				("web/many-apps", "Many apps in one site"),
 				("web/single-file", "One HTML file"),
 				("blitz/release", "Release bundle"),
 				("dvui/release", "Release"),
@@ -223,6 +243,7 @@ Nav :: {}.{
 				("macos/specs", "Specs"),
 				("dvui/troubleshooting", "Troubleshooting"),
 				("boink/plugins", "Plugins and Markdown"),
+				("boink/packages", "Shared packages"),
 				("boink/gpu", "Workers and GPU"),
 				("boink/games", "Games with rocconstein"),
 			],
@@ -586,6 +607,6 @@ Nav :: {}.{
 
 expect Nav.page("boink/each").of == ""
 expect Nav.page("web/ssr").of == "web"
-expect Nav.page("boink/boink-leave").of == "web blitz dvui mobile"
+expect Nav.page("boink/boink-window").of == "web blitz dvui macos"
 expect Nav.missing_on("boink/style").map(|p| p.slug) == ["dvui", "macos", "mobile"]
-expect Nav.beside("boink/boink-leave", "macos") == { before: [], after: [] }
+expect Nav.beside("boink/class", "macos") == { before: [], after: [] }

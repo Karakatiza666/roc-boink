@@ -1,0 +1,68 @@
+# examples/macos/windows on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig): one `<window>` with its attributes in the tree, and the
+# events a window sends (`onactivate`, `onstate`, `onclose`) as the Swift host sends them. At the
+# start the window hears its opening state (`normal`) once, in the step of the start.
+start
+dump
+# The name is the window's title; the text makes the window edited.
+fill text-field "Name" "Groceries"
+fill text-area "Milk, eggs"
+dump
+click button "Save"
+# The window becomes the main window, the user zooms it, then minimizes it and opens it again.
+send activate window "true"
+send state window "zoomed"
+dump
+send state window "minimized"
+send state window "normal"
+send activate window "false"
+# A close request: the app counts it and keeps the window.
+send close window "close"
+dump
+# MS-D1: two sheets wait in turn, and an alert takes the click of its button.
+click button "Contact and tags"
+click button "Cancel"
+click button "Done"
+click button "Delete note"
+click button "Keep"
+# MS-W2: several windows. New window mounts a note window (`{#each}`): it opens, hears its
+# opening state, and comes to the front as the key window. `windows` lists them in mount order.
+click button "New window"
+click button "New window"
+windows
+dump
+# The text of each note makes its window edited. Command-S saves the note of the key window
+# (note 2) only, and the main window's Command-N waits while a note window is the key window.
+fill text-area@1 "One"
+fill text-area@2 "Two"
+press "cmd+s"
+press "cmd+n"
+windows
+# `ctx.focus!("#note-1")` brings note 1 to the front: now Command-S saves note 1.
+click button "Show note 1"
+windows
+press "cmd+s"
+windows
+# `ctx.focus!("#name")` brings the main window back: Command-N counts again.
+click button "Show main"
+press "cmd+n"
+windows
+# The close button of note 2 (window 2): the app hears it and unmounts the window. The window
+# list goes on in mount order.
+close-window 2
+windows
+# Quit with two edited windows: the key window (the main window) hears it first. "Save when
+# quitting" is off, so it keeps its text and the quit stops before note 1 is asked.
+fill text-area@1 "One more"
+fill text-area@0 "Bread"
+quit
+close-window 1
+windows
+# MS-L1 (engine/lifecycle.zig): the close button goes to `onclose` (`close: event`). Quit with
+# unsaved text sends `close` with `quit` to the window (`quit: event`); the app keeps the text, so
+# the quit stops. With "Save when quitting" the app saves, and the quit is done.
+fill text-area "Bread"
+close-window
+quit
+toggle checkbox "Save when quitting"
+quit

@@ -170,6 +170,7 @@ const tree_mod = @import("tree.zig");
 const editwire = @import("editwire.zig");
 const engine_mod = @import("engine/engine.zig");
 const navhost = @import("nav.zig");
+const platform = @import("platform.zig");
 
 /// A key with its modifiers, as `shortcut` specs and `key` lines write it (`ctrl+shift+s`).
 /// The names are those of `dvui.enums.Key`, which the headless host does not link.
@@ -197,7 +198,9 @@ const KeyCombo = struct {
         while (parts.next()) |part| {
             const eq = std.mem.eql;
             if (parts.peek() != null) {
-                if (eq(u8, part, "ctrl")) combo.ctrl = true else if (eq(u8, part, "shift")) combo.shift = true else if (eq(u8, part, "alt")) combo.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) combo.cmd = true else return null;
+                if (eq(u8, part, "mod")) {
+                    if (platform.mod_is_command) combo.cmd = true else combo.ctrl = true;
+                } else if (eq(u8, part, "ctrl")) combo.ctrl = true else if (eq(u8, part, "shift")) combo.shift = true else if (eq(u8, part, "alt")) combo.alt = true else if (eq(u8, part, "cmd") or eq(u8, part, "meta")) combo.cmd = true else return null;
                 continue;
             }
             if (part.len == 1 and std.ascii.isDigit(part[0])) {

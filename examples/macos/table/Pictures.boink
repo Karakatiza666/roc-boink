@@ -1,0 +1,38 @@
+<script lang="roc" component>
+import core.Lazy
+
+# The tiles of the table app (design 0010, mac-controls 3.18, step MC-S22): 200 pictures in a
+# lazy grid of tiles. Only the tiles in view are mounted. `picked` holds the ids of the selected
+# pictures, and each tile shows `selected` from them; `opened` holds the names of the pictures
+# the user opened (a double click, or Return on the selected tiles).
+Binds : { picked : List(U64), opened : List(Str) }
+
+Picture : { id : U64, name : Str }
+
+# Picture `i` (from 1) is "Photo 001" to "Photo 200": its place is i - 1.
+picture : U64 -> Picture
+picture = |i| {
+	pad = if (i < 10) "00" else if (i < 100) "0" else ""
+	{ id: i, name: "Photo ${pad}${i.to_str()}" }
+}
+
+pictures : List(Picture)
+pictures = (1.U64..<201).iter().map(picture).collect()
+
+# A list of names as one line, or `none`.
+names : List(Str) -> Str
+names = |items| if (items.is_empty()) "none" else Str.join_with(items, ", ")
+</script>
+
+<vstack spacing={8} align={Fill}>
+	<text color={SecondaryLabel}>Pictures picked {names(pictures.keep_if(|p| picked.contains(p.id)).map(|p| p.name))}</text>
+	<text color={SecondaryLabel}>Pictures opened {names(opened)}</text>
+	<tiles id="pictures" aria-label="Pictures" tile-width={96} tile-height={48} spacing={8} opening-height={160} width={Fill} height={AtLeast(96)}
+		selection={Multiple} onselectionchange={|at| picked = Lazy.pick(pictures, at).map(|p| p.id)}>
+		{#each pictures as p (p.id) lazy}
+			<row selected={picked.contains(p.id)} onactivate={|_| opened = opened.append(p.name)}>
+				<text>{p.name}</text>
+			</row>
+		{/each}
+	</tiles>
+</vstack>

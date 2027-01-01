@@ -285,6 +285,58 @@ Lift :: [].{
 		)
 	}
 
+	## A paged lazy each (MC-S23): a list of `count` places of which the app holds one page,
+	## `xs`, at places `offset` to `offset + len(xs)`. A place outside the page shows
+	## `placeholder`; an item write from that row does nothing. `opts.count` and
+	## `opts.offset` read the model (`Lazy.count`, `Lazy.offset`); with no `count` the
+	## places are the items. No stored mark: an edit report names indexes of the page.
+	each_paged : Lens(s, List(a)), (a -> Str), a, Lazy(s), View(a) -> View(s)
+	each_paged = |lens, key, placeholder, opts, item| {
+		count = |s| match opts.?count {
+			Ok(f) => f(s)
+			Err(_) => lens.read(s).len()
+		}
+		offset = |s| match opts.?offset {
+			Ok(f) => f(s)
+			Err(_) => 0
+		}
+		keys = |s, env, d| Lift.lazy_paged_keys(lens.read(s), count(s), offset(s), env, d, key)
+		header = |s, env, d| Lift.lazy_paged_header(lens.read(s), count(s), offset(s), env, d, key)
+		EachBy(3, keys, header, lazy_part(opts, lift(item, paged_zoom(lens, placeholder))))
+	}
+
+	## The keys hole of a paged lazy each: the indexed keys of the places `[start, end)` and
+	## of the pinned place. A held place has the index of its item in `xs`; a place outside
+	## `xs` has the index `paged_none` and the key "\u(2)PLACE". With no range in the env
+	## (a find) the places stop at the end of the page, not at `count`.
+	lazy_paged_keys : List(a), U64, U64, List(U64), U64, (a -> Str) -> List(Str)
+	lazy_paged_keys = |xs, count, offset, env, d, key|
+		lazy_place_keys(
+			paged_plan(xs.len(), count, offset, env, d),
+			|p|
+				match paged_item(xs, offset, p) {
+					Ok(x) => "\u(1)${(p - offset).to_str()} ${key(x)}"
+					Err(None) => "\u(1)${paged_none.to_str()} ${paged_key(p)}"
+				},
+		)
+
+	## The header hole of a paged lazy each: as `lazy_header`, with the length `count` and the
+	## key "\u(2)PLACE" at a place outside the page.
+	lazy_paged_header : List(a), U64, U64, List(U64), U64, (a -> Str) -> Str
+	lazy_paged_header = |xs, count, offset, env, d, key| {
+		p = paged_plan(xs.len(), count, offset, env, d)
+		at = |i| if (i < count) Ok(paged_item(xs, offset, i).map_ok(key) ?? paged_key(i)) else Err(None)
+		lazy_head(
+			p,
+			if (p.start > 0) at(p.start - 1) else Err(None),
+			at(p.end),
+			match p.pin {
+				Ok(i) => at(i)
+				Err(_) => Err(None)
+			},
+		)
+	}
+
 	## liftMC: show `child` on the `Ok` part, and nothing on `Err`.
 	focus_try : Lens(s, Try(a, e)), View(a) -> View(s)
 	focus_try = |lens, child| {
@@ -325,6 +377,66 @@ lazy_clamp = |len, b| {
 
 lazy_plan : U64, List(U64), U64 -> LazyPlan
 lazy_plan = |len, env, d| lazy_clamp(len, lazy_bounds(env, d))
+
+# The env index of a row at a place outside the page of a paged lazy each: past any page, so
+# the item read gives the placeholder (the engine's place type is 32 bits).
+paged_none : U64
+paged_none = 4294967295
+
+# The plan of a paged lazy each: `count` places. The engine's find asks for every place
+# (`end` NONE, 2^32 - 1): it stops at the end of the page, as no later place has a key to find.
+paged_plan : U64, U64, U64, List(U64), U64 -> LazyPlan
+paged_plan = |len, count, offset, env, d| {
+	b = lazy_bounds(env, d)
+	hi = if (b.hi == paged_none) U64.min(b.hi, offset + len) else b.hi
+	lazy_clamp(count, { ..b, hi })
+}
+
+# The item at place `p` of a page that starts at place `offset`.
+paged_item : List(a), U64, U64 -> Try(a, [None])
+paged_item = |xs, offset, p| if (p < offset) Err(None) else xs.get(p - offset).map_err(|_| None)
+
+# The key of a place outside the page.
+paged_key : U64 -> Str
+paged_key = |p| "\u(2)${p.to_str()}"
+
+# The zoom of a paged lazy each's item: the item at index `env[d]` of the page, else the
+# placeholder; a write to a place outside the page does nothing.
+paged_zoom : Lens(s, List(a)), a -> Zoom(s, a)
+paged_zoom = |lens, placeholder| {
+	held = |s, env, d| lens.read(s).get(item_at(env, d))
+	get = |s, env, d| held(s, env, d) ?? placeholder
+	over = |s, env, d, f| if (held(s, env, d).is_ok()) item_over(lens)(s, env, d, f) else s
+	{
+		get,
+		over,
+		take!: shared_take(get),
+		put: over_put(over),
+		step: 1,
+		list: Ok(|s, env, d, f| if (held(s, env, d).is_ok()) lens.modify(s, |xs| f(item_at(env, d), xs)) else s),
+		drop: Ok(|s, env, d, p| if (held(s, env, d).is_ok()) lens.modify(s, |xs| drop_if(xs, item_at(env, d), p)) else s),
+		select: Err(Pass),
+		drop_self: Bool.False,
+	}
+}
+
+expect {
+	xs = ["a", "b", "c"]
+	# Places 4 to 8 of 1,000 (end 9), the page at places 5 to 7: a placeholder each side.
+	Lift.lazy_paged_keys(xs, 1000, 5, [4, 9, 0], 0, |x| x) == ["\u(1)4294967295 \u(2)4", "\u(1)0 a", "\u(1)1 b", "\u(1)2 c", "\u(1)4294967295 \u(2)8"]
+}
+
+expect {
+	xs = ["a", "b", "c"]
+	# The length is `count`; the edges are the places 4 (held) and 7 (not held).
+	Lift.lazy_paged_header(xs, 1000, 4, [5, 7, 0], 0, |x| x) == "1000 1 2 - a \u(2)7 "
+}
+
+expect {
+	xs = ["a", "b"]
+	# A find (end NONE) stops at the end of the page; no env: every place.
+	Lift.lazy_paged_keys(xs, 1000, 1, [0, 4294967295, 0], 0, |x| x).len() == 3 and Lift.lazy_paged_keys(xs, 10, 1, [], 0, |x| x).len() == 10
+}
 
 # The keys of the places of a plan; `row(p)` is the key of the row at place `p`. The pinned
 # row is at its place: before the others when it is above them, after them when below.

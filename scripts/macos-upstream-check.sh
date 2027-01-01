@@ -2,7 +2,8 @@
 # The roc-native-macos import (docs/TEMPLATE_TARGETS.md 3.6, step T10):
 #   1. every file taken from upstream starts with the line
 #      `From roc-native-macos <commit>, UPL 1.0 (see platforms/macos/LICENSE-UPL)`, and its
-#      commit is the commit of platforms/macos/UPSTREAM.md;
+#      commit is one of the commits of platforms/macos/UPSTREAM.md (a line
+#      'Commit: `<sha>`'; the first import and the later release name a file may take);
 #   2. UPSTREAM.md has a row for each such file, and each "kept" or "changed" row names a file
 #      that is in the tree;
 #   3. the licence files are present;
@@ -31,19 +32,20 @@ done
 [ -s "$up" ] || exit 1
 grep -q '^Copyright © 2026 Luke Boswell$' platforms/macos/LICENSE-UPL 2>/dev/null || fail "LICENSE-UPL has no upstream copyright line"
 
-commit=$(grep -o -m1 'Commit: `[0-9a-f]\{40\}`' "$up" | grep -o '[0-9a-f]\{40\}')
-[ -n "$commit" ] || fail "$up names no 40-digit commit (a line 'Commit: \`<sha>\`')"
+commits=$(grep -o 'Commit: `[0-9a-f]\{40\}`' "$up" | grep -o '[0-9a-f]\{40\}')
+[ -n "$commits" ] || fail "$up names no 40-digit commit (a line 'Commit: \`<sha>\`')"
 
 # The taken files: every file under the macOS paths whose first line is the header.
 taken=$(grep -rlI --exclude=UPSTREAM.md -m1 '^\(//\|#\) From roc-native-macos ' platforms/macos packages/macos 2>/dev/null | sort)
 [ -n "$taken" ] || fail "no file with the 'From roc-native-macos' header under platforms/macos or packages/macos"
 for f in $taken; do
 	first=$(head -n 1 "$f")
-	case "$first" in
-	"// From roc-native-macos $commit, UPL 1.0 (see platforms/macos/LICENSE-UPL)" | \
-		"# From roc-native-macos $commit, UPL 1.0 (see platforms/macos/LICENSE-UPL)") ;;
-	*) fail "$f: first line is not the header with commit $commit: $first" ;;
-	esac
+	re='^(//|#) From roc-native-macos ([0-9a-f]{40}), UPL 1.0 \(see platforms/macos/LICENSE-UPL\)$'
+	sha=
+	if [[ $first =~ $re ]]; then sha=${BASH_REMATCH[2]}; fi
+	if [ -z "$sha" ] || ! printf '%s\n' "$commits" | grep -qx "$sha"; then
+		fail "$f: first line is not the header with a commit of $up: $first"
+	fi
 	grep -q "^| \`$f\` |" "$up" || fail "$f has no row in $up"
 done
 
@@ -59,7 +61,7 @@ for f in $taken; do
 done
 
 if [ $fails -eq 0 ]; then
-	echo "macos-upstream: pass ($(echo "$taken" | wc -l) taken files, commit $commit)"
+	echo "macos-upstream: pass ($(echo "$taken" | wc -l) taken files, commits $(echo $commits))"
 	exit 0
 fi
 exit 1

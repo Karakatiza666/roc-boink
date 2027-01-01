@@ -265,6 +265,26 @@ pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
     c
 }
 
+/// A notification that no task waits for (a `Notify` post at its time). A tool that cannot show
+/// it is one log line.
+pub fn notify_unwaited(title: &str, body: &str) {
+    let Ok(argv) = argv(true, &format!("{title}\0{body}")) else { return };
+    #[cfg(any(test, feature = "spec"))]
+    record(argv);
+    #[cfg(not(any(test, feature = "spec")))]
+    {
+        let failed = |why: String| crate::links::report(format!("a waiting notification was not shown: {why}"));
+        match on_system(argv, std::env::consts::OS) {
+            Err(why) => failed(why.into()),
+            Ok(argv) => run(argv, None, move |end| match end {
+                End::Exit(st) if !st.success() => failed(format!("the notification program failed ({st})")),
+                End::Failed(e) => failed(super::kind_name(&e)),
+                End::Exit(_) | End::Running => {}
+            }),
+        }
+    }
+}
+
 /// A clicked link's URL (`links.rs`), in its default app. Without a window nothing is opened
 /// (as the clipboard and the file chooser, a headless run stays off the user's desktop); what
 /// does not work is one log line.

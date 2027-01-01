@@ -1,0 +1,11 @@
+test "Controls: pickers"
+ok 1 expect-value label "Day" "2026-01-05"
+ok 2 fill label "Day" "2026-03-04"
+ok 3 expect-value label "Day" "2026-03-04"
+ok 4 fill label "At" "17:45"
+ok 5 expect-value label "At" "17:45"
+ok 6 fill label "Tint" "#ff8800"
+ok 7 expect-value label "Tint" "#ff8800"
+ok 8 expect-visible text "Day is 2026-03-04 at 17:45, tint #ff8800"
+ok 9 expect-law
+passed 9 of 9

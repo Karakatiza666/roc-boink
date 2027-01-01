@@ -23,6 +23,12 @@
         .{ .name = "stop", .doc = "a native control callback has no propagation to stop" },
         .{ .name = "capture", .doc = "the mobile hosts have no pointer capture" },
         .{ .name = "lock", .doc = "the mobile hosts have no pointer lock" },
+        .{ .name = "outside", .doc = "a native control gets its own touches only, not the touches of the screen around it" },
+    },
+    // web-apis 3.6: the observers of a browser.
+    .retired_events = .{
+        .{ .name = "size", .use = "the mobile hosts send no size event. Give the element its size with `width` and `height`." },
+        .{ .name = "visible", .use = "the mobile hosts send no event when an element comes into view. A lazy list (`{#each ... lazy}`) mounts only the rows in view." },
     },
 
     // V1 elements (A1-SPEC.md 2.2), and `image` for the host extensions (PLAN.md 1).
@@ -247,7 +253,14 @@
         .doc = "a lazy list: the LazyColumn of its list has an item for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
     .refused_subs = .{
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        .{ .kind = "notification", .doc = "a click on a notification does not reach a mobile app yet. macOS has `<boink:notification>`." },
+        .{ .kind = "paste", .doc = "a paste outside a text field does not reach a mobile app yet. macOS has `<boink:paste>`." },
+        .{ .kind = "open", .doc = "files opened with a mobile app do not reach it yet. macOS has `<boink:open>`." },
         .{ .kind = "frame", .doc = "the mobile targets have no frame subscription. Use `pose` for a state." },
+        // web-apis 3.1.4: the facts of the page and the media queries of a browser.
+        .{ .kind = "status", .doc = "the mobile hosts do not send the state of the network yet. `<boink:media feature=\"app-state\">` says if the app is in front." },
+        .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. The mobile targets read `prefers-color-scheme` and `app-state` with `<boink:media>`." },
     },
     // Core's entries (packages/core/boink.zon) with the task node (A6) and `persist`. Keep the
     // entries equal to core's: a test in zig/boink/src/schema.zig compares them. The targets narrow

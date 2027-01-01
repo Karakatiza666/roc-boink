@@ -112,7 +112,7 @@ const tasks = @import("tasks.zig");
 const walk_mod = @import("walk.zig");
 const tree_mod = @import("tree.zig");
 const engine_mod = @import("engine/engine.zig");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 const hosted = @import("hosted.zig");
 const devmod = @import("dev.zig");
 /// Text selectors, the exactly-one rule, `expect model|requests|counters` (`--boink-test`).

@@ -89,9 +89,9 @@ Io(s) :: {
 	}
 
 	## Wait until `f` of the model is `Ok`, and give its value. Returns at once
-	## when it already is; else `f` runs again after each write to the model
-	## (level-triggered: it sees the model after a write, not every value in
-	## between). For a task that follows the model without being restarted:
+	## when it already is; else `f` runs again after each write to the model:
+	## a write of a handler, a `bind:` or a task (level-triggered: it sees the
+	## model after a write, not every value in between). For a task that follows the model without being restarted:
 	## a socket that syncs its subscriptions, a scheduler that fills free
 	## slots, a submit that waits for checks.
 	when! : Io(s), (s -> Try(a, e)) => Try(a, [Canceled])
@@ -200,6 +200,39 @@ Io(s) :: {
 	now! : Io(s) => I64
 	now! = |io| (io.call!)(5, 0, "", []).num.to_i64_wrap()
 
+	# ------------------------------------------------------------ random and digests
+
+	## `n` random bytes from the secure source of the host. `n` is at most 65536; a
+	## larger count gives no bytes.
+	random_bytes! : Io(s), U64 => List(U8)
+	random_bytes! = |io, n| (io.call!)(4, n, "", []).body
+
+	## A random UUID (version 4), as "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".
+	uuid! : Io(s) => Str
+	uuid! = |io| {
+		bytes = io.random_bytes!(16).map_with_index(
+			|b, i|
+				match i {
+					6 => b.bitwise_and(0x0f).bitwise_or(0x40)
+					8 => b.bitwise_and(0x3f).bitwise_or(0x80)
+					_ => b
+				},
+		)
+		hex = |start, len| Io.to_hex(bytes.sublist({ start, len }))
+		"${hex(0, 4)}-${hex(4, 2)}-${hex(6, 2)}-${hex(8, 2)}-${hex(10, 6)}"
+	}
+
+	## The hash of `bytes`. No bytes when the host cannot hash (a web page without https).
+	digest! : Io(s), [Sha1, Sha256, Sha384, Sha512], List(U8) => List(U8)
+	digest! = |io, alg, bytes| (io.call!)(16, 0, algorithm_name(alg), bytes).body
+
+	## Lowercase hex of `bytes`.
+	to_hex : List(U8) -> Str
+	to_hex = |bytes| {
+		digits = "0123456789abcdef".to_utf8()
+		Str.from_utf8_lossy(bytes.fold([], |acc, b| acc.append(digits.get((b // 16).to_u64()) ?? '0').append(digits.get((b % 16).to_u64()) ?? '0')))
+	}
+
 	# ------------------------------------------------------------ storage
 
 	## Read `stored`: its value, or why there is none (`Missing`, `Invalid`, `Failed`).
@@ -301,6 +334,11 @@ Io(s) :: {
 	## The hash of the picked file `file` (`Sha1`, `Sha256`, `Sha384`, `Sha512`).
 	digest_file! : Io(s), [Sha1, Sha256, Sha384, Sha512], U32 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
 	digest_file! = |io, alg, file| file_bytes((io.call!)(81, file.to_u64(), algorithm_name(alg), []))
+
+	## The hash of at most `len` bytes of the picked file `file` from byte `start`, for an
+	## upload in parts (`Http.file_part_body`).
+	digest_file_range! : Io(s), [Sha1, Sha256, Sha384, Sha512], U32, U64, U64 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	digest_file_range! = |io, alg, file, start, len| file_bytes((io.call!)(81, file.to_u64(), "${algorithm_name(alg)}\t${start.to_str()}\t${len.to_str()}", []))
 
 	## Save `bytes` as a file the user places: `name` is the suggested name. `Saved`
 	## gives where it went (the web gives the name: a download has no answer, so it
@@ -425,8 +463,10 @@ Io(s) :: {
 	## What a narrowed `Io` may do (`restrict`): `net` HTTP and WebSockets,
 	## `stdio` standard input and output and `exit!`, `files` the file system and
 	## picked files, `storage` local and session storage, `processes` child
-	## processes, `desktop` the clipboard, opening URLs, notifications,
-	## environment variables. Time, the model and starting tasks are always allowed.
+	## processes, `desktop` the clipboard, the microphone and camera, sounds, opening
+	## URLs, notifications, environment variables. JS effects (`Js`) can do anything, so
+	## they need all six. Time, random bytes, digests, the model and starting tasks are
+	## always allowed.
 	Allow : { net : Bool, stdio : Bool, files : Bool, storage : Bool, processes : Bool, desktop : Bool }
 
 	## An `Io` that can do only what `allow` says: a denied operation answers
@@ -447,7 +487,54 @@ Io(s) :: {
 		start!: |key, child!| (io.start!)(key, |c| child!(Io.restrict(c, allow))),
 	}
 
+	## The group of an operation kind (DESIGN.md 5.3), for `restrict` and core `Grant`: `Net`
+	## HTTP, WebSockets and TCP; `Stdio` standard input and output and `exit!`; `Files` paths,
+	## picked files, folders and SQLite; `Storage` local and session storage; `Desktop` the
+	## clipboard, the microphone and camera, sounds, opening URLs, notifications, environment
+	## variables, print and announce; `Processes` child processes; `Js` JS effects; `Free`
+	## time, random bytes, digests, keys, the model, tasks, workers and the region.
+	Group : [Net, Stdio, Files, Storage, Desktop, Processes, Js, Free]
+
+	## The group of `kind`: 1, 19 to 28, 105 to 109 (HTTP transfers) and 210 to 213 (TCP)
+	## `Net`; 10, 11, 15 `Stdio`; 30 to 39, 80 to 89, 166 (the waveform of a file), 190 to 198
+	## (folders) and 220 to 226 (SQLite) `Files`; 70 to 79 `Storage`; 40 to 47, 160 to 179
+	## (media, but 168, the permission state) and 180 to 188 `Desktop`; 50 to 59 `Processes`;
+	## 230 to 239 `Js`; every other kind `Free`.
+	kind_group : U32 -> Io.Group
+	kind_group = |kind|
+		if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) or (kind >= 210 and kind <= 213) {
+			Net
+		} else if kind == 10 or kind == 11 or kind == 15 {
+			Stdio
+		} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) or kind == 166 or (kind >= 190 and kind <= 198) or (kind >= 220 and kind <= 226) {
+			Files
+		} else if kind >= 70 and kind <= 79 {
+			Storage
+		} else if (kind >= 40 and kind <= 47) or (kind >= 160 and kind <= 179 and kind != 168) or (kind >= 180 and kind <= 188) {
+			Desktop
+		} else if kind >= 50 and kind <= 59 {
+			Processes
+		} else if kind >= 230 and kind <= 239 {
+			Js
+		} else {
+			Free
+		}
+
 	# ------------------------------------------------------------ tests
+
+	## For core `Js.faked`: an `Io` that answers an operation with `answer` where it gives one,
+	## and sends it to the host where it gives `Err(Pass)`. The tasks it starts do the same.
+	intercept : Io(s), (U32, U64, Str -> Try(Io.Answer, [Pass])) -> Io(s)
+	intercept = |io, answer| {
+		call!: |kind, n, text, bytes|
+			match answer(kind, n, text) {
+				Ok(a) => a
+				Err(Pass) => (io.call!)(kind, n, text, bytes)
+			},
+		write!: io.write!,
+		model!: io.model!,
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.intercept(c, answer))),
+	}
 
 	## For tests, with no host: HTTP answers from `script` (first entry with
 	## the method and URL; `Network("no script entry")` when none), sleeps and
@@ -505,25 +592,19 @@ finish! = |io, result|
 		}
 	}
 
-# The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 and 105 to 109 (HTTP
-# transfers) net; 10, 11, 15 stdio; 30 to 39 and 80 to 89 files; 70 to 79 storage;
-# 40 to 47 desktop; 50 to 59 processes; the rest (time, keys, the model, tasks) always.
+# Whether `allow` lets an operation of `kind` through (`restrict`). JS effects can do
+# anything, so they need all six groups.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
-	if kind == 1 or (kind >= 19 and kind <= 28) or (kind >= 105 and kind <= 109) {
-		allow.net
-	} else if kind == 10 or kind == 11 or kind == 15 {
-		allow.stdio
-	} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) {
-		allow.files
-	} else if kind >= 70 and kind <= 79 {
-		allow.storage
-	} else if kind >= 40 and kind <= 47 {
-		allow.desktop
-	} else if kind >= 50 and kind <= 59 {
-		allow.processes
-	} else {
-		Bool.True
+	match Io.kind_group(kind) {
+		Net => allow.net
+		Stdio => allow.stdio
+		Files => allow.files
+		Storage => allow.storage
+		Desktop => allow.desktop
+		Processes => allow.processes
+		Js => allow.net and allow.stdio and allow.files and allow.storage and allow.processes and allow.desktop
+		Free => Bool.True
 	}
 
 expect {
@@ -605,3 +686,33 @@ expect {
 }
 
 expect unpack({ status: 2, body: [] }).text == ""
+
+# The groups of the system service kinds, at both ends of each range.
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	desktop = { ..none, desktop: Bool.True }
+	!allowed(none, 180) and !allowed(none, 188) and allowed(desktop, 180) and allowed(desktop, 188) and allowed(none, 168) and allowed(none, 189)
+}
+
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	files = { ..none, files: Bool.True }
+	!allowed(none, 190) and !allowed(none, 198) and allowed(files, 190) and allowed(files, 198) and allowed(none, 199)
+}
+
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	net = { ..none, net: Bool.True }
+	!allowed(none, 210) and !allowed(none, 213) and allowed(net, 210) and allowed(net, 213) and allowed(none, 209) and allowed(none, 214)
+}
+
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	files = { ..none, files: Bool.True }
+	!allowed(none, 220) and !allowed(none, 226) and allowed(files, 220) and allowed(files, 226) and allowed(none, 219) and allowed(none, 227)
+}
+
+expect {
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	allowed(none, 143) and allowed(none, 200) and allowed(none, 240)
+}

@@ -3310,6 +3310,7 @@ dependencies = [
  "blitz-traits",
  "boink-sched",
  "fontique",
+ "getrandom 0.4.3",
  "keyboard-types",
  "libc",
  "libloading 0.8.9",

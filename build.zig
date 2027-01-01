@@ -49,6 +49,7 @@
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //!   zig build android-archive  examples/android/counter as the x64glibc and arm64glibc app archives, checked (A3)
 //!   zig build android-engine, android-engine-test  the Android engine adapter (staged macOS adapter, A4) and its tests
+//!   zig build android-linux       the Linux test host of the Android platform (`boink test --host=android`)
 //!   zig build android-linux-test  the Android template apps on the recording sink (tests/android/), parity with tests/macos/
 //!   zig build dev-android         `boink dev` on an Android app with a fake adb (scripts/dev-android.sh)
 //!   zig build dev-ios             `boink dev` on an iOS app with a fake simctl (scripts/dev-ios.sh linux)
@@ -58,10 +59,13 @@
 //!   zig build -Dgpu gpu-present-x11  the DVUI present thread on an X11 window of an Xvfb (a real swapchain)
 //!   zig build -Dgpu wgpu-licenses  the license list of wgpu-native (scripts/wgpu-licenses.py, needs cargo) into zig-out/wgpu/THIRD_PARTY_LICENSES.md
 //!   zig build anim-test  the animation specs of the mobile hosts (hostlib/anim) and their vectors (tests/mobile/anim); compiled for iOS and Android
+//!   zig build hostlib-sqlite-test  SQLite of the native hosts (hostlib/sqlite) on the amalgamation (fetched once, about 3 MB); compiled for macOS (system library)
 //!   zig build ios-engine  the engine for the iOS simulator and iOS devices into zig-out/ios/, symbols checked
 //!   zig build -Dgpu ios-wgpu  the static wgpu-native of both iOS slices into zig-out/ios/, with its headers and licenses
 //!   zig build ios-archive  examples/ios/counter as iOS and Linux archives, marked with `boink ios-retag`, checked (tests/ios/archive.py)
 //!   zig build ios-release-test  the roc-boink-ios release bundle on Linux, with fake host libraries and a fake xcrun (scripts/release-ios.sh self-test)
+//!   zig build hostlib-tcp-test  TCP and TLS of the native hosts (hostlib/net) against loopback servers
+//!                               (needs python3 and openssl); compiled for macOS and Windows
 //!   zig build ios-core-test  the Swift core of the iOS host (platforms/ios/host/Core, no SwiftUI) on Linux, against the shared parser (hostlib/anim)
 //!   zig build android-batch-replay  the Kotlin host (platforms/android/host): P1 corpus replay, lifecycle, arena, disposal, JNI bridge (A7)
 //!   zig build android-apk  counter linked by NDK clang for both ABIs, ELF checks, Gradle APK, offline APK checks (A8)
@@ -472,6 +476,15 @@ pub fn build(b: *std.Build) void {
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep; blocks-test, the 64-bit block handles; depth-cap-test, the element depth cap of 512 on the web; strip-js-test, the comment stripper of the release runtime.js");
     for ([_]*std.Build.Step{ test_roc, test_roc_host, test_native, test_node }) |s| test_step.dependOn(s);
+    // The core calls for the clipboard, media, random bytes and digests, the JS effects, the grants
+    // and SQLite: pure expects, and a `main!` for the calls that are effects (an expect cannot run one).
+    for ([_][]const u8{ "tests/unit/WebApisTests.roc", "tests/unit/JsEffectTests.roc", "tests/unit/GrantTests.roc", "tests/unit/SqliteTests.roc", "tests/unit/OsTests.roc" }) |file| {
+        for ([_][]const u8{ "test", "run" }) |mode| {
+            const t = b.addSystemCommand(&.{ roc, mode, roc_lower, file });
+            t.has_side_effects = true;
+            test_roc.dependOn(&t.step);
+        }
+    }
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
     const roc_test_layers = b.addSystemCommand(&.{ "scripts/roc-ok.sh", roc, "test", roc_lower, "tests/unit/main.roc" });
@@ -629,6 +642,12 @@ pub fn build(b: *std.Build) void {
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
     test_native.dependOn(&b.addRunArtifact(store_test).step);
+    // The IO pool of the native hosts (hostlib/io; not in hostlib/root.zig): the OS layer, the
+    // completion queue, a write, read and digest on the pool.
+    const hostio_run = b.addRunArtifact(b.addTest(.{ .name = "hostio", .root_module = hostIoTest(b, native, .Debug) }));
+    hostio_run.has_side_effects = true;
+    test_native.dependOn(&hostio_run.step);
+    b.step("hostio-test", "The IO pool of the native hosts (hostlib/io): OS layer, completion queue, pool (part of test-native)").dependOn(&hostio_run.step);
     // The public-suffix lookup of the native hosts' cookie jars (hostlib/psl.zig, F12): the
     // official test vectors against the trie that psl_gen.zig builds from the pinned list.
     const psl_test = b.addTest(.{ .name = "hostlib-psl", .root_module = pslModule(b, native, .Debug) });
@@ -974,6 +993,8 @@ pub fn build(b: *std.Build) void {
     addTailwind(b);
     addMacosEngine(b);
     addAnim(b);
+    addSqlite(b);
+    addTcp(b);
     addGpu(b, dvui);
     addIosCore(b);
     addIosEngine(b);
@@ -1017,7 +1038,7 @@ fn addMacosEngine(b: *std.Build) void {
     turn.stdio = .inherit;
     test_step.dependOn(&turn.step);
     var last: ?*std.Build.Step = null;
-    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig", "platforms/macos/engine/work_hint.zig" }) |f| {
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/controls.zig", "platforms/macos/engine/sockets.zig", "platforms/macos/engine/text.zig", "platforms/macos/engine/nav.zig", "platforms/macos/engine/lifecycle.zig", "platforms/macos/engine/conn_ids.zig", "platforms/macos/engine/call_kinds.zig", "platforms/macos/engine/grants.zig", "platforms/macos/engine/storage_sync.zig", "platforms/macos/engine/adapter_test.zig", "platforms/macos/engine/anim_eval.zig", "platforms/macos/engine/scene_eval.zig", "platforms/macos/engine/frame.zig", "platforms/macos/engine/work_hint.zig" }) |f| {
         const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
@@ -1087,7 +1108,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box with `boink build
+//                            examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus, panes, stopwatch and status_item with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -1111,11 +1132,14 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         },
     }) });
     addJobs(b, host.root_module);
+    addSqliteModule(b, host.root_module);
+    // Compiled into the archive itself: an app is linked with libhost.a alone.
+    addSqliteAmalgamationSource(b, host.root_module);
     addAndroidGpu(b, host.root_module);
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec and loads_box for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter, todos, fade, tasks, about, search, edits, dict, value, rec, loads_box, windows, menus, panes, stopwatch and status_item for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     // `roc`: built with roc, not boink; `code`: the exit status the run must give.
     const apps = [_]struct { name: []const u8, module: []const u8, dir: []const u8 = "", roc: bool = false, code: u8 = 0, media: bool = false }{
         .{ .name = "counter", .module = "Counter" },
@@ -1136,12 +1160,27 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "rec", .module = "Rec" },
         // K3: loads in a `box` and in a `text` (the step list of the AppKit run, `app loads_box`).
         .{ .name = "loads_box", .module = "Boxed" },
+        // MS-W1: a `<window>` element with its attributes and events.
+        .{ .name = "windows", .module = "Notes" },
+        // MS-M2: menus: the menu bar, a context menu, a menu button and menu keys.
+        .{ .name = "menus", .module = "Notes" },
+        // MS-TB1, MS-SP1: the toolbar and its search field, the split view and the side panes.
+        .{ .name = "panes", .module = "Notes" },
+        // MS-SP1: a third child of a split is a host stop (exit 3).
+        .{ .name = "split_third", .module = "Third", .dir = "tests/macos/split_third", .code = 3 },
+        // MS-W2: a view outside every window, beside a mounted window, is a host stop (exit 3).
+        .{ .name = "window_stray", .module = "Stray", .dir = "tests/macos/window_stray", .code = 3 },
+        // MS-W2: the app ends when its last window goes.
+        .{ .name = "window_end", .module = "Stray", .dir = "tests/macos/window_stray" },
         // GPU15: the GPU kinds with no libboink_gpu (status 3); with it: macos-gpu-test.
         .{ .name = "gpu-nolib", .module = "Groups", .dir = "tests/macos/gpu" },
         // F6: the frame loop with no libboink_gpu; with it: macos-gpu-test.
         .{ .name = "frame-nolib", .module = "Game", .dir = "tests/macos/frame" },
         // R4b: the labeled refresh of the frame loop.
         .{ .name = "frame-write", .module = "Game", .dir = "tests/macos/frame_write" },
+        .{ .name = "stopwatch", .module = "Stopwatch" },
+        // MS-SI1: status items with a host stop at the end (two with one key).
+        .{ .name = "status_item", .module = "Status", .dir = "tests/macos/status_item", .code = 3 },
         // The texts of the page for the frame loop (`Frame.tell!`).
         .{ .name = "frame-tell", .module = "Game", .dir = "tests/macos/frame_tell" },
         // Tasks that follow the frame loop, and the replay of a tape.
@@ -1269,6 +1308,8 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     spec.has_side_effects = true;
     spec.stdio = .inherit;
     if (boink_step) |s| spec.step.dependOn(s);
+    // An example with a Build.roc (voice_memo) builds through the plugin runner.
+    spec.step.dependOn(&b.top_level_steps.get("plugin-host").?.step);
     b.step("macos-linux-spec", "Run the specs of examples/macos/*/specs on the macOS platform's Linux test host (spec mode) and compare their verdict lines with the .verdict goldens").dependOn(&spec.step);
 }
 
@@ -1436,6 +1477,125 @@ fn addAnim(b: *std.Build) void {
         step.dependOn(&b.addInstallFile(lib.getEmittedBin(), b.fmt("anim/{s}/libboink_anim.a", .{x[0]})).step);
     }
     step.dependOn(&b.addInstallFile(b.path("hostlib/anim/boink_anim.h"), "anim/include/boink_anim.h").step);
+}
+
+// ==================================================================== SQLite of the native hosts (design 0010, MV-SV21)
+//   zig build hostlib-sqlite-test  hostlib/sqlite on the SQLite amalgamation (the lazy dependency
+//                                  sqlite_amalgamation, fetched only by this step and by hosts that
+//                                  link it): the wire, a thread per database, pages, the lock, the
+//                                  cache, cancels; then sqlite.zig compiled for aarch64-macos, where
+//                                  it loads the system library instead
+fn addSqlite(b: *std.Build) void {
+    const step = b.step("hostlib-sqlite-test", "SQLite of the native hosts (hostlib/sqlite) on the amalgamation; compiled for macOS (system library)");
+    const host = b.graph.host;
+    const amalgamation = sqliteAmalgamation(b, host, .Debug) orelse return;
+    const mod = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite_test.zig"),
+        .target = host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, host, .Debug) }},
+    });
+    mod.linkLibrary(amalgamation);
+    const run = b.addRunArtifact(b.addTest(.{ .name = "hostlib-sqlite", .root_module = mod }));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+    // The Apple path (dlopen of the system library) compiles; only the Mac runner runs it.
+    const mac = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "aarch64-macos" }) catch unreachable);
+    const mac_obj = b.addObject(.{ .name = "hostlib-sqlite-macos", .root_module = b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/compile_check.zig"),
+        .target = mac,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostsqlite", .module = hostSqlite(b, mac, .ReleaseSafe) }},
+    }) });
+    step.dependOn(&mac_obj.step);
+}
+
+/// Module `hostsqlite` (hostlib/sqlite). On a non-Apple target the host must also link
+/// `sqliteAmalgamation`.
+fn hostSqlite(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
+    });
+}
+
+/// The SQLite amalgamation (public domain) as a static library, for hosts on targets without
+/// a system SQLite that hostlib/sqlite loads (Linux, Windows, later Android). Null until the
+/// lazy dependency is fetched (zig fetches it and runs the build again).
+fn sqliteAmalgamation(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) ?*std.Build.Step.Compile {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return null;
+    const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    addSqliteSource(dep, mod);
+    return b.addLibrary(.{ .linkage = .static, .name = "sqlite3", .root_module = mod });
+}
+
+/// The amalgamation as a C source of `mod`. Nothing until the dependency is fetched.
+fn addSqliteAmalgamationSource(b: *std.Build, mod: *std.Build.Module) void {
+    const dep = b.lazyDependency("sqlite_amalgamation", .{}) orelse return;
+    addSqliteSource(dep, mod);
+}
+
+fn addSqliteSource(dep: *std.Build.Dependency, mod: *std.Build.Module) void {
+    mod.addCSourceFile(.{
+        .file = dep.path("sqlite3.c"),
+        .flags = &.{
+            "-DSQLITE_THREADSAFE=1", // serialized, as the system library of Apple
+            "-DSQLITE_DQS=0", // a double-quoted text is a name, never a string
+            "-DSQLITE_DEFAULT_MEMSTATUS=0",
+            "-DSQLITE_OMIT_LOAD_EXTENSION", // no dlopen of extension files
+            "-DSQLITE_OMIT_SHARED_CACHE",
+            "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
+            "-DSQLITE_USE_ALLOCA",
+        },
+    });
+}
+
+// ==================================================================== TCP of the native hosts (design 0010, MV-SV25)
+//   zig build hostlib-tcp-test  hostlib/net: the transports, and TCP and TLS connections against
+//                               servers on 127.0.0.1 (the TLS one is Python's `ssl` with a
+//                               certificate that openssl makes for the run); then compiled for
+//                               aarch64-macos and x86_64-windows
+fn addTcp(b: *std.Build) void {
+    const step = b.step("hostlib-tcp-test", "TCP and TLS of the native hosts (hostlib/net) against loopback servers; compiled for macOS and Windows");
+    const host = b.graph.host;
+    const tls_records = b.dependency("tls_records", .{}).module("tls_records");
+
+    const hostio = hostIo(b, host, .Debug);
+    const unit_mod = hostNet(b, host, .Debug, hostio, tls_records);
+    unit_mod.link_libc = true;
+    const unit = b.addRunArtifact(b.addTest(.{ .name = "hostlib-net", .root_module = unit_mod }));
+    unit.has_side_effects = true;
+    step.dependOn(&unit.step);
+
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("hostlib/net/tcp_test.zig"),
+        .target = host,
+        .optimize = .Debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "hostnet", .module = hostNet(b, host, .Debug, hostIo(b, host, .Debug), tls_records) }},
+    });
+    const run = b.addRunArtifact(b.addTest(.{ .name = "hostlib-tcp", .root_module = test_mod }));
+    // The test starts the TLS server by its path in the repository.
+    run.setCwd(b.path("."));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+
+    for ([_][]const u8{ "aarch64-macos", "x86_64-windows-gnu" }) |triple| {
+        const target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+        const obj = b.addObject(.{ .name = b.fmt("hostlib-tcp-{s}", .{triple}), .root_module = b.createModule(.{
+            .root_source_file = b.path("hostlib/net/compile_check.zig"),
+            .target = target,
+            .optimize = .ReleaseSafe,
+            .link_libc = target.result.os.tag == .macos,
+            .imports = &.{.{ .name = "hostnet", .module = hostNet(b, target, .ReleaseSafe, hostIo(b, target, .ReleaseSafe), tls_records) }},
+        }) });
+        step.dependOn(&obj.step);
+    }
 }
 
 // ==================================================================== GPU kinds of the native hosts (GPU13)
@@ -1734,6 +1894,8 @@ fn addIosCore(b: *std.Build) void {
 //   zig build android-engine-test  the Fake replay of the staged adapter (adapter_test.zig), the
 //                                  header layout (header_test.zig), the ELF symbol check of both
 //                                  archives (elf_check.zig)
+//   zig build android-linux        zig-out/android-linux/libhost.a: the recording sink, the spec
+//                                  host of `boink test --host=android`
 //   zig build android-linux-test   examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch} and
 //                                  tests/android/lazy_tpl on the recording sink against tests/android/<app>.out
 //                                  (-Dandroid-update writes them, -Dandroid-only=NAME), then
@@ -2181,6 +2343,10 @@ fn addAndroidLinux(b: *std.Build, roc: []const u8, dir: std.Build.LazyPath) void
     }) });
     addJobs(b, host.root_module);
     addAndroidGpu(b, host.root_module);
+    // The spec host of `boink test --host=android` (zig/boink/src/spectest.zig): the macOS Linux
+    // test host's spec mode with the Android root.
+    const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "android-linux" }, "libhost.a");
+    b.step("android-linux", "Build the Linux test host of the Android platform (the macOS recording sink with the Android engine root) into zig-out/android-linux/libhost.a").dependOn(&install.step);
     const step = b.step("android-linux-test", "Build examples/android/{counter,controls,rows,fade,motion,tasks,search,fetch,persist,net}, tests/android/lazy_tpl and tests/spec/loads_l3/android.roc for x64glibc, run them on the Android recording sink, compare with tests/android/<app>.out and with the macOS twin's transcript (tests/android/parity.py)");
     // `twin`: the transcript of tests/macos that the op stream must match (rules: <app>.parity).
     // `app`: an L3 app at that path, with `module` the .roc module beside it.
@@ -2464,9 +2630,10 @@ fn addAndroidRuntime(b: *std.Build) void {
     cross.addFileInput(b.path("platforms/dvui/host/guard.zig"));
     cross.addFileInput(b.path("platforms/dvui/host/fiber.zig"));
     cross.addFileInput(b.path("platforms/dvui/host/os.zig"));
+    cross.addFileInput(b.path("hostlib/io/os.zig"));
     b.step("android-runtime", "Cross-build the task scheduler, host library and harnesses for aarch64 and x86_64 Android (needs the NDK)").dependOn(&cross.step);
     const step = b.step("android-runtime-test", "Run the guard, fiber, scheduler and ABI tests natively, then cross-build them for Android");
-    const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true });
+    const sched = b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = native, .optimize = .Debug, .link_libc = true, .imports = &.{.{ .name = "hostio", .module = hostIo(b, native, .Debug) }} });
     const tests = [_]*std.Build.Step.Compile{
         b.addTest(.{ .name = "android-sched", .root_module = sched }),
         b.addTest(.{ .name = "android-abi", .root_module = b.createModule(.{
@@ -2494,8 +2661,9 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             .root_source_file = b.path(if (test_entries) "platforms/macos/engine/test_root.zig" else "platforms/macos/engine/root.zig"),
             .target = target,
             .optimize = optimize,
-            // libSystem on macOS (the scheduler's clock, the fiber stacks, the guard's signals).
-            .link_libc = target.result.os.tag.isDarwin(),
+            // libSystem on macOS (the scheduler's clock, the fiber stacks, the guard's signals), and
+            // libc on the build machine's library for the IO pool (`getenv`, `environ`).
+            .link_libc = target.result.os.tag.isDarwin() or target.result.os.tag == .linux,
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) },
                 .{ .name = "sched", .module = macosSched(b, target, optimize) },
@@ -2504,6 +2672,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
         }),
     });
     addJobs(b, lib.root_module);
+    addSqliteModule(b, lib.root_module);
     addAndroidGpu(b, lib.root_module);
     return lib;
 }
@@ -2606,9 +2775,33 @@ fn addIosArchive(b: *std.Build, roc: []const u8) void {
 }
 
 /// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig,
-/// guard.zig and os.zig), shared unchanged.
+/// guard.zig and os.zig over hostlib/io), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+    return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }} });
+}
+
+/// The OS layer, completion queue and IO pool of the native hosts (hostlib/io, module
+/// `hostio`). The DVUI host's os.zig imports it, so each module of a DVUI host file (sched.zig
+/// too) needs it, as one module per compilation.
+fn hostIo(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/io/root.zig"), .target = target, .optimize = optimize });
+}
+
+/// Module `hostnet` (hostlib/net): TCP and TLS connections and the byte transports. `hostio`
+/// and `tls_records` are the importer's own modules when it imports them too (one module per
+/// file in a compilation).
+fn hostNet(b: *std.Build, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, hostio: *std.Build.Module, tls_records: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = b.path("hostlib/net/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{ .{ .name = "hostio", .module = hostio }, .{ .name = "tls_records", .module = tls_records } },
+    });
+}
+
+/// The module of hostlib/io's own tests (libc: the pool's `getenv`).
+fn hostIoTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/io/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
 }
 
 /// The GPU kinds of the Android or macOS engine module `m` (GPU14, GPU15): only the C table of hostlib/gpu/api.zig.
@@ -3113,12 +3306,24 @@ fn androidTimesLib(b: *std.Build, target: std.Build.ResolvedTarget) *std.Build.S
 /// `m`: over `m`'s own scheduler module, so the job threads and the tasks share one stack guard.
 fn addJobs(b: *std.Build, m: *std.Build.Module) void {
     const sched = m.import_table.get("sched").?;
+    // The IO pool of the adapter (svc_io.zig), the module instance of the scheduler.
+    m.addImport("hostio", sched.import_table.get("hostio").?);
+    // TCP and TLS (svc_tcp.zig), over the same hostio.
+    m.addImport("hostnet", hostNet(b, m.resolved_target, m.optimize, sched.import_table.get("hostio").?, b.dependency("tls_records", .{}).module("tls_records")));
     m.addImport("jobs", b.createModule(.{
         .root_source_file = b.path("hostlib/jobs/jobs.zig"),
         .target = m.resolved_target,
         .optimize = m.optimize,
         .imports = &.{.{ .name = "sched", .module = sched }},
     }));
+}
+
+/// hostlib/sqlite for the engine module `m` (svc_sqlite.zig), over the `hostio` of `m`, so
+/// both use one completion queue. Call after `addJobs`.
+fn addSqliteModule(b: *std.Build, m: *std.Build.Module) void {
+    const sqlite = hostSqlite(b, m.resolved_target.?, m.optimize.?);
+    sqlite.addImport("hostio", m.import_table.get("hostio").?);
+    m.addImport("hostsqlite", sqlite);
 }
 
 /// Storage and picked files (hostlib/store.zig, M11, M13): the macOS adapter's store, shared
@@ -3308,6 +3513,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
                 .target = target,
                 .optimize = mode,
                 .link_libc = true,
+                .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, mode) }},
             }),
         });
         if (fiber_cross) |c| {
@@ -3324,6 +3530,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         .target = target,
         .optimize = dvui_optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, dvui_optimize) }},
     });
     // The app: app.roc, its platform pf/, and Big.roc (mode 3, 16 KiB frames) generated
     // by genbig.py, staged in one directory.
@@ -3408,24 +3615,20 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
         .target = target,
         .optimize = dvui_optimize,
     }) }));
+    const net_hostio = hostIo(b, target, dvui_optimize);
     const net_mod = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/net.zig"),
         .target = target,
         .optimize = dvui_optimize,
         .link_libc = true,
         .sanitize_thread = dvui_tsan,
-        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "jar", .module = jarModule(b, null, null) } },
+        .imports = &.{ .{ .name = "tls_records", .module = tls_records }, .{ .name = "jar", .module = jarModule(b, null, null) }, .{ .name = "hostio", .module = net_hostio }, .{ .name = "hostnet", .module = hostNet(b, target, dvui_optimize, net_hostio, tls_records) } },
     });
     const net_unit = b.addRunArtifact(b.addTest(.{ .name = "net-unit", .root_module = net_mod }));
     net_unit.has_side_effects = true;
-    const jobs_unit = b.addRunArtifact(b.addTest(.{ .name = "jobs-unit", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/dvui/host/jobs.zig"),
-        .target = target,
-        .optimize = dvui_optimize,
-        .link_libc = true,
-        .sanitize_thread = dvui_tsan,
-        .imports = &.{.{ .name = "store", .module = hostStore(b, target, dvui_optimize) }},
-    }) }));
+    // The completion queue, the OS layer and the IO pool (hostlib/io).
+    const hostio_unit = b.addRunArtifact(b.addTest(.{ .name = "hostio-unit", .root_module = hostIoTest(b, target, dvui_optimize) }));
+    hostio_unit.has_side_effects = true;
     const net_wire = b.addTest(.{ .name = "net-wire", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/dvui/net/net_test.zig"),
         .target = target,
@@ -3440,8 +3643,8 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     net_run.has_side_effects = true;
     net_run.stdio = .inherit;
     net_run.step.dependOn(&net_unit.step);
+    net_run.step.dependOn(&hostio_unit.step);
     net_run.step.dependOn(&tls_unit.step);
-    net_run.step.dependOn(&jobs_unit.step);
     net_step.dependOn(&net_run.step);
 
     // Phase 7: the engine fork, the retained tree, the render law. No DVUI. Zig unit tests
@@ -3451,7 +3654,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tokens.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/motion.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig", "platforms/dvui/host/nav.zig", "platforms/dvui/host/platform.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{
             .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}),
             .root_module = b.createModule(.{
@@ -3460,7 +3663,7 @@ fn addDvui(b: *std.Build, roc: []const u8) DvuiOptions {
                 .optimize = dvui_optimize,
                 // motion.zig reads the environment of libc; nav.zig (the router's glue) and tokens.zig use the C allocator.
                 .link_libc = std.mem.endsWith(u8, f, "motion.zig") or std.mem.endsWith(u8, f, "tokens.zig") or std.mem.endsWith(u8, f, "/nav.zig"),
-                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") }, .{ .name = "boink_nav", .module = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }) } },
+                .imports = &.{ .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }, .{ .name = "taffy", .module = b.dependency("taffy", .{}).module("taffy") }, .{ .name = "boink_nav", .module = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nav.zig") }) }, .{ .name = "hostio", .module = hostIo(b, target, dvui_optimize) } },
             }),
         }));
         t.has_side_effects = true;
@@ -3947,6 +4150,8 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
+    // `boink test --host=dvui` of this checkout links each app with this object (spectest.zig).
+    b.step("spec-dvui-host", "The DVUI spec host as an object, zig-out/spec-dvui/host.o (boink test --host=dvui)").dependOn(&b.addInstallFileWithDir(host_obj.getEmittedBin(), .{ .custom = "spec-dvui" }, "host.o").step);
     const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
     run.addFileArg(host_obj.getEmittedBin());
     run.setEnvironmentVariable("DVUI_ROC_TARGET", dvuiRocTarget(target));
@@ -4132,10 +4337,26 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
         .imports = &.{.{ .name = "sched", .module = m }},
     }));
     m.addImport("jar", jarModule(b, null, null));
-    m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
+    // The OS layer, completion queue and IO pool (hostlib/io) of os.zig, tasks.zig and the IO threads.
+    const hostio = hostIo(b, null, null);
+    m.addImport("hostio", hostio);
+    const tls_records = b.dependency("tls_records", .{}).module("tls_records");
+    m.addImport("tls_records", tls_records);
+    m.addImport("hostnet", hostNet(b, null, null, hostio, tls_records));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
     m.addImport("store", b.createModule(.{ .root_source_file = b.path("hostlib/store.zig") }));
+    // Core `Sqlite` (hostlib/sqlite), with the host's one `hostio`. Apple loads the system
+    // library; elsewhere the amalgamation is compiled into the host, so no link line names it.
+    m.addImport("hostsqlite", b.createModule(.{
+        .root_source_file = b.path("hostlib/sqlite/sqlite.zig"),
+        .imports = &.{.{ .name = "hostio", .module = m.import_table.get("hostio").? }},
+    }));
+    if (!m.resolved_target.?.result.os.tag.isDarwin()) {
+        if (b.lazyDependency("sqlite_amalgamation", .{})) |dep| addSqliteSource(dep, m);
+        // No UBSan calls in the C code: `zig cc` links the host objects, with no runtime for them.
+        m.sanitize_c = .off;
+    }
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
     // DV3: the router's history (the macOS host's nav.zig, used as it is; docs/DVUI_PARITY_DESIGN.md 4.1).
@@ -4337,6 +4558,8 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         .{ .name = "storeprobe", .src = "tests/dvui/apps/storeprobe.roc" },
         // ST9: two processes on one storage file.
         .{ .name = "storewatch", .src = "tests/dvui/apps/storewatch.roc" },
+        // Core `Sqlite` on the host's SQLite (hostlib/sqlite).
+        .{ .name = "dbprobe", .src = "tests/dvui/apps/dbprobe.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
@@ -4354,7 +4577,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         link.addFileArg(if (app.spec) spec_obj.getEmittedBin() else host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected" }) |f|
+    for ([_][]const u8{ "run.sh", "storewatch-a.txt", "storewatch-b.txt", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected", "dbprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
     for ([_][]const u8{ "dashboard", "search", "uploads", "checks", "signup", "chat", "ticker" }) |f| {
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}.scm", .{f})));
@@ -4372,6 +4595,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
     }) });
     // `core.Worker` (hostlib/jobs) over the DVUI scheduler: a stop of a pure loop, a stack
     // overflow, a timeout, a cancel.
@@ -4384,6 +4608,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
             .root_source_file = b.path("platforms/dvui/host/sched.zig"),
             .target = target,
             .optimize = optimize,
+            .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
         }) }},
     }) });
     if (!dvuiRunsHere(b, target)) {
@@ -4395,12 +4620,15 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         const c = CrossRun.init(b, step, target, "sched");
         c.unit(unit_exe);
         c.unit(jobs_exe);
-        // The OS layer's own tests (os.zig: event, files, directories, clocks, and the pure ones).
+        // The OS layer's own tests (hostlib/io: event, files, directories, clocks, and the pure
+        // ones; with the completion queue and the IO pool), then the DVUI host's part (os.zig).
+        c.unit(b.addTest(.{ .name = "hostio-unit", .root_module = hostIoTest(b, target, optimize) }));
         c.unit(b.addTest(.{ .name = "os-unit", .root_module = b.createModule(.{
             .root_source_file = b.path("platforms/dvui/host/os.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
+            .imports = &.{.{ .name = "hostio", .module = hostIo(b, target, optimize) }},
         }) }));
         const host_obj = b.addObject(.{ .name = "dvui-host-sched", .root_module = b.createModule(.{
             .root_source_file = b.path("platforms/dvui/host/main.zig"),

@@ -16,7 +16,8 @@
 
 import AppKit
 
-/// The window's content view: the one tracking area every hover comes from.
+/// The content view of a window, a sheet or a popover: the one tracking area every hover in it
+/// comes from.
 final class ContentView: NSView {
     weak var host: Host?
 
@@ -32,18 +33,24 @@ final class ContentView: NSView {
     // A spec run is driven by its steps alone (`move`, `hover`, `leave`),
     // never by wherever the person's pointer happens to be.
     private var live: Bool { !Host.scripted }
+    /// The window it is in, when that is one of the host's (MS-W2: each window, sheet and
+    /// popover) and no sheet is over it.
+    private var hosting: NSWindow? {
+        guard let window, window.attachedSheet == nil, host?.hostsPointer(window) == true else { return nil }
+        return window
+    }
 
-    override func mouseMoved(with event: NSEvent) { if live { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseEntered(with event: NSEvent) { if live { host?.pointer(at: event.locationInWindow, time: event.timestamp) } }
-    override func mouseExited(with event: NSEvent) { if live { host?.pointerLeft() } }
+    override func mouseMoved(with event: NSEvent) { if live, let w = hosting { host?.pointer(at: event.locationInWindow, in: w, time: event.timestamp) } }
+    override func mouseEntered(with event: NSEvent) { if live, let w = hosting { host?.pointer(at: event.locationInWindow, in: w, time: event.timestamp) } }
+    override func mouseExited(with event: NSEvent) { if live && hosting != nil { host?.pointerLeft() } }
 }
 
 extension Host {
     static let scripted = driven
 
-    /// The pointer is at `point`, in window coordinates, moved by an event
-    /// at `time` (`systemUptime`; a driven move is now).
-    func pointer(at point: NSPoint, time: Double = Bench.now()) {
+    /// The pointer is at `point`, in the coordinates of `window`, moved by an
+    /// event at `time` (`systemUptime`; a driven move is now).
+    func pointer(at point: NSPoint, in window: NSWindow, time: Double = Bench.now()) {
         bench?.moved(time)
         // The pointer is captured or locked: its moves go to one element, and no chain changes (Pointer.swift).
         if pointers.lock != nil || pointers.held.values.contains(where: { $0.capture != nil }) { return }
@@ -94,9 +101,23 @@ extension Host {
     /// The node whose view shows `n` in its parent: `n`, or for a viewless
     /// `ui-hover`, its element child's (`nil` without one).
     func shownNode(_ n: Node) -> Node? {
+        // A window, the implicit `app` element and a popover are no view of a stack (Windows.swift,
+        // Popovers.swift).
+        if n.name == Host.windowName || n.name == Host.appName || n.name == Host.popoverName { return nil }
+        if Host.isMenuElement(n) { return nil }
+        // Nor is a dialog or a sheet (Dialogs.swift), or a toolbar (Toolbar.swift).
+        // Nor is the Dock tile; a status item is a menu element.
+        if Host.isModal(n) || Host.isToolbarPart(n) || n.name == Host.dockTileName { return nil }
+        // Nor is a side pane of a `panes` (Panes.swift).
+        if Host.isSidePane(n) { return nil }
         guard n.name == "ui-hover" else { return n }
-        return n.children.first { $0.name != nil }.flatMap(shownNode)
+        return n.children.lazy.filter { $0.name != nil }.compactMap(self.shownNode).first
     }
 
     func shownView(_ n: Node) -> NSView? { shownNode(n)?.view }
+
+    /// The views of the element children of `n` that have one in its place.
+    func childViews(_ n: Node) -> [NSView] {
+        n.children.compactMap { $0.name == nil ? nil : shownView($0) }
+    }
 }

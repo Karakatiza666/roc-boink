@@ -70,6 +70,7 @@ fn req(method: &str, url: String, headers: &[(&str, &str)], body: &[u8], timeout
         max_body: http::MAX_BODY,
         redirect: http::Redirect::Follow,
         credentials: false,
+        file: None,
     }
 }
 

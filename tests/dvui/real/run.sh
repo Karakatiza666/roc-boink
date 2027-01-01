@@ -3,7 +3,7 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP STOREPROBE
+#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP STOREPROBE STOREWATCH DBPROBE
 #
 # ROC is the compiler (it builds tests/spec/emit.roc); the rest are linked app binaries: the
 # script apps (dashboard, search, uploads, checks, signup, chat, ticker) with the spec host
@@ -48,6 +48,9 @@
 # - tests/dvui/apps/storewatch.roc (`--script`, ST9): two processes of one app on one storage
 #   file; the first takes the second's writes and removal through the `storage` subscription
 #   and fires nothing for its own.
+# - tests/dvui/apps/dbprobe.roc (`--run`): core Sqlite: a database in the app's data folder
+#   (`$XDG_DATA_HOME/<app>/notes.db`), refused names, a transaction and a statement that a
+#   cancel stops, a database that its scope's end closes; stdout equals dbprobe.expected.
 # Every process has a time limit; the servers are killed at the end. A signal (a caller's
 # time limit) ends the run after the clean-up.
 . "$(dirname "$0")/../../../scripts/roc-env.sh"
@@ -59,7 +62,7 @@ mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 ROC=$1
 shift
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14} STOREWATCH=${15}
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14} STOREWATCH=${15} DBPROBE=${16}
 # Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
 export XDG_STATE_HOME="$DIR/state"
 PIDS=""
@@ -326,7 +329,8 @@ fi
 # Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
 mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
-printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+# A notification with the title "fail" is one that the tool cannot show.
+printf '#!/bin/sh\n[ "$2" = fail ] && exit 1\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(date +%s%N)
 PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \
@@ -342,6 +346,23 @@ elif ! cmp -s "$DIR/fsprobe.out" "$HERE/fsprobe.expected"; then
 else
 	echo "[real] fsprobe --run: output equals the golden, exit 0, $ms ms"
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
+fi
+
+# Core Sqlite on the real host: the database files stay in the data folder.
+XDG_DATA_HOME="$DIR/xdg-db" BOINK_APP_NAME=dbprobe BOINK_CHECK=1 \
+	timeout 60 "$DBPROBE" --run > "$DIR/dbprobe.out" 2> "$DIR/dbprobe.err"
+code=$?
+if [ $code -ne 0 ]; then
+	bad "dbprobe: exit code $code"
+	cat "$DIR/dbprobe.out" "$DIR/dbprobe.err" | head -40
+elif ! cmp -s "$DIR/dbprobe.out" "$HERE/dbprobe.expected"; then
+	bad "dbprobe: standard output differs"
+	diff "$HERE/dbprobe.expected" "$DIR/dbprobe.out"
+elif [ ! -s "$DIR/xdg-db/dbprobe/notes.db" ]; then
+	bad "dbprobe: no notes.db in the data folder"
+else
+	echo "[real] dbprobe --run: output equals the golden, notes.db in the data folder, exit 0"
+	grep '^\[host\] exit check' "$DIR/dbprobe.err" | sed 's/^/[real]   /'
 fi
 
 a0=$(aborted)

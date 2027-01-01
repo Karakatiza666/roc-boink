@@ -1,6 +1,7 @@
 # Shapes adapted from packages/macos/Mac.roc (from roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0, see platforms/macos/LICENSE-UPL)
 import core.View
 import core.Ctx
+import core.Clipboard
 import core.Attr
 import core.Lift
 import core.Lens
@@ -254,9 +255,9 @@ Mobile :: [].{
 	share! : Ctx(s), Str => {}
 	share! = |ctx, str| Mobile.phone!(ctx, "share:${str}")
 
-	## Put `text` on the clipboard.
+	## Put `text` on the clipboard: core `Clipboard.copy!` (a failure goes to the log).
 	copy! : Ctx(s), Str => {}
-	copy! = |ctx, str| Mobile.phone!(ctx, "copy:${str}")
+	copy! = |ctx, str| Clipboard.copy!(ctx, str)
 
 	## Give a short haptic feedback.
 	haptic! : Ctx(s), Mobile.Haptic => {}

@@ -30,6 +30,8 @@ const BIONIC = [_][]const u8{
     "ceil",                 "floor",             "round",                "truncf",
     // GPU14: the wait of the GPU kinds (tasks.zig).
     "pthread_cond_broadcast", "pthread_cond_timedwait", "clock_gettime",
+    // Kind 4, random bytes (tasks.zig).
+    "arc4random_buf",
 };
 /// libdl.so: work_hint.zig looks up the clock hint of Android 13. The app also runs on older versions, where a library
 /// with a reference to the names themselves (`APerformanceHint_*`) does not load. So they are not allowed here.
@@ -42,7 +44,7 @@ const WEAK = [_][]const u8{ "boink_gpu_api", "boink_media_api", "boink_times_api
 const ROC_DEFINED = [_][]const u8{
     "roc_alloc",      "roc_dealloc", "roc_realloc", "roc_dbg",       "roc_expect_failed", "roc_crashed", "roc_timer", "roc_cancel",
     "roc_fail",       "roc_log",     "roc_edit",    "roc_call",      "roc_write",         "roc_model",   "roc_env",   "roc_start",
-    "roc_cancel_key", "roc_settle",  "roc_work",    "roc_work_take", "roc_dev",
+    "roc_cancel_key", "roc_settle",  "roc_work",    "roc_work_take", "roc_dev",           "roc_grants",
 };
 
 const Set = std.StringArrayHashMapUnmanaged(void);

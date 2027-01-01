@@ -1,0 +1,19 @@
+test "Leave guard: the implicit window asks before it closes"
+ok 1 fill label "Draft" "x"
+ok 2 click role button "Push"
+ok 3 expect-current-location "/start"
+ok 4 close-window
+ok 5 expect-held "close"
+ok 6 answer-question "Cancel"
+ok 7 expect-quit none
+ok 8 quit
+ok 9 expect-quit waiting
+ok 10 answer-question "Cancel"
+ok 11 expect-quit canceled
+ok 12 close-window
+ok 13 expect-held "close"
+ok 14 answer-question "Discard"
+ok 15 expect-quit done
+ok 16 expect-held "none"
+ok 17 expect-law
+passed 17 of 17

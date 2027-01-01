@@ -1,0 +1,76 @@
+== check: each mistake
+0 errors and 0 warnings found in 1 ms
+── ○ JS EFFECT DEFAULT ── Pdf.js:1:8
+
+1 | export default 1;
+           ^
+
+Pdf.js is the JS of Pdf.roc: its default export is not used.
+
+── ○ JS EFFECT BUILTIN ── Pdf.js:3:8
+
+3 | 	await fetch("/a");
+    	      ^
+
+Pdf.js:3 uses `fetch`: use core `Http` (it has cancel, retry and tests). Write `// boink-allow: fetch` on the line if the SDK needs it.
+
+── ● JS EFFECT EXPORT ── Pdf.roc:5:10
+
+5 | 	pages = Js.call("Pdf.pages")
+    	        ^
+
+Pdf.js has no `export function pages` (for `Js.call("Pdf.pages")`). Exports: text.
+
+── ● JS EFFECT NAME ── Pdf.roc:6:8
+
+6 | 	bad = Js.call(name)
+    	      ^
+
+`Js.call(name)`: write the name as a literal "Module.export", such as `Js.call("Pdf.text")`; boink checks it against Pdf.js.
+
+── ● JS EFFECT FILE ── Pdf.roc:7:9
+
+7 | 	lost = Js.events("Maps.moves")
+    	       ^
+
+`Js.events("Maps.moves")`: there is no Maps.js or Maps.ts beside Pdf.roc.
+
+exit 1
+== check: DVUI imports an effect module
+── ● JS EFFECT PLATFORM ── Pdf.roc:4:9
+
+4 | 	text = Js.call("Pdf.text")
+    	       ^
+
+`Pdf.text` is a JS effect, and dvui has no JS. Pdf is imported by Util.roc:1, and Util by app.roc:4. Import Pdf only in the web app's code.
+
+── ● JS EFFECT PLATFORM ── Pdf.roc:5:10
+
+5 | 	pages = Js.call("Pdf.pages")
+    	        ^
+
+`Pdf.pages` is a JS effect, and dvui has no JS. Pdf is imported by Util.roc:1, and Util by app.roc:4. Import Pdf only in the web app's code.
+
+── ● JS EFFECT PLATFORM ── Pdf.roc:6:8
+
+6 | 	bad = Js.call(name)
+    	      ^
+
+`Js.call` is a JS effect, and dvui has no JS. Pdf is imported by Util.roc:1, and Util by app.roc:4. Import Pdf only in the web app's code.
+
+── ● JS EFFECT PLATFORM ── Pdf.roc:7:9
+
+7 | 	lost = Js.events("Maps.moves")
+    	       ^
+
+`Maps.moves` is a JS effect, and dvui has no JS. Pdf is imported by Util.roc:1, and Util by app.roc:4. Import Pdf only in the web app's code.
+
+exit 1
+== check: DVUI with no import of it
+0 errors and 0 warnings found in 1 ms
+exit 0
+== site: the fx table
+site: dist/ (index.html, 404.html)
+hosts: dist/_headers, dist/staticwebapp.config.json, dist/.htaccess, dist/.nojekyll
+merge: .boink/app/hosts/{vercel.json,firebase.json,nginx.conf,Caddyfile} (see RECIPES "Deploy a site")
+exit 0

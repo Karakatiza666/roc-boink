@@ -5,7 +5,7 @@
 # Exits 1 when a mutant survives, does not apply or does not build.
 import os, shutil, subprocess, sys
 
-URL = 'try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\\n", .{ s.port(), app_dir });'
+URL = 'try say(io, "boink dev: http://127.0.0.1:{d}/ (watching {s})\\n", .{ server.?.port(), app_dir });'
 muts = [
     ("url-late: a sleep before the URL line", URL, "try io.sleep(.fromMilliseconds(400), .awake);\n        " + URL),
 ]

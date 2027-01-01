@@ -9,6 +9,7 @@ exit 0
 _boink/app.HASH.wasm
 _boink/boot.js
 _boink/locks.HASH.js
+_boink/observe.HASH.js
 _boink/pointer.HASH.js
 _boink/router.HASH.js
 _boink/runtime.HASH.js
@@ -41,5 +42,5 @@ window.app = await mount({
   flags: '',
   check: false,
   storagePrefix: '/:',
-  addons: { router: () => import('./router.HASH.js'), pointer: () => import('./pointer.HASH.js'), stream: () => import('./stream.HASH.js'), locks: () => import('./locks.HASH.js') },
+  addons: { router: () => import('./router.HASH.js'), pointer: () => import('./pointer.HASH.js'), stream: () => import('./stream.HASH.js'), locks: () => import('./locks.HASH.js'), observe: () => import('./observe.HASH.js') },
 });

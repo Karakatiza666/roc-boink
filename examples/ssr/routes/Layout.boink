@@ -5,7 +5,7 @@
 # only: line 1 the URL, line 2 the history index, then the note the server adds.
 import core.Io
 import core.Http
-import Percent
+import html.Ssr
 
 Model : { motd : Str, count : I64, user : Str }
 
@@ -15,18 +15,18 @@ Model : { motd : Str, count : I64, user : Str }
 ## after hydration. The task binds `name` at its start (D3): a name from the query is a
 ## refcounted string that the waiting task holds by design (BOINK_CONSOLIDATE TC2).
 greet! : Str, Io({}) => Try(Str, Http.Error)
-greet! = |name, io| Http.get("/api/greet?name=${Percent.encode(name)}").send!(io, Http.as_text)
+greet! = |name, io| Http.get("/api/greet?name=${Router.encode_segment(name)}").send!(io, Http.as_text)
 
 ## The name of the request: `name` of the query, `world` with none.
 name_of : Router.Nav -> Str
 name_of = |nav| {
-	name = Percent.param(Router.query(nav.url), "name")
+	name = Ssr.decode_query(Router.query(nav.url), "name")
 	if name == "" "world" else name
 }
 
 ## The path of the request, decoded.
 path_of : Router.Nav -> Str
-path_of = |nav| Percent.decode(Router.path(nav.url))
+path_of = |nav| Ssr.decode_path(Router.path(nav.url))
 
 ## The root layout's state: `motd` is the note the server adds to the request (the flags
 ## after the URL and the history index).

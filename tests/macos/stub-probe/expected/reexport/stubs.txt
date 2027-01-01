@@ -1,4 +1,4 @@
-# MSP1 stubs: layout reexport, 27 referenced symbols, 26 in stubs
+# MSP1 stubs: layout reexport, 33 referenced symbols, 32 in stubs
 libSystem.tbd: /usr/lib/libSystem.B.dylib, 614 bytes, 4 referenced names (stub entries: symbols 4), 2 documents, sha256 8220a33902f2988f4c25adfc1cf060a52ec49403c77f13c3b01b8b50a64e3b64
 libobjc.tbd: /usr/lib/libobjc.A.dylib, 282 bytes, 3 referenced names (stub entries: symbols 1, objc-classes 1, objc-eh-types 1), 1 documents, sha256 77cff03d23aee29973a6c5717273ddf6b52c3655b7b9ad8374213fbd50b3e4de
 libswiftCore.tbd: /usr/lib/swift/libswiftCore.dylib, 339 bytes, 4 referenced names (stub entries: symbols 2, weak-symbols 1, thread-local-symbols 1), 1 documents, sha256 981a6d6f848d9593614121694eac62a808be974f43e9479b2247b0a7060b3c8f
@@ -6,9 +6,14 @@ libswiftDispatch.tbd: /usr/lib/swift/libswiftDispatch.dylib, 226 bytes, 1 refere
 libswiftObjectiveC.tbd: no referenced symbol, not written
 CoreFoundation.tbd: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation, 255 bytes, 1 referenced names (stub entries: symbols 1), 1 documents, sha256 80c35f672bf4c18bdfa7d1959292ef9147e56773462fc8a89c7d4f0588415cca
 CoreGraphics.tbd: /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics, 252 bytes, 1 referenced names (stub entries: symbols 1), 1 documents, sha256 179523b5a5b6dc5b89c90a7d700fdf599f0020f828f78c8afa73daf6a0c951e8
+CoreText.tbd: /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText, 266 bytes, 1 referenced names (stub entries: symbols 1), 1 documents, sha256 6f39f14d98b74f683802f19409a4fa6bdb1d78627e7c30858d304340f9657af2
 Foundation.tbd: /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation, 377 bytes, 4 referenced names (stub entries: symbols 2, objc-classes 1, objc-ivars 1), 1 documents, sha256 ffb067ca465b74eb7c7897ea97feb0065d7d83c0baaa559436dfeef43c3d4e51
 QuartzCore.tbd: /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore, 313 bytes, 2 referenced names (stub entries: symbols 1, objc-classes 1), 1 documents, sha256 2d6e0351e790495ea01da6e5f2ebdfb1bac1618cbdbd9df4447d8cf45fdcaf04
 AppKit.tbd: /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit, 761 bytes, 5 referenced names (stub entries: symbols 2, objc-classes 2), 2 documents, sha256 55559ac15986422e082502760f65b5a4440f16e2889edbfcfe214c97df4a5b32
+UserNotifications.tbd: /System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications, 269 bytes, 1 referenced names (stub entries: objc-classes 1), 1 documents, sha256 c19db6c2441afc5c8394ee26c42e8bbc07965b2bac19079d31b199c2c628f127
+Quartz.tbd: /System/Library/Frameworks/Quartz.framework/Versions/A/Quartz, 634 bytes, 1 referenced names (stub entries: objc-classes 1), 2 documents, sha256 1412a1984ba29b949cb096bcd9ee5fc5f9795ffed500ae0aa0c53dd1d873da54
+CoreMedia.tbd: /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia, 252 bytes, 1 referenced names (stub entries: symbols 1), 1 documents, sha256 cae6f1b7348b46167e836d7e082ddb2ce6caa0919d5b29d373c0403f0c1d5813
+AVFoundation.tbd: /System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation, 735 bytes, 2 referenced names (stub entries: objc-classes 2), 2 documents, sha256 cf72f80c13cd39625640555296edec0cb6877075ec0fe1161b64ef73e5f48baa
 Metal.tbd: /System/Library/Frameworks/Metal.framework/Versions/A/Metal, 256 bytes, 1 referenced names (stub entries: symbols 1), 1 documents, sha256 795ec2213eb6dee41bd48df2e64d671ad4512a4f87f756e29e573bfdeee2ff4b
 extra root (found by --scan): Metal.tbd /System/Library/Frameworks/Metal.framework/Versions/A/Metal
 not in a stub (the app's, or unknown): 2

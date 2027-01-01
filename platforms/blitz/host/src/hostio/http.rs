@@ -13,7 +13,8 @@
 //! `follow` (the default: at most 20, http(s) only, as fetch: 303 and a POST's 301 or 302
 //! become a GET without a body or its `content-*` headers, `authorization` is dropped when
 //! the origin changes), `error` (a redirect is the network error `redirect`) or `manual`
-//! (the 3xx itself); `boink-file` fails (`files: not on blitz`: Blitz has no picked files);
+//! (the 3xx itself); `boink-file` `ID` or `ID\tSTART\tLEN` makes the picked file, or that part
+//! of it, the body (read into memory on the request's thread; status 4 for an unknown file);
 //! `boink-init` (the web's own fetch options) is ignored, with one line on standard error
 //! per run; `boink-credentials` `include` makes the request send and keep cookies (the run's
 //! jar, `jar.rs`, on every hop of a redirect; any other value: none); any other is dropped.
@@ -45,6 +46,17 @@ pub struct Request {
     pub redirect: Redirect,
     /// `boink-credentials` `include`: the run's cookie jar (`jar.rs`) is sent and kept.
     pub credentials: bool,
+    /// `boink-file`: the picked file that is the body (`load_file` reads it).
+    pub file: Option<FilePart>,
+}
+
+/// `boink-file`: the picked file `id` (`Http.file_body`), or a part of it
+/// (`Http.file_part_body`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePart {
+    pub id: u64,
+    /// "" the whole file, else `START\tLEN` (as kind 80).
+    pub range: String,
 }
 
 /// `boink-redirect`.
@@ -73,6 +85,7 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
     let mut max_body = MAX_BODY;
     let mut redirect = Redirect::Follow;
     let mut credentials = false;
+    let mut file = None;
     for l in lines {
         if l.is_empty() {
             continue;
@@ -83,7 +96,10 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
             Some("max-bytes") => max_body = v.parse().map_err(|_| "BadHeader")?,
             Some("redirect") => redirect = if v == "error" { Redirect::Error } else if v == "manual" { Redirect::Manual } else { Redirect::Follow },
             Some("credentials") => credentials = v == "include",
-            Some("file") => return Err("files: not on blitz"),
+            Some("file") => {
+                let (id, range) = v.split_once('\t').unwrap_or((v, ""));
+                file = Some(FilePart { id: id.parse().map_err(|_| "BadHeader")?, range: range.to_string() });
+            }
             Some("init") => {
                 if !INIT_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     eprintln!("[host] http: the Http.web options (boink-init) are the web's own; ignored");
@@ -92,7 +108,25 @@ pub fn parse(text: &str, body: Vec<u8>, timeout_ms: u64) -> Result<Request, &'st
             Some(_) => {}
         }
     }
-    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body, redirect, credentials })
+    Ok(Request { method: method.to_string(), url: url.to_string(), headers, body, timeout_ms, max_body, redirect, credentials, file })
+}
+
+/// Read the file of `boink-file`, if any, into the body. A part ends at the end of the file,
+/// as the web's `slice`; a whole file brings its `content-type`, as on the web.
+pub(super) fn load_file(req: &mut Request) -> Result<(), Answer> {
+    let Some(file) = &req.file else { return Ok(()) };
+    let Some((name, src)) = crate::store::named_source(file.id) else { return Err((status::NOT_FOUND, Vec::new(), Vec::new())) };
+    let (st, _, why, data) = crate::store::answer_now(80, &src, &file.range);
+    match st {
+        status::OK => {}
+        status::TOO_LARGE => return Err(network("FileTooLarge")),
+        _ => return Err((status::NETWORK, why, Vec::new())),
+    }
+    if file.range.is_empty() && !req.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-type")) {
+        req.headers.push(("content-type".into(), crate::store::mime_of(&name).into()));
+    }
+    req.body = data;
+    Ok(())
 }
 
 /// One connector for every request's agent (its rustls configuration is cached).
@@ -140,9 +174,12 @@ pub fn submit(w: Waiter, text: &str, body: Vec<u8>, timeout_ms: u64) -> Arc<Canc
 /// The result of one exchange: status, headers text, body.
 pub type Answer = (u16, Vec<u8>, Vec<u8>);
 
-fn run(q: &Queue, w: Waiter, req: Request, c: &Cancel) {
+fn run(q: &Queue, w: Waiter, mut req: Request, c: &Cancel) {
     if c.is_canceled() {
         return post(q, w, status::CANCELED, 0, Vec::new(), Vec::new());
+    }
+    if let Err((st, text, body)) = load_file(&mut req) {
+        return post(q, w, st, 0, text, body);
     }
     let (st, text, body) = exchange(&req, Some(c));
     if c.is_canceled() {
@@ -310,7 +347,10 @@ mod tests {
         let r = parse("GET http://a\nboink-redirect\tmanual\nboink-init\t{}\nboink-credentials\tinclude\nboink-x\ty\nA\tb\tc", vec![], 0).unwrap();
         assert_eq!((r.redirect, r.headers), (Redirect::Manual, vec![("A".to_string(), "b\tc".to_string())]));
         assert_eq!(parse("GET http://a\nboink-redirect\terror", vec![], 0).unwrap().redirect, Redirect::Error);
-        assert_eq!(parse("GET http://a\nboink-file\t3", vec![], 0), Err("files: not on blitz"));
+        let file = |range: &str| Some(FilePart { id: 3, range: range.into() });
+        assert_eq!(parse("GET http://a\nboink-file\t3", vec![], 0).unwrap().file, file(""));
+        assert_eq!(parse("PUT http://a\nboink-file\t3\t10\t20", vec![], 0).unwrap().file, file("10\t20"));
+        assert_eq!(parse("GET http://a\nboink-file\tx", vec![], 0), Err("BadHeader"));
         // `boink-credentials`: only `include` takes the jar.
         assert!(parse("GET http://a\nboink-credentials\tinclude", vec![], 0).unwrap().credentials);
         assert!(!parse("GET http://a\nboink-credentials\tomit", vec![], 0).unwrap().credentials);
@@ -328,5 +368,35 @@ mod tests {
         assert_eq!(resolve(b, "?r"), "http://h:1/a/b?r");
         assert_eq!(resolve("http://h", "c"), "http://h/c");
         assert_eq!((origin(b), origin("https://x")), ("http://h:1", "https://x"));
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    fn request(value: &str, more: &str) -> Request {
+        parse(&format!("PUT http://a\nboink-file\t{value}{more}"), Vec::new(), 0).unwrap()
+    }
+
+    #[test]
+    fn a_picked_file_or_a_part_of_it_is_the_body() {
+        let dir = std::env::var("TMPDIR").unwrap_or_else(|_| ".".into());
+        let path = format!("{dir}/boink-upload-test-{}.txt", std::process::id());
+        std::fs::write(&path, "0123456789").unwrap();
+        let id = crate::store::add_path(&path).unwrap().split('\t').next().unwrap().to_string();
+        let body = |value: &str, more: &str| {
+            let mut req = request(value, more);
+            load_file(&mut req).unwrap();
+            (String::from_utf8(req.body).unwrap(), req.headers)
+        };
+        let header = |v: &str| vec![("content-type".to_string(), v.to_string())];
+        assert_eq!(body(&id, ""), ("0123456789".to_string(), header("text/plain")));
+        assert_eq!(body(&id, "\ncontent-type\ta/b").1, header("a/b"));
+        assert_eq!(body(&format!("{id}\t2\t3"), ""), ("234".to_string(), vec![]));
+        assert_eq!(body(&format!("{id}\t8\t100"), "").0, "89");
+        assert_eq!(load_file(&mut request("4000000", "")).unwrap_err().0, status::NOT_FOUND);
+        assert_eq!(load_file(&mut request(&format!("{id}\tx\t1"), "")).unwrap_err().0, status::NETWORK);
+        let _ = std::fs::remove_file(&path);
     }
 }

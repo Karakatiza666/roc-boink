@@ -27,6 +27,7 @@ SOURCES = {
     "plugin-markdown": "plugins/markdown",
     "plugin-rocl": "plugins/rocl",
     "roc-boink-web": "platforms/web",
+    "roc-boink-spec-platform": "platforms/spec",
     "roc-boink-blitz": "platforms/blitz",
     "roc-boink-macos": "platforms/macos",
     "roc-boink-plugin": "platforms/plugin",
@@ -39,7 +40,8 @@ SOURCES = {
 # The same for the bundle whose source is in the checkout of rocconstein (scripts/fetch-rocconstein.sh).
 ROCCONSTEIN = {"plugin-assets": ".tmp/rocconstein/plugins/assets", "plugin-lint": ".tmp/rocconstein/plugins/lint"}
 
-KEYS = {"description", "tags", "license", "docs", "examples"}
+# `boink`: the oldest boink that compiles the package's templates (PACKAGE BOINK, zig/boink/src/main.zig).
+KEYS = {"description", "tags", "license", "docs", "examples", "boink"}
 DROPPED = {"roc", "roc-lang", "package", "library", "platform"}
 MAX_BYTES = 16 * 1024
 REPO = "https://github.com/Karakatiza666/roc-boink/"
@@ -110,6 +112,8 @@ def check_text(data):
                 bad.append("tags: a tag is there two times")
     if "license" in doc and not (isinstance(doc["license"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", doc["license"])):
         bad.append("license: not an SPDX id (letters, digits, '.', '+' and '-')")
+    if "boink" in doc and not (isinstance(doc["boink"], str) and re.fullmatch(r"\d+\.\d+\.\d+", doc["boink"])):
+        bad.append('boink: not a version such as "0.0.10"')
     if "docs" in doc:
         bad += check_docs(doc["docs"])
     if "examples" in doc:
@@ -173,6 +177,7 @@ def check_all():
 def self_test():
     good = open(os.path.join(ROOT, SOURCES["roc-boink-core"], "package.toml"), "rb").read().decode()
     assert not check_text(good.encode()), check_text(good.encode())
+    assert not check_text(('boink = "0.0.10"\n' + good).encode()), "the key boink must pass"
 
     def sub(old, new):
         assert re.search(old, good, re.M), old
@@ -195,6 +200,8 @@ def self_test():
         "docs to a missing heading": sub(r'^docs = ".*"$', f'docs = "{base}docs/GUIDE.md#no-such-heading"'),
         "license with a space": sub(r'^license = ".*"$', 'license = "UPL 1.0"'),
         "unknown key": good + '\nicon = "x.png"\n',
+        "boink with two numbers": sub(r"^description", 'boink = "1.0"\ndescription'),
+        "boink as a number": sub(r"^description", "boink = 1\ndescription"),
         "examples with no roc block": good.replace("```roc\n", "```sh\n"),
         "examples with an open block": sub(r"^examples = '''", "examples = '''\n```roc\nopen\n"),
         "invalid TOML": good + "\n[broken\n",

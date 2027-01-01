@@ -1,7 +1,7 @@
 // The page side of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1 and D2). boink's server (devserve.zig)
 // adds it to the page as /__boink/dev.js?build=N; a release page does not have it. It listens to
 // /__boink/events:
-//   hello  {build, error, specs, nokeep}  a page of an older build loads again; else show
+//   hello  {build, error, specs, nokeep, pages, server}  a page of an older build loads again; else show
 //                                  the error, if any, and apply the specs, if any
 //   reload {build, nokeep}         a new good build: load the page again (level 1; level 3
 //                                  keeps the model, below)
@@ -20,6 +20,16 @@
 //                                  report goes
 //   ask    {n, line}               `boink ask` (zig/boink/src/ask.zig): the page sends its answer to
 //                                  /__boink/answer?n=N, "1" and the bytes, or "0" and why not
+//   css    {path}                  a component stylesheet has a new text: its `<link>` loads it again, with
+//                                  no reload of the page
+//   server {server}                the app server of a full-stack app is ready (number `server`). The
+//                                  502 page that the dev server gives while it starts or restarts has
+//                                  `down=N` in the URL of this file; it loads again when the number is
+//                                  higher. `hello` has the number too
+// In a project of many apps the URL of this file has `app=NAME`: the page listens to the events of
+// that app only.
+// A page of the app server has `ssr=1` in the URL of this file. When its model is kept, the runtime
+// replaces the server's render (no node matches the kept render): this file says so at level info.
 // Level 3 (D4d, docs/DEV-MODEL-KEEP.md 7.2): when the page goes (a reload after a build, or
 // a refresh), it saves the model (`keep_save`) in sessionStorage as `boink-dev-keep`. The
 // next page's runtime.js (served by devserve.zig) gives it to the host before `start`, which runs
@@ -37,11 +47,16 @@
 // The overlay and the notice are children of <html>, after <body>, so not in the app's DOM.
 const build = Number(new URL(import.meta.url).searchParams.get('build'));
 let pages = Number(new URL(import.meta.url).searchParams.get('pages'));
-const events = new EventSource('/__boink/events');
+// The server number of the 502 page (null: not that page), and whether the app server wrote the page.
+const down = new URL(import.meta.url).searchParams.get('down');
+const ssr = new URL(import.meta.url).searchParams.has('ssr');
+// The app of a project of many apps ("": the one app). Its events and its saved state are its own.
+const appName = new URL(import.meta.url).searchParams.get('app') ?? '';
+const events = new EventSource(appName ? `/__boink/events?app=${appName}` : '/__boink/events');
 let seq = 0;
-const KEY = 'boink-dev-keep';
-const LAZY = 'boink-dev-lazy';
-const TOLD = 'boink-dev-told';
+const KEY = appName ? `boink-dev-keep:${appName}` : 'boink-dev-keep';
+const LAZY = appName ? `boink-dev-lazy:${appName}` : 'boink-dev-lazy';
+const TOLD = appName ? `boink-dev-told:${appName}` : 'boink-dev-told';
 const boxes = () => [...document.querySelectorAll('[data-boink-lazy]')];
 // Why the running build has no `keep` (from hello: .boink/<app>.keep), "" when it has one.
 let nokeep = null;
@@ -144,6 +159,8 @@ async function report() {
   if (s.code === 1) {
     line = `kept (${new TextEncoder().encode(entry.text).length} bytes)`;
     sessionStorage.removeItem(TOLD);
+    // The check flavor logs the mismatch of hydration once; here it is expected.
+    if (ssr) console.info('boink dev: kept model: the server render is replaced');
   } else {
     const why = nokeep || (s.code === 2 ? s.text : entry.ok ? 'the host did not load it' : entry.text);
     line = `not kept: ${why}; fresh start`;
@@ -353,8 +370,29 @@ async function newPages(n) {
   console.info(`boink dev: pages ${n}: new text, the same app`);
 }
 
+// The link of the component stylesheet `path` (below _boink/css/) loads it again. The old link stays
+// until the new one is there, so the page has no frame without the styles.
+let sheetSeq = 0;
+function swapSheet(path) {
+  for (const old of document.querySelectorAll('link[rel=stylesheet]')) {
+    const url = new URL(old.href);
+    if (!url.pathname.endsWith(`/_boink/css/${path}`)) continue;
+    url.searchParams.set('v', ++sheetSeq);
+    const next = old.cloneNode();
+    next.href = url.href;
+    next.onload = next.onerror = () => old.remove();
+    old.after(next);
+  }
+}
+
+// The 502 page loads again when the app server is ready after it.
+function serverReady(n) {
+  if (down !== null && n > Number(down)) location.reload();
+}
+
 events.addEventListener('hello', (e) => {
   const s = JSON.parse(e.data);
+  serverReady(s.server);
   if (s.build !== build) location.reload();
   else {
     if (nokeep === null) {
@@ -377,6 +415,8 @@ events.addEventListener('fail', (e) => {
   console.error(`boink dev: build failed\n${text}`);
   show(text);
 });
+events.addEventListener('css', (e) => swapSheet(JSON.parse(e.data).path));
+events.addEventListener('server', (e) => serverReady(JSON.parse(e.data).server));
 events.addEventListener('pages', (e) => newPages(JSON.parse(e.data).pages));
 events.addEventListener('assets', (e) => {
   const { paths } = JSON.parse(e.data);

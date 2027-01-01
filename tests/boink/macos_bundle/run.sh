@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 # `boink bundle` (zig/boink/src/macapp.zig) with stand-ins: a `roc` that writes a fake program
-# to --output, and `sips`, `iconutil` and `codesign` on PATH that log their words.
+# to --output, and `sips`, `iconutil`, `codesign`, `ditto` and `xcrun` on PATH that log their words.
 # BOINK_BUNDLE_TEST lets the command run off a Mac. What the real tools make of the bundle is
-# checked on a Mac only (scripts/macos-release.sh bundle-cli).
+# checked on a Mac only (scripts/macos-release.sh bundle-cli). The cases of `macos` in Build.roc
+# build the plugin runner with <roc>.
 # Usage: run.sh <boink> <roc> <work dir> (scripts/boink-test.sh runs it from the repo root).
 set -u
 boink=$1 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
+export REAL_ROC=$(realpath "$2")
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/proj/assets/icons" "$work/gpu"
 work=$(cd "$work" && pwd)
 export LOG=$work/log
+unset BOINK_NOTARY_PROFILE BOINK_NOTARY_KEY BOINK_NOTARY_KEY_ID BOINK_NOTARY_ISSUER
 fail=0
 bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
 # FAKE_EXIT: roc's exit. FAKE_PROGRAM: what the program holds; `none`: roc writes no program.
+# A call that builds no app.roc (the plugin runner of a Build.roc) is the real roc's.
 cat > "$work/bin/roc" <<'SH'
 #!/bin/sh
+app=; for a in "$@"; do case $a in app.roc|*/app.roc) app=1 ;; esac; done
+[ "$app" ] || exec "$REAL_ROC" "$@"
 echo "roc $*" >> "$LOG"
 for a in "$@"; do case $a in --output=*) out=${a#--output=} ;; esac; done
 [ "${FAKE_PROGRAM-}" = none ] || { printf '\317\372\355\376 %s' "${FAKE_PROGRAM-}" > "$out"; chmod +x "$out"; }
@@ -38,7 +45,24 @@ SH
 cat > "$work/bin/codesign" <<'SH'
 #!/bin/sh
 echo "codesign $*" >> "$LOG"
+# The entitlements file is gone with the .partial directory: keep a copy.
+prev=; for a in "$@"; do [ "$prev" != --entitlements ] || cp "$a" "$LOG.entitlements"; prev=$a; done
 exit "${FAKE_SIGN_EXIT:-0}"
+SH
+# ditto -c -k --keepParent APP ZIP: the zip says whether the app had its ticket.
+cat > "$work/bin/ditto" <<'SH'
+#!/bin/sh
+echo "ditto $*" >> "$LOG"
+{ echo zip; [ ! -e "$4/Contents/stapled" ] || echo stapled; } > "$5"
+SH
+# FAKE_NOTARY: the status that notarytool reports. FAKE_STAPLE_EXIT: stapler's exit.
+cat > "$work/bin/xcrun" <<'SH'
+#!/bin/sh
+echo "xcrun $*" >> "$LOG"
+case "$1 $2" in
+"notarytool submit") printf '{"id":"abc-123","status":"%s","message":"Processing complete"}\n' "${FAKE_NOTARY:-Accepted}" ;;
+"stapler staple") [ "${FAKE_STAPLE_EXIT:-0}" = 0 ] && touch "$3/Contents/stapled"; exit "${FAKE_STAPLE_EXIT:-0}" ;;
+esac
 SH
 chmod +x "$work"/bin/*
 
@@ -54,7 +78,7 @@ ln -s "$work/outside.txt" assets/linked.txt
 # run ARGS...: `boink bundle` with the stand-ins; $got and $status.
 run() {
 	: > "$LOG"
-	got=$(PATH=$work/bin:$PATH BOINK_BUNDLE_TEST=1 timeout 60 "$boink" bundle --roc="$work/bin/roc" "$@" 2>&1)
+	got=$(PATH=$work/bin:$PATH BOINK_BUNDLE_TEST=1 timeout "${RUN_TIMEOUT:-60}" "$boink" bundle --roc="$work/bin/roc" "$@" 2>&1)
 	status=$?
 }
 expect() { # status text what
@@ -88,7 +112,7 @@ same "./Contents
 ./Contents/Resources/assets/linked.txt" "$(tree "$app_dir")" "full: the files of the bundle"
 [ -x "$app_dir/Contents/MacOS/Field & Notes" ] || bad "full: the program is not executable"
 [ ! -L "$app_dir/Contents/Resources/assets/linked.txt" ] && [ "$(cat "$app_dir/Contents/Resources/assets/linked.txt")" = outside ] || bad "full: a linked asset is not a copy"
-want="{'CFBundleExecutable': 'Field & Notes', 'CFBundleIdentifier': 'dev.boink.Field---Notes', 'CFBundleName': 'Field & Notes', 'CFBundleIconFile': 'AppIcon', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.1.0', 'CFBundleVersion': '42', 'LSMinimumSystemVersion': '15.0', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'dev.boink.Field---Notes', 'CFBundleURLSchemes': ['notes']}]}"
+want="{'CFBundleExecutable': 'Field & Notes', 'CFBundleIdentifier': 'dev.boink.Field---Notes', 'CFBundleName': 'Field & Notes', 'CFBundleIconFile': 'AppIcon', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '2.1.0', 'CFBundleVersion': '42', 'LSMinimumSystemVersion': '15.0', 'CFBundleDevelopmentRegion': 'en', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'dev.boink.Field---Notes', 'CFBundleURLSchemes': ['notes']}]}"
 same "$want" "$(plist "$app_dir" p)" "full: Info.plist"
 same "icns
 icon_128x128.png
@@ -265,6 +289,41 @@ if [ "$(uname)" != Darwin ]; then
 	[ ! -s "$LOG" ] || bad "on linux: roc ran"
 fi
 
+# Notarize: the tools in their order, and no credential in the output.
+notary_log() { grep '^ditto\|^xcrun' "$LOG"; }
+export BOINK_NOTARY_KEY=$work/SECRET.p8 BOINK_NOTARY_KEY_ID=SECRETID BOINK_NOTARY_ISSUER=SECRET-ISSUER
+run --name=Sent --sign="$id" --notarize
+expect 0 "boink: Sent.zip (notarized)" notarize
+case $got in *SECRET*) bad "notarize: a credential is shown: $got" ;; esac
+zip=.Sent.app.partial-0/Sent.zip
+same "ditto -c -k --keepParent Sent.app $zip
+xcrun notarytool submit $zip --wait --output-format json --key $BOINK_NOTARY_KEY --key-id SECRETID --issuer SECRET-ISSUER
+xcrun stapler staple Sent.app
+xcrun stapler validate Sent.app
+ditto -c -k --keepParent Sent.app $zip" "$(notary_log)" "notarize: the tools"
+same "zip
+stapled" "$(cat Sent.zip)" "notarize: the zip to publish"
+grep -q -- --notarize "$LOG" && bad "notarize: roc got --notarize"
+no_partial notarize
+FAKE_NOTARY=Invalid run --name=Turned --sign="$id" --notarize
+expect 2 "xcrun notarytool log abc-123" rejected
+case $got in *SECRET*) bad "rejected: a credential is shown: $got" ;; esac
+[ -x Turned.app/Contents/MacOS/Turned ] || bad "rejected: the signed app is gone"
+[ ! -e Turned.zip ] && ! grep -q stapler "$LOG" || bad "rejected: a zip or a staple"
+FAKE_STAPLE_EXIT=65 run --name=Turned --sign="$id" --notarize
+expect 2 "stapler failed" "stapler fails"
+[ ! -e Turned.zip ] || bad "stapler fails: a zip"
+no_partial rejected
+unset BOINK_NOTARY_KEY_ID
+refused "BOINK_NOTARY_PROFILE, or all of" --sign="$id" --notarize
+BOINK_NOTARY_PROFILE=work run --name=Sent --sign="$id" --notarize
+expect 0 "Sent.zip (notarized)" "a keychain profile"
+grep -q '^xcrun notarytool submit .* --output-format json --keychain-profile work$' "$LOG" || bad "a keychain profile: $(notary_log)"
+refused "--notarize needs --sign=IDENTITY" --notarize
+refused "--notarize takes no value" --sign="$id" --notarize=1
+unset BOINK_NOTARY_KEY BOINK_NOTARY_ISSUER
+refused "--notarize needs the variable" --sign="$id" --notarize
+
 # 8. A template app builds from its copy in .boink/.
 mkdir -p "$work/tpl"
 printf 'app [Model, main] {\n\tpf: platform "%s",\n}\n\nModel : {}\n\nmain = App.{ init!, view }\n' "$url" > "$work/tpl/app.roc"
@@ -272,4 +331,169 @@ printf '<script lang="roc">\nModel : {}\n</script>\n<vstack><text>x</text></vsta
 run --name=Tpl --target=macos "$work/tpl/app.roc"
 expect 0 "boink: Tpl.app" templates
 grep -q '^roc build .*/tpl/\.boink/app/app\.roc --output=' "$LOG" || bad "templates: roc's words: $(cat "$LOG")"
+
+# 9. The `macos` of Build.roc, with the real roc for its runner.
+mkdir -p "$work/mac"
+cd "$work/mac" || exit 1
+app "$url" > app.roc
+pf=$(realpath --relative-to="$work/mac" "$repo/platforms/plugin/main.roc")
+api=$(realpath --relative-to="$work/mac" "$repo/packages/plugin/main.roc")
+# build_roc CALLS: a Build.roc whose `macos` is `MacBundle.none` and the CALLS.
+build_roc() {
+	cat > Build.roc <<ROC
+app [build] {
+	pf: platform "$pf",
+	plugin: "$api",
+}
+
+import plugin.Build
+import plugin.MacBundle
+
+build : Build
+build = Build.{
+	macos: MacBundle.none
+		$1,
+}
+ROC
+}
+export RUN_TIMEOUT=580
+
+build_roc '.name("Notes & Co")
+		.id("com.example.notes")
+		.version("1.2.0", "7")
+		.copyright("(c) 2026 <J>")
+		.category("public.app-category.productivity")
+		.minimum_macos("15.2")
+		.language("de")
+		.url_scheme("notes")
+		.document_types([{ name: "Plain text", types: ["public.plain-text"], extensions: ["txt"], role: Editor, rank: Alternate }])
+		.plain_http(["printer.local"])
+		.dock_icon(Bool.False)'
+run
+expect 0 "boink: Notes & Co.app (com.example.notes, version 1.2.0, build 7; ad-hoc signature)" "Build.roc"
+[ -x "Notes & Co.app/Contents/MacOS/Notes & Co" ] || bad "Build.roc: the program has not the name of Build.roc"
+[ "$(tree 'Notes & Co.app' | grep -c MacOS/)" = 1 ] || bad "Build.roc: more than the program in MacOS"
+want="{'CFBundleExecutable': 'Notes & Co', 'CFBundleIdentifier': 'com.example.notes', 'CFBundleName': 'Notes & Co', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.0', 'CFBundleVersion': '7', 'LSMinimumSystemVersion': '15.2', 'CFBundleDevelopmentRegion': 'de', 'CFBundleDisplayName': 'Notes & Co', 'NSHumanReadableCopyright': '(c) 2026 <J>', 'LSApplicationCategoryType': 'public.app-category.productivity', 'NSHighResolutionCapable': True, 'BoinkBundle': True, 'CFBundleURLTypes': [{'CFBundleURLName': 'com.example.notes', 'CFBundleURLSchemes': ['notes']}], 'LSUIElement': True, 'CFBundleDocumentTypes': [{'CFBundleTypeName': 'Plain text', 'LSItemContentTypes': ['public.plain-text'], 'CFBundleTypeRole': 'Editor', 'LSHandlerRank': 'Alternate'}, {'CFBundleTypeName': 'Plain text', 'CFBundleTypeExtensions': ['txt'], 'CFBundleTypeRole': 'Editor', 'LSHandlerRank': 'Alternate'}], 'NSAppTransportSecurity': {'NSExceptionDomains': {'printer.local': {'NSExceptionAllowsInsecureHTTPLoads': True}}}}"
+same "$want" "$(plist 'Notes & Co.app' p)" "Build.roc: Info.plist"
+no_partial "Build.roc"
+
+# The flags win, and the lists stay.
+run --name=Flags --id=com.example.flags --version=3 --build=4 --url-scheme=flags
+expect 0 "boink: Flags.app (com.example.flags, version 3, build 4;" "the flags win"
+[ -x Flags.app/Contents/MacOS/Flags ] || bad "the flags win: the program"
+same "Flags com.example.flags 3 4 ['flags'] True" "$(plist Flags.app '" ".join(str(x) for x in (p["CFBundleName"], p["CFBundleIdentifier"], p["CFBundleShortVersionString"], p["CFBundleVersion"], p["CFBundleURLTypes"][0]["CFBundleURLSchemes"], p["LSUIElement"]))')" "the flags win: Info.plist"
+
+# What boink bundle did not make stays, also when Build.roc names it.
+mv "Notes & Co.app" made.app && mkdir -p "Notes & Co.app" && echo keep > "Notes & Co.app/file"
+run
+expect 2 "Notes & Co.app exists and boink bundle did not make it" "an existing Build.roc name"
+[ "$(cat 'Notes & Co.app/file')" = keep ] || bad "an existing Build.roc name changed"
+no_partial "an existing Build.roc name"
+rm -rf "Notes & Co.app" made.app
+
+# The App Sandbox: the entitlements file, the signature and the key that the host checks.
+build_roc '.sandbox([Network, PickedFiles])'
+run --name=Boxed
+expect 0 "boink: Boxed.app" sandbox
+same "codesign --force --sign - --entitlements .Boxed.app.partial-0/entitlements.plist .Boxed.app.partial-0/Boxed.app" "$(grep '^codesign' "$LOG")" "sandbox: the signature"
+same "{'com.apple.security.app-sandbox': True, 'com.apple.security.network.client': True, 'com.apple.security.files.user-selected.read-write': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "sandbox: the entitlements file"
+same True "$(plist Boxed.app 'p["BoinkSandbox"]')" "sandbox: Info.plist"
+[ -z "$(tree Boxed.app | grep entitlements)" ] || bad "sandbox: the entitlements file is in the bundle"
+build_roc '.sandbox([])'
+rm "$LOG.entitlements"
+run --name=Boxed --sign="$id"
+expect 0 "boink: Boxed.app" "an empty sandbox"
+grep -q -- '--options runtime --timestamp --sign .* --entitlements ' "$LOG" || bad "an empty sandbox: the signature: $(cat "$LOG")"
+same "{'com.apple.security.app-sandbox': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "an empty sandbox: the entitlements file"
+build_roc '.name("Open")'
+run
+same False "$(plist Open.app '"BoinkSandbox" in p')" "no sandbox: Info.plist"
+grep -q -- --entitlements "$LOG" && bad "no sandbox: entitlements"
+
+# A value that cannot be used stops the build, at its line.
+build_roc '.name("Notes")
+		.id("notes")'
+run
+expect 1 "MACOS BUNDLE" "a bad id"
+expect 1 "The identifier \`notes\` is not a reverse DNS name" "a bad id"
+expect 1 "Build.roc:13:" "a bad id"
+[ ! -e Notes.app ] || bad "a bad id: Notes.app was written"
+
+# Grants (grants.zig): the marks of the program against `sandbox`. An app without grants (the
+# cases above) is not checked. FAKE_PROGRAM holds the marks. A service without its grant fails
+# the `boink build` that the bundle runs.
+sealed=boink:core.Grant.sealed.mark
+build_roc '.name("Granted")
+		.sandbox([Network, Camera])'
+FAKE_PROGRAM="boink:core.Grant.http.mark" run
+expect 0 "warning: no grant of the app needs Camera of \`sandbox\`" "an entitlement that no grant needs"
+case $got in *"needs Network"*) bad "a needed entitlement is warned: $got" ;; esac
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.microphone.mark" run
+expect 2 "a grant of the app needs Microphone: add it to \`sandbox\`" "a missing entitlement"
+[ ! -e Granted.app ] || bad "a missing entitlement: Granted.app was written"
+FAKE_PROGRAM="boink:core.Grant.processes.mark" run
+expect 2 "which a sandboxed app cannot have" "processes in the sandbox"
+[ ! -e Granted.app ] || bad "processes in the sandbox: Granted.app was written"
+# The usage texts, which a capture grant needs, with or without a sandbox.
+build_roc '.name("Granted")'
+FAKE_PROGRAM="boink:core.Grant.camera.mark" run
+expect 2 "a grant of the app needs a usage text: set \`camera_usage\`" "a missing usage text"
+[ ! -e Granted.app ] || bad "a missing usage text: Granted.app was written"
+FAKE_PROGRAM="boink:core.Media" run
+expect 0 "warning: the app uses Media" "Media without grants"
+rm -rf Granted.app
+build_roc '.name("Granted")
+		.microphone_usage("Records memos.")
+		.camera_usage("Takes photos.")'
+FAKE_PROGRAM="boink:core.Grant.microphone.mark boink:core.Grant.camera.mark" run
+expect 0 "boink: Granted.app" "usage texts"
+same "Records memos.|Takes photos." "$(plist Granted.app '"|".join([p["NSMicrophoneUsageDescription"], p["NSCameraUsageDescription"]])')" "usage texts: Info.plist"
+# Without a sandbox: an ad-hoc signature has no hardened runtime and no entitlements; a real
+# identity has both, for the capture grants only.
+grep -q -- --entitlements "$LOG" && bad "hardened runtime: entitlements in an ad-hoc signature"
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.microphone.mark boink:core.Grant.camera.mark boink:core.Grant.http.mark boink:core.Grant.processes.mark" run --sign="$id"
+expect 0 "boink: Granted.app" "hardened runtime"
+same "codesign --force --options runtime --timestamp --sign $id --entitlements .Mac.app.partial-0/entitlements.plist .Mac.app.partial-0/Granted.app" "$(grep '^codesign' "$LOG")" "hardened runtime: the signature"
+same "{'com.apple.security.device.camera': True, 'com.apple.security.device.audio-input': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "hardened runtime: the entitlements file"
+rm -rf Granted.app
+FAKE_PROGRAM="boink:core.Grant.http.mark" run --sign="$id"
+expect 0 "boink: Granted.app" "hardened runtime, no capture grant"
+grep -q -- --entitlements "$LOG" && bad "hardened runtime, no capture grant: entitlements"
+rm -rf Granted.app
+build_roc '.name("Granted")'
+FAKE_PROGRAM="$sealed boink:core.Sqlite.open.mark" run
+expect 1 "the app uses Sqlite, but its grants have no Grant.sqlite" "a service without its grant"
+[ ! -e Granted.app ] || bad "a service without its grant: Granted.app was written"
+# Without grants: `Media` and a usage text give the entitlement of the device.
+build_roc '.name("Memo").microphone_usage("Records memos.")'
+FAKE_PROGRAM="boink:core.Media" run --sign="$id"
+expect 0 "boink: Memo.app" "Media without grants, hardened runtime"
+same "{'com.apple.security.device.audio-input': True}" "$(python3 -I -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb")))' "$LOG.entitlements")" "Media without grants, hardened runtime: the entitlements file"
+rm -rf Memo.app
+build_roc '.name("Memo").microphone_usage("Records memos.").sandbox([Network])'
+FAKE_PROGRAM="boink:core.Media" run
+expect 2 "has a usage text, so it needs Microphone: add it to \`sandbox\`" "Media without grants, sandbox"
+[ ! -e Memo.app ] || bad "Media without grants, sandbox: Memo.app was written"
+build_roc '.name("Memo").microphone_usage("Records memos.").sandbox([Network, Microphone])'
+FAKE_PROGRAM="boink:core.Media" run
+expect 0 "boink: Memo.app" "Media without grants, sandbox with Microphone"
+case $got in *warning*) bad "an app without grants has a warning: $got" ;; esac
+rm -rf Memo.app
+no_partial grants
+
+# A template app: the copy of its templates in .boink/ keeps the data of Build.roc.
+printf '<script lang="roc">\nModel : {}\n</script>\n<text>hi</text>\n' > Note.boink
+build_roc '.name("Templates").microphone_usage("Records memos.")'
+run
+expect 0 "boink: Templates.app" "Build.roc with a template"
+same "Records memos." "$(plist Templates.app 'p.get("NSMicrophoneUsageDescription")')" "Build.roc with a template: Info.plist"
+rm -rf Templates.app Note.boink
+
+# The values of an earlier build do not stay.
+rm Build.roc
+run
+expect 0 "boink: Mac.app (dev.boink.Mac, version 1.0, build 1;" "Build.roc is gone"
+unset RUN_TIMEOUT
 exit $fail

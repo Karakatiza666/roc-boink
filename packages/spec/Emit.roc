@@ -73,7 +73,13 @@ Emit := [].{
 	## one `skip` line of a spec for other runners (`skip`). The web runner's
 	## setup (`page`, `hosts`, `bare`) is not in the lines.
 	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
-	driver = |source, host| {
+	driver = |source, host| Emit.driver_for(source, host, Err(NoApp))
+
+	## `driver`, where a spec with no app of the runner's vocabulary runs the
+	## app `default_app` (`boink test`: the app under test) in place of the
+	## refusal.
+	driver_for : Str, Step.Host, Try(Str, [NoApp]) -> [Lines(Str), Verdict(Str)]
+	driver_for = |source, host, default_app| {
 		spec = match Step.parse(source) {
 			Ok(sp) => sp
 			Err(p) => return Verdict("error ${Scm.describe(p)}\n")
@@ -87,11 +93,16 @@ Emit := [].{
 			Ok(ps) => ps
 			Err(p) => return refused(p)
 		}
-		match Step.app_for(spec, host) {
+		want = Step.view_of(host)
+		run_setup = match (Step.app_for(spec, host), default_app) {
+			(Ok(_), _) => Ok(spec.setup)
+			(Err(_), Ok(path)) => Ok([App({ path, view: want })].concat(spec.setup))
+			(Err(why), Err(NoApp)) => Err(why)
+		}
+		match run_setup {
 			Err(why) => refused({ pos: { line: 1, column: 1 }, message: why })
-			Ok(_) => {
-				want = Step.view_of(host)
-				kept = spec.setup.keep_if(
+			Ok(all) => {
+				kept = all.keep_if(
 					|s|
 						match s {
 							App({ view, .. }) => view == want
@@ -133,18 +144,20 @@ Emit := [].{
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+			Folder({ name, files }) => Str.join_with(["folder ${Emit.quote(name)}"].concat(files.map(|f| "${Emit.quote(f.path)} ${Emit.quote(f.text)}")), " ")
 			Storage({ area, key, value }) => "${if (area == Local) "local-storage" else "session-storage"} ${Emit.quote(key)} ${Emit.quote(value)}"
 			Page(p) => "page ${Emit.quote(p)}"
 			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
 			Bare => "bare"
 		}
 
-	view_name : [Html, Dvui, Macos] -> Str
+	view_name : [Html, Dvui, Macos, Android] -> Str
 	view_name = |view|
 		match view {
 			Html => "html"
 			Dvui => "dvui"
 			Macos => "macos"
+			Android => "android"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -209,7 +222,7 @@ Emit := [].{
 				[at, q(Step.chord_text(chord))].concat(opts)
 			}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectHeld(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
-			Back | Forward | CloseWindow | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
+			Back | Forward | CloseWindow | Quit | Reopen | ExpectRunning | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectPromise(t) | ExpectLawFail(t) => [q(t)]
@@ -249,6 +262,27 @@ Emit := [].{
 					},
 				)
 			ExpectPortSent({ port, index, json }) => [q(port), index.to_str(), q(json)]
+			AnswerJs({ name, answer }) =>
+				[q(name)].concat(
+					match answer {
+						Reply(j) => ["ok", q(j)]
+						Fail(j) => ["fail", q(j)]
+						Throw(m) => ["throw", q(m)]
+						Hold => ["hold"]
+						Handle => ["handle"]
+					},
+				)
+			EmitJs({ name, event }) =>
+				[q(name)].concat(
+					match event {
+						Value(j) => [q(j)]
+						End => ["end"]
+						Fail(j) => ["fail", q(j)]
+					},
+				)
+			ExpectJsCall({ name, index, json }) => [q(name), index.to_str(), q(json)]
+			ExpectJsListening({ name, count }) => [q(name), count.to_str()]
+			EmitComponent({ component, name, json }) => [q(component), q(name), q(json)]
 			ExpectTasks(ks) => ks.map(q)
 			ExpectReact({ name, at_most, skip: skipped }) =>
 				[q(name)]
@@ -279,6 +313,11 @@ Emit := [].{
 			StepSource({ source, count }) => [q(source), count.to_str()]
 			ExpectSurfaces({ shown, ticking, time }) => [shown.to_str(), ticking.to_str(), time.to_str()]
 			ExpectScene(l, t) => [Emit.loc(l), q(t)]
+			Menu(path) | StatusItem(path) => path.map(q)
+			ContextMenu(l, path) | MenuButton(l, path) => [Emit.loc(l)].concat(path.map(q))
+			ExpectMenuItem({ state, path }) => [state].concat(path.map(q))
+			AnswerQuestion(t) => [q(t)]
+			ExpectQuit(w) => [w]
 			WorkerPool(k) => [k.to_str()]
 			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
@@ -294,6 +333,13 @@ Emit := [].{
 			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
 			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
 			Dispatch({ target, event, data }) => [Emit.loc(target), q(event), q(data)]
+			HostAnswer({ name: service, status, text, hold }) =>
+				[q(service), q(text)]
+					.concat(if (status == 200) [] else [":status", status.to_str()])
+					.concat(if (hold) [":hold"] else [])
+			HostEvent({ name: event, data }) => [q(event), q(data)]
+			ExpectHost(Line(line)) => [q(line)]
+			ExpectHost(Nothing) => []
 			ExpectStatus({ url, status }) => [q(url), status.to_str()]
 			ExpectHeader({ url, name, value }) => [q(url), q(name), q(value)]
 			ExpectBodyHas({ url, text }) | ExpectBodyLacks({ url, text }) => [q(url), q(text)]
@@ -381,7 +427,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
+			return Err({ pos, message: "only names at least one host: ${Step.host_list}" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {
@@ -476,7 +522,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 115 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 128 and spec.setup.len() == 10
 		Err(_) => Bool.False
 	}
 }
@@ -587,6 +633,28 @@ expect {
 		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }, Step.ptr0), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
 		Verdict(_) => Bool.False
 	}
+}
+
+## With a default app, a spec that names none of the runner's vocabulary runs
+## it; its own app of that vocabulary wins.
+expect {
+	none = "(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))"
+	own = "(test \"o\" (setup (app \"b.roc\" dvui)) (steps (expect-law)))"
+	Emit.driver_for(none, Dvui, Ok("d.roc")) == Lines("test \"n\"\napp \"d.roc\" dvui\nexpect-law # 1:40\n")
+		and Emit.driver_for(own, Dvui, Ok("d.roc")) == Emit.driver(own, Dvui)
+}
+
+## The Android runner (`boink test --host=android`) runs the app under test in the
+## view `android`, and keeps its `only android` steps.
+expect {
+	text = "(test \"n\" (steps (expect-law) (only android (host-answer \"share\" \"ok\"))))"
+	Emit.driver_for(text, Android, Ok("app.roc")) == Lines("test \"n\"\napp \"app.roc\" android\nexpect-law # 1:18\nhost-answer \"share\" \"ok\" # 1:45\n")
+}
+
+## With no app, the Android runner refuses the spec.
+expect {
+	text = "(test \"n\" (steps (expect-law)))"
+	Emit.driver(text, Android) == Verdict("test \"n\"\nerror 1:1: the android runner needs an app of the android vocabulary: (setup (app \"PATH.roc\" android))\n")
 }
 
 ## A runner that runs nothing gets its verdict lines: a refused step, no app of

@@ -66,21 +66,21 @@ build_abi() { # ABI
 	[ "$a" = x86_64 ] && nsc="-fno-stack-check"
 	# The host library: the macOS adapter on its Linux test host, with the real scheduler.
 	"$ZIG" build-lib -static -OReleaseSafe -lc $nsc -target "$t.$API" --libc "$libc" --name "host-$a" \
-		-femit-bin="$OUT/libhost-$a.a" --dep boink_engine --dep sched --dep store --dep anim_spec --dep jobs \
+		-femit-bin="$OUT/libhost-$a.a" --dep boink_engine --dep sched --dep store --dep anim_spec --dep jobs --dep hostio \
 		--dep gpu_api --dep gpu_commands --dep times_api --dep host_frame --dep media_api --dep text_sheet --dep host_tape \
 		-Mroot=platforms/macos/engine/linux_host.zig -Mboink_engine=hostlib/engine/root.zig \
-		-Msched=$SCHED -Mstore=hostlib/store.zig -Manim_spec=hostlib/anim/spec.zig --dep sched -Mjobs=hostlib/jobs/jobs.zig \
+		--dep hostio -Msched=$SCHED -Mstore=hostlib/store.zig -Manim_spec=hostlib/anim/spec.zig --dep sched -Mjobs=hostlib/jobs/jobs.zig \
 		-Mgpu_api=hostlib/gpu/api.zig -Mgpu_commands=hostlib/gpu/commands.zig -Mtimes_api=hostlib/gpu/times_api.zig -Mhost_frame=hostlib/frame/root.zig \
-		-Mmedia_api=hostlib/media/api.zig -Mtext_sheet=platforms/dvui/host/text_sheet.zig -Mhost_tape=hostlib/tape/tape.zig
+		-Mmedia_api=hostlib/media/api.zig -Mtext_sheet=platforms/dvui/host/text_sheet.zig -Mhost_tape=hostlib/tape/tape.zig -Mhostio=hostlib/io/root.zig
 	"$BIN/llvm-nm" -A "$OUT/libhost-$a.a" 2> /dev/null | grep -q 'abandonTrampoline' || {
 		echo "android-runtime: libhost-$a.a has no scheduler (guard.zig)" >&2
 		exit 1
 	}
 	# Harnesses: sched.zig's tests (context switch, guard hit, canary, cancel, watchdog; with fiber.zig and
 	# guard.zig) and the ABI test.
-	"$ZIG" test --test-no-exec -target "$t.$API" --libc "$libc" -lc $SCHED -femit-bin="$OUT/sched-test-$a"
+	"$ZIG" test --test-no-exec -target "$t.$API" --libc "$libc" -lc --dep hostio -Mroot=$SCHED -Mhostio=hostlib/io/root.zig -femit-bin="$OUT/sched-test-$a"
 	"$ZIG" test --test-no-exec -target "$t.$API" --libc "$libc" -lc --dep sched \
-		-Mroot=platforms/android/runtime/abi_test.zig -Msched=$SCHED -femit-bin="$OUT/abi-test-$a"
+		-Mroot=platforms/android/runtime/abi_test.zig --dep hostio -Msched=$SCHED -Mhostio=hostlib/io/root.zig -femit-bin="$OUT/abi-test-$a"
 	for f in "$OUT/sched-test-$a" "$OUT/abi-test-$a"; do check_elf "$f" "$a"; done
 	echo "android-runtime: $a ok (libhost-$a.a, sched-test-$a, abi-test-$a)"
 }

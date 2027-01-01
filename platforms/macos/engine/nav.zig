@@ -151,6 +151,12 @@ pub fn leaveChanged(level: []const u8, up: bool) void {
     leaves[k] = if (up) leaves[k] + 1 else leaves[k] -| 1;
 }
 
+/// The mounted leave guards outside the screens of a stack, of every level: the window's close
+/// and the app's quit ask first while there is one (lifecycle.zig).
+pub fn guards() u32 {
+    return leaves[0] + leaves[1] + leaves[2];
+}
+
 fn levelOf(level: []const u8) usize {
     return @min(std.fmt.parseInt(usize, level, 10) catch 0, 2);
 }
@@ -587,7 +593,7 @@ pub fn askFocus(selector: []const u8) void {
 /// `SELECTOR\ni INDEX ALIGN`, owned.
 var scrolls: std.ArrayList([]u8) = .empty;
 
-/// `ctx.scroll_to!(selector, target, align)`: the host scrolls the first lazy list at or in the
+/// `ctx.scroll_to!(selector, target, align)`: the host scrolls the first lazy list or tiles at or in the
 /// first element that `selector` matches, after the turn.
 pub fn askScroll(request: []const u8) void {
     scrolls.append(gpa, dupe(request)) catch oom();

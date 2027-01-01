@@ -45,7 +45,7 @@ extension StepRun {
         }
     }
 
-    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
+    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "folder", "local-storage", "session-storage"]
 
     static func isSpec(_ text: String) -> Bool {
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -59,17 +59,44 @@ extension StepRun {
     /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
     static func roleTags(_ role: String) -> [String]? {
         switch role {
-        case "button": return ["button", "file-button"]
+        case "button": return ["button", "file-button", "menu-button", "toolbar-button", "toolbar-menu"]
+        case "toolbar": return ["toolbar"]
+        case "menubar": return ["menu-bar"]
+        case "menu": return ["menu", "context-menu"]
+        case "menuitem": return ["menu-item"]
         case "checkbox": return ["checkbox"]
-        case "textbox": return ["text-field", "text-area"]
+        case "textbox": return ["text-field", "text-area", "token-field"]
         case "slider": return ["slider"]
-        case "combobox", "listbox": return ["dropdown"]
-        case "radiogroup", "tablist": return ["segmented"]
+        case "switch": return ["switch"]
+        case "radio": return ["radio"]
+        case "group": return ["vstack", "hstack", "group-box"]
+        case "spinbutton": return ["stepper"]
+        case "combobox": return ["dropdown", "combo-box"]
+        case "listbox": return ["dropdown"]
+        case "searchbox": return ["search-field", "toolbar-search"]
+        case "radiogroup": return ["segmented"]
+        case "tablist": return ["segmented", "tabs"]
+        case "tab": return ["tab"]
         case "progressbar": return ["progress"]
+        case "link": return ["link"]
+        case "meter": return ["meter"]
         case "img": return ["image", "asset-image"]
         case "separator": return ["divider"]
-        case "list": return ["list"]
+        // MC-S22: tiles are a list to VoiceOver, each tile a cell.
+        case "list": return ["list", "tiles"]
         case "listitem": return ["row"]
+        case "cell": return ["row"]
+        // MC-S18: a `list` with columns is a table; a column is its header.
+        case "table", "grid": return ["list"]
+        case "row": return ["row"]
+        case "columnheader": return ["column"]
+        // MC-S21: an outline is a tree, its rows are its items.
+        case "tree": return ["outline"]
+        case "treeitem": return ["row"]
+        case "window": return ["window"]
+        case "dialog": return ["dialog"]
+        case "sheet": return ["sheet"]
+        case "popover": return ["popover"]
         default: return nil
         }
     }
@@ -109,8 +136,12 @@ extension StepRun {
     /// (checkbox) and enabled state (not the text area: its NSTextView answers AXEnabled false
     /// while it takes text) come from the element. The node's attributes are only the Linux
     /// test host's model of them. The other tags are read from the node.
-    static let axTags: Set<String> = ["button", "file-button", "checkbox", "text-field", "text-area", "slider", "dropdown", "segmented"]
-    static let axValueTags: Set<String> = ["text-field", "text-area", "slider", "dropdown", "segmented"]
+    static let axTags: Set<String> = ["button", "file-button", "checkbox", "switch", "radio", "link", "text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    static let axValueTags: Set<String> = ["text-field", "text-area", "search-field", "combo-box", "slider", "stepper", "dropdown", "segmented"]
+    /// The elements named by their `title`, not by the text of what they hold.
+    static let titledTags: Set<String> = ["group-box", "disclosure", "tab"]
+    static let pickerTags: Set<String> = ["date-picker", "time-picker", "color-picker"]
+    static let checkableTags: Set<String> = ["checkbox", "switch", "radio"]
 
     /// The AX roles (as the `ax` tree prints them) of a spec role, for the tags of `axTags`.
     static func axRoles(_ role: String) -> Set<String> {
@@ -119,7 +150,13 @@ extension StepRun {
         case "checkbox": return ["checkbox"]
         case "textbox": return ["textfield", "textarea"]
         case "slider": return ["slider"]
+        // An NSSwitch is AXCheckBox, and AXButton from macOS 15, each with the subrole switch.
+        case "switch": return ["button", "checkbox", "switch"]
+        case "radio": return ["radiobutton"]
+        case "link": return ["link"]
+        case "spinbutton": return ["incrementor"]
         case "combobox", "listbox": return ["popupbutton", "combobox"]
+        case "searchbox": return ["textfield"]
         case "radiogroup", "tablist": return ["radiogroup", "tabgroup"]
         default: return []
         }
@@ -130,7 +167,7 @@ extension StepRun {
     /// tree descends (a single-celled control's cell); a text area's is its text view's. Nil:
     /// a tag not in `axTags`, or no element.
     func axElement(_ n: Node) -> NSAccessibilityProtocol? {
-        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.view else { return nil }
+        guard StepRun.axTags.contains(StepRun.tag(n)), var view = n.control else { return nil }
         if StepRun.tag(n) == "text-area", let text = (view as? NSScrollView)?.documentView { view = text }
         if view.isAccessibilityElement() { return view }
         var found: [NSAccessibilityProtocol] = []
@@ -156,11 +193,20 @@ extension StepRun {
     }
 
     /// The Linux test host's model of an element's accessible name: its `aria-label`, else its
-    /// text nodes, else its `title`, else an SF Symbol image's symbol (its NSImage description).
+    /// text nodes, else its `title` (first for an element that has a title and holds other
+    /// elements), else an SF Symbol image's symbol (its NSImage description).
     /// An empty `aria-label` is none, and a placeholder is not a name (the `nameOf` twin). For a
     /// tag of `axTags` the spec reads the element instead.
     func accessibleName(_ n: Node) -> String {
         if let name = Host.accessibleName(n.attrs["aria-label"]) { return name }
+        // A window's name is its title (NSWindow's AXTitle), not the text of its content.
+        if n.name == Host.windowName { return n.attrs["title"] ?? "" }
+        if n.name == Host.dialogName { return n.attrs["title"] ?? "" }
+        // A popover has no name but its `aria-label`.
+        if n.name == Host.popoverName { return "" }
+        // A menu's name is its title, a standard menu's the menu's.
+        if Host.holdsMenu(n) { return Host.menuTitle(n) }
+        if StepRun.titledTags.contains(StepRun.tag(n)), let title = n.attrs["title"] { return title }
         var out = ""
         var gap = false
         textWords(n, &out, &gap)
@@ -178,6 +224,10 @@ extension StepRun {
             return StepRun.tag(n) == l.arg
         case .role:
             guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
+            // A tree's item is a row of an outline (MC-S21), not of a list.
+            if l.name == "treeitem", n.parent?.name != Host.outlineName { return false }
+            // A cell is a tile (MC-S22), not a row of a list.
+            if l.name == "cell", n.parent?.name != Host.tilesName { return false }
             if StepRun.axTags.contains(StepRun.tag(n)) {
                 // The element's AX role and name, not the node's.
                 guard let e = axElement(n) else { return false }
@@ -204,8 +254,18 @@ extension StepRun {
     }
 
     func specAll(_ n: Node, _ l: SpecLoc, _ found: inout [Node]) {
+        // A dialog or sheet that waits for its turn is not on the screen (Dialogs.swift).
+        if host.isWaitingModal(n) { return }
         if specMatch(n, l) { found.append(n) }
+        if hidesChildren(n) { return }
         for kid in n.children { specAll(kid, l, &found) }
+    }
+
+    /// Whether what `n` holds is out of sight, so no locator finds it: a closed disclosure, a page of `<tabs>`
+    /// that is not selected.
+    func hidesChildren(_ n: Node) -> Bool {
+        if let tabs = n.parent?.view as? TabsView, StepRun.tag(n) == "tab" { return tabs.selectedTabViewItem?.view !== n.view }
+        return (n.view as? DisclosureView)?.isOpen == false
     }
 
     /// The one element of the locator (with `@N`, the Nth).
@@ -254,6 +314,273 @@ extension StepRun {
     func text1(_ w: [String], _ at: Int) throws -> String {
         guard at < w.count, StepRun.isQuoted(w[at]) else { throw Stop.bad }
         return StepRun.unquoted(w[at])
+    }
+
+    /// A step at the recovery sheet (TextEditing.swift), found by its labels: its message
+    /// (`expect-visible`, `expect-absent`, `expect-count`) and its buttons (`click (label
+    /// "Discard")` or `"Copy Text"`, of the first sheet). False for any other step or locator.
+    func lostTextStep(_ verb: String, _ l: SpecLoc, _ args: [String]) throws -> Bool {
+        if l.by != .label { return false }
+        let sheets = host.lostTexts.count
+        if verb == "click" {
+            guard let lost = host.lostTexts.first, l.arg == "Discard" || l.arg == "Copy Text" else { return false }
+            probe.reset()
+            (l.arg == "Discard" ? lost.discardButton : lost.copyButton).performClick(nil)
+            return true
+        }
+        if l.arg != LostText.message { return false }
+        switch verb {
+        case "expect-absent":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 0 { throw fail("\(sheets) found") }
+        case "expect-count":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectNum("count", sheets, try num(args[0]))
+        case "expect-visible":
+            guard args.isEmpty else { throw Stop.bad }
+            if sheets != 1 { throw fail("label \"\(l.arg)\": \(sheets) found, 1 expected") }
+            if host.lostTexts.first?.window.isVisible != true { throw fail("the recovery sheet is not on the screen") }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// `close-window`: the close button of the main window (Windows.swift `closeAsked`, MS-L1).
+    /// A close that would end the app ends the spec's app instead (`expect-quit done`); the
+    /// window stays.
+    func closeWindowStep() throws {
+        if quitState == "done" { throw fail("the app has ended") }
+        if host.question != nil { throw fail("the sheet \"\(DiscardQuestion.message)\" is open") }
+        probe.reset()
+        host.takeDiscardedClose = { [weak self] _ in self?.appEnded() }
+        if host.closeAsked(host.main) {
+            appEnded()
+            return
+        }
+        closeHeld = true
+        host.drain()
+        settleSheets()
+    }
+
+    /// `quit`: Mod+Q (App.swift `applicationShouldTerminate`). The spec takes the answer that
+    /// AppKit would get.
+    func quitStep() throws {
+        if quitState == "done" { throw fail("the app has ended") }
+        if quitState == "waiting" { throw fail("a quit is under way") }
+        probe.reset()
+        takeQuitReply()
+        if host.lostTextsKeepApp() {
+            if !out.spec { out.line("quit: canceled by the recovery sheet") }
+            quitState = "canceled"
+            return
+        }
+        quitState = "waiting"
+        switch host.quitAsked() {
+        case .terminateNow: quitState = "done"
+        case .terminateCancel: quitState = "canceled"
+        default: settleSheets()
+        }
+    }
+
+    private func takeQuitReply() {
+        host.takeQuitReply = { [weak self] done in self?.quitState = done ? "done" : "canceled" }
+    }
+
+    /// `answer-question "Discard"` or `"Cancel"`: a button of the sheet "Discard unsaved changes?".
+    func answerQuestion(_ title: String) throws {
+        guard let question = host.question else { throw fail("no question is open") }
+        guard let button = question.button(title) else { throw fail("the question has the buttons Discard and Cancel, not \"\(title)\"") }
+        probe.reset()
+        button.performClick(nil)
+        settleSheets()
+    }
+
+    /// The close of the main window, a close after Discard, or the unmount of the last
+    /// `<window>` ends the app.
+    private func appEnded() {
+        closeHeld = false
+        takeQuitReply()
+        quitState = host.waitsForWork() ? "waiting" : "done"
+    }
+
+    /// Passes of the run loop until the Discard sheet is on the screen, or no sheet is open and
+    /// no quit is under way: the answers of a sheet and the steps of a quit run between turns
+    /// (Windows.swift).
+    private func settleSheets() {
+        for _ in 0..<50 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            if let question = host.question {
+                if question.alert.window.isVisible { return }
+            } else if host.quitMarks == nil {
+                return
+            }
+        }
+    }
+
+    /// A `lost text "..."` line for each new recovery sheet, as the Linux test host prints.
+    func recordLostTexts() {
+        for lost in host.lostTexts where !lost.recorded {
+            lost.recorded = true
+            out.put("lost text ")
+            out.quoted(lost.text)
+            out.put("\n")
+        }
+    }
+
+    /// The events a host can send (`host-event`). A NAME may carry a channel after a space.
+    static let hostEvents: Set<String> = ["paste-text", "paste-files", "open-files", "notification-click", "notification-permission", "region", "media", "drag-out", "quit"]
+
+    /// `host-event "NAME" "DATA"`: the outside world acts. The service of an event adds what
+    /// its subscriptions hear; with none, the event changes nothing.
+    func hostEvent(_ name: String, _ data: String) throws {
+        let head = String(name.prefix { $0 != " " })
+        guard StepRun.hostEvents.contains(head) else { throw fail("the test host has no event \"\(head)\"") }
+        let times = name.split(separator: " ").dropFirst().first.map(String.init)
+        if head == "paste-text" || head == "paste-files" { try pasteEvent(head, times, data) }
+        if head == "open-files" { try openEvent(data) }
+        if head == "drag-out" { try dragOutEvent(times, data) }
+        if head == "media" { try mediaEvent(data) }
+        if head == "region" { try regionEvent(data) }
+        if head == "notification-click" { clickEvent(data) }
+        if head == "notification-permission" { try permissionEvent(data) }
+        if head == "quit" { try quitStep() }
+    }
+
+    /// `host-event "paste-text" "TEXT"` (`"paste-text N"`: TEXT N times) and `host-event
+    /// "paste-files" "NAME\tNAME"`: the user pastes where no text field takes it.
+    func pasteEvent(_ what: String, _ times: String?, _ data: String) throws {
+        var payload = ""
+        var files: [() -> String?] = []
+        if what == "paste-text" {
+            guard let n = times.map({ Int($0) }) ?? 1 else { throw Stop.bad }
+            payload = data.utf8.count * n > maxPasteBytes ? "too-large" : "text\n" + String(repeating: data, count: n)
+        } else {
+            files = try setupAdders(data)
+        }
+        probe.reset()
+        // A paste that nothing listens to is lost: no handles.
+        if host.pasteSubs.isEmpty { return }
+        if what == "paste-files" { payload = "files\n" + pickedPayload(files.map { $0() }) }
+        host.deliverPaste(payload)
+    }
+
+    /// `host-event "open-files" "NAME\tNAME"`: Finder or the Dock opens files with the app.
+    func openEvent(_ data: String) throws {
+        let files = try setupAdders(data)
+        probe.reset()
+        keepOpened(files)
+        host.drain()
+        // App.swift `openFiles`.
+        if host.openSubs.isEmpty && !host.hasWindowInSight { host.reopen() }
+    }
+
+    /// `host-event "drag-out" "NAME"`: the user drags the file NAME out of its `<drag-source>`
+    /// and drops it in another place; with the channel `cancel` the drag ends with no drop.
+    func dragOutEvent(_ channel: String?, _ name: String) throws {
+        if let channel, channel != "cancel" { throw fail("drag-out has no channel \"\(channel)\"") }
+        guard let n = host.byView.values.first(where: { dragFileName($0) == name }) else {
+            throw fail("no drag-source holds a file \"\(name)\"")
+        }
+        let line = Array("drag file \(name)".utf8)
+        line.withUnsafeBufferPointer { boink_engine_test_host_record($0.baseAddress, $0.count) }
+        probe.reset()
+        if channel == nil { host.dispatch("dragged", at: n) }
+    }
+
+    /// The name of the file of a `<drag-source>`; nil for another node or a gone handle.
+    private func dragFileName(_ n: Node) -> String? {
+        guard n.name == Host.elementName("drag-source"), let id = UInt32(n.attrs["file"] ?? "") else { return nil }
+        var len = 0
+        guard let p = boink_engine_test_file_name(id, &len) else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
+    }
+
+    /// The setup files of `data`, tab-separated names, each as a file to add to the engine.
+    private func setupAdders(_ data: String) throws -> [() -> String?] {
+        try data.split(separator: "\t", omittingEmptySubsequences: false).map { part -> () -> String? in
+            let name = String(part)
+            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
+            return { StepRun.addSetupFile(f.name, f.mime, f.text) }
+        }
+    }
+
+    /// Give the setup file a handle: its `ID\tSIZE\tMIME\tNAME` line, or nil when refused.
+    static func addSetupFile(_ name: String, _ mime: String, _ text: String) -> String? {
+        let nm = Array(name.utf8), m = Array(mime.utf8), b = Array(text.utf8)
+        let id = nm.withUnsafeBufferPointer { np in
+            m.withUnsafeBufferPointer { mp in
+                b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
+            }
+        }
+        return id == 0 ? nil : "\(id)\t\(b.count)\t\(mime)\t\(name)"
+    }
+
+    /// `host-event "region" "ID"`: the user picks another region (engine/svc_region.zig).
+    func regionEvent(_ id: String) throws {
+        probe.reset()
+        let bytes = Array(id.utf8)
+        let known = bytes.withUnsafeBufferPointer { boink_engine_test_region($0.baseAddress, $0.count) }
+        guard known else { throw fail("the test host has no region \"\(id)\"") }
+        host.drain()
+    }
+
+    /// `host-event "notification-click" "ID"` or `"ID\tACTION"`: the user clicks the
+    /// notification `ID`, or its action.
+    func clickEvent(_ data: String) {
+        let parts = data.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        probe.reset()
+        keepClick(String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        host.drain()
+    }
+
+    /// `host-event "notification-permission" "granted|denied"`: the user answers the oldest
+    /// open question of the system.
+    func permissionEvent(_ data: String) throws {
+        guard data == "granted" || data == "denied" else { throw fail("a permission is granted or denied, not \"\(data)\"") }
+        guard !heldQuestions.isEmpty else { throw fail("no notification question is open") }
+        probe.reset()
+        host.desktopDone(heldQuestions.removeFirst(), data == "granted" ? 200 : 5, "")
+    }
+
+    /// `host-event "media" "FEATURE VALUE"`: a change of a system setting. The accessibility
+    /// features take their keyword from the host's override (Host.mediaWord), as on the Linux host.
+    func mediaEvent(_ data: String) throws {
+        probe.reset()
+        switch data {
+        case "prefers-color-scheme dark", "prefers-color-scheme light":
+            NSApp.appearance = NSAppearance(named: data.hasSuffix("dark") ? .darkAqua : .aqua)
+            host.drain()
+        case "prefers-reduced-motion reduce", "prefers-reduced-motion no-preference":
+            host.anim.reduceOverride = data.hasSuffix(" reduce")
+            host.anim.reduceChanged()
+            host.drain()
+        case "prefers-contrast more", "prefers-contrast no-preference",
+             "prefers-reduced-transparency reduce", "prefers-reduced-transparency no-preference",
+             "inverted-colors inverted", "inverted-colors none":
+            let parts = data.split(separator: " ", maxSplits: 1).map(String.init)
+            host.mediaOverride[parts[0]] = parts[1]
+            host.drain()
+        default:
+            throw fail("the test host has no media setting \"\(data)\"")
+        }
+    }
+
+    /// `folder "NAME" "PATH" "TEXT" ...`: the files of a setup folder (engine/spec_host.zig).
+    func addFolder(_ w: [String]) -> Bool {
+        guard w.count % 2 == 1, w.allSatisfy(StepRun.isQuoted) else { return false }
+        let words = w.map { Array(StepRun.unquoted($0).utf8) }
+        let pairs = words.count == 1 ? [([UInt8](), [UInt8]())] : stride(from: 1, to: words.count, by: 2).map { (words[$0], words[$0 + 1]) }
+        for (path, text) in pairs {
+            words[0].withUnsafeBufferPointer { f in
+                path.withUnsafeBufferPointer { p in
+                    text.withUnsafeBufferPointer { t in
+                        boink_engine_test_folder_file(f.baseAddress, f.count, p.baseAddress, p.count, t.baseAddress, t.count)
+                    }
+                }
+            }
+        }
+        return true
     }
 
     /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `Stop.failed`
@@ -400,17 +727,76 @@ extension StepRun {
             let got = boink_engine_nav_url(&n).map { String(decoding: UnsafeBufferPointer(start: $0, count: n), as: UTF8.self) } ?? ""
             try expectStr(got, try text1(rest, 0))
             return
+        case "host-answer":
+            // `host-answer "NAME" "TEXT" [:status N] [:hold]` (engine/spec_host.zig).
+            guard rest.count >= 2 else { throw Stop.bad }
+            let name = Array(try text1(rest, 0).utf8), answer = Array(try text1(rest, 1).utf8)
+            var status: UInt16 = 200, hold: UInt32 = 0
+            var k = 2
+            while k < rest.count {
+                if rest[k] == ":hold" {
+                    hold = 1
+                } else if rest[k] == ":status", k + 1 < rest.count {
+                    k += 1
+                    guard let s = UInt16(exactly: try num(rest[k])) else { throw Stop.bad }
+                    status = s
+                } else {
+                    throw Stop.bad
+                }
+                k += 1
+            }
+            name.withUnsafeBufferPointer { n in
+                answer.withUnsafeBufferPointer { t in
+                    boink_engine_test_host_answer(n.baseAddress, n.count, status, t.baseAddress, t.count, hold)
+                }
+            }
+            return
+        case "host-event":
+            guard rest.count == 2 else { throw Stop.bad }
+            try hostEvent(try text1(rest, 0), try text1(rest, 1))
+            return
+        case "expect-host":
+            guard rest.count <= 1 else { throw Stop.bad }
+            var len = 0
+            if rest.isEmpty {
+                if let r = boink_engine_test_host_unexpected(&len) {
+                    throw fail("the host has the request \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
+                }
+                return
+            }
+            let want = try text1(rest, 0)
+            let line = Array(want.utf8)
+            if line.withUnsafeBufferPointer({ boink_engine_test_host_expect($0.baseAddress, $0.count) }) == 1 { return }
+            guard let r = boink_engine_test_host_unexpected(&len) else { throw fail("no request \"\(want)\": the log is empty") }
+            throw fail("no request \"\(want)\"; the oldest one is \(String(decoding: UnsafeBufferPointer(start: r, count: len), as: UTF8.self))")
         case "host":
             // `host "sim"`: no record mode here (tasks run from their start); `host "expect" "running" "N"`;
-            // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs).
+            // `host "expect" "fork-copies" "N"` and `"job-copies"`: lists the job glue copied (hostlib/jobs);
+            // `"job-heaps"` and `"job-heap-bytes"`: the heaps of jobs and services (hostlib/jobs/heap.zig).
             let words = try (0..<rest.count).map { try text1(rest, $0) }
             if words == ["sim"] { return }
-            if words.count == 3, words[0] == "expect", words[1] == "fork-copies" || words[1] == "job-copies", let want = UInt64(words[2]) {
-                try expectNum(words[1], Int(boink_engine_test_copies(words[1] == "fork-copies" ? 0 : 1)), want)
+            if try selectionStep(words) { return }
+            if try selectRowsStep(words) { return }
+            if try dragRowStep(words) { return }
+            let counters = ["fork-copies", "job-copies", "job-heaps", "job-heap-bytes"]
+            if words.count == 3, words[0] == "expect", let which = counters.firstIndex(of: words[1]), let want = UInt64(words[2]) {
+                try expectNum(words[1], Int(boink_engine_test_copies(UInt32(which))), want)
                 return
             }
             guard words.count == 3, words[0] == "expect", words[1] == "running", let want = UInt64(words[2]) else { throw Stop.bad }
             try expectNum("running tasks", Int(boink_engine_test_tasks()), want)
+            return
+        case "menu", "expect-menu-item":
+            try menuStep(w)
+            return
+        case "status-item":
+            _ = try statusStep(w)
+            return
+        case "context-menu", "menu-button":
+            // `context-menu LOC "ITEM"...`, `menu-button LOC "ITEM"...`.
+            let (l, used) = try specLoc(rest)
+            probe.reset()
+            try chooseMenu(verb, at: try specOne(l), Array(rest[used...]))
             return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }
@@ -422,6 +808,43 @@ extension StepRun {
             dump(host.root, 0)
             out.put("\n")
             out.moveToStderr(from: before)
+            return
+        case "close-window":
+            guard rest.isEmpty else { throw Stop.bad }
+            try closeWindowStep()
+            return
+        case "expect-held":
+            guard rest.count == 1 else { throw Stop.bad }
+            let got = closeHeld ? "close" : "none"
+            if got != (try text1(rest, 0)) { throw fail("the outcome is \"\(got)\"") }
+            return
+        case "quit":
+            guard rest.isEmpty else { throw Stop.bad }
+            try quitStep()
+            return
+        case "answer-question":
+            guard rest.count == 1 else { throw Stop.bad }
+            try answerQuestion(try text1(rest, 0))
+            return
+        case "expect-quit":
+            guard rest.count == 1 else { throw Stop.bad }
+            // A quit that waited for a sheet or for work goes on in a later turn.
+            if quitState == "waiting" {
+                host.finishing?.check()
+                settleSheets()
+            }
+            if quitState != rest[0] { throw fail("the quit is \(quitState)") }
+            return
+        case "reopen":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            probe.reset()
+            host.reopen()
+            return
+        case "expect-running":
+            guard rest.isEmpty else { throw Stop.bad }
+            if quitState == "done" { throw fail("the app has ended") }
+            if !host.hasWindowInSight && !host.keepsRunning() { throw fail("no window is in sight and nothing keeps the app") }
             return
         case "expect-leaving":
             guard rest.count == 1 else { throw Stop.bad }
@@ -481,7 +904,67 @@ extension StepRun {
             probe.reset()
             let chord = StepRun.unquoted(rest[1])
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
+            // Return and Escape in a token field or an editable label are the field editor's:
+            // a driven window is not key, so AppKit's own delivery is not used.
+            if word == "return" || word == "escape", let editor = host.window.firstResponder as? NSTextView,
+               // The control as an NSView: the delegate's type rules out the final classes.
+               let control = editor.delegate as? NSView, control is TokenInput || control is EditableLabel {
+                editor.doCommand(by: word == "return" ? #selector(NSResponder.insertNewline(_:)) : #selector(NSResponder.cancelOperation(_:)))
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                return
+            }
+            // Return at the list, outline or tiles of the last row click (MC-S19, MC-S22), and Right
+            // and Left at an outline (MC-S21): the table's key, after the shortcuts, while no text
+            // has the focus.
+            let tableKey = word == "return" || ((word == "right" || word == "left") && lastTable is OutlineTable)
+            if tableKey, let table = lastTable, table.window != nil, !(host.window.firstResponder is NSText) {
+                if !host.hearKey(word, isRepeat: false), let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) {
+                    table.keyDown(with: event)
+                }
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                return
+            }
             try pressKey(word)
+            return
+        case "ime":
+            // `ime preedit "TEXT" [CURSOR]`, `ime commit "TEXT"`, `ime clear-commit "TEXT"`
+            // (MC-S9): the calls of an input method (NSTextInputClient) on the editor of the
+            // focused field, then a pass of the run loop, in which a cancel ends
+            // (TextEditing.swift). CURSOR counts the bytes of TEXT (UTF-8), as on every runner.
+            guard rest.count >= 2, StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            guard let editor = host.window.firstResponder as? NSTextView, editor.isEditable else {
+                throw fail("no text field or text area has the focus")
+            }
+            probe.reset()
+            let text = StepRun.unquoted(rest[1])
+            let atMarks = NSRange(location: NSNotFound, length: 0)
+            switch (rest[0], rest.count) {
+            case ("preedit", 2), ("preedit", 3):
+                let bytes = Array(text.utf8)
+                let cursor = rest.count == 3 ? Int(try num(rest[2])) : bytes.count
+                guard cursor <= bytes.count, let head = String(bytes: bytes[..<cursor], encoding: .utf8) else {
+                    throw fail("the cursor \(cursor) is not between two characters of the preedit")
+                }
+                // A composition begins at the caret (the end of a selection), as on the Linux
+                // test host, which has no selection.
+                let replacing = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.setMarkedText(text, selectedRange: NSRange(location: head.utf16.count, length: 0), replacementRange: replacing)
+                if text.isEmpty { editor.unmarkText() }
+                // A direct call of setMarkedText tells no delegate; the key path of an input
+                // method does.
+                editor.didChangeText()
+            case ("commit", 2):
+                // With no preedit, the text goes in at the caret, as a preedit does.
+                let at = editor.hasMarkedText() ? atMarks : NSRange(location: NSMaxRange(editor.selectedRange()), length: 0)
+                editor.insertText(text, replacementRange: at)
+            case ("clear-commit", 2):
+                editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: atMarks)
+                editor.didChangeText()
+                editor.insertText(text, replacementRange: atMarks)
+            default:
+                throw Stop.bad
+            }
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
             return
         case "expect-appkit":
             // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
@@ -515,9 +998,10 @@ extension StepRun {
             if got < fewest || got > most { throw fail("\(counter): got \(got)") }
             return
         case "expect-document-title":
-            // The window's title: the text of the last mounted `<boink:title>`, "" with none.
+            // The main window's title: its `title`, else the text of the last mounted
+            // `<boink:title>`, "" with none.
             guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
-            let got = host.titles.last { $0.alive }?.text ?? ""
+            let got = host.main.node?.attrs["title"] ?? host.titles.last { $0.alive }?.text ?? ""
             if got != StepRun.unquoted(rest[0]) { throw fail("the title is \"\(got)\"") }
             return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
@@ -535,6 +1019,7 @@ extension StepRun {
         }
         let (l, used) = try specLoc(rest)
         let args = Array(rest[used...])
+        if try lostTextStep(verb, l, args) { return }
         // Checks that need no single element.
         if verb == "expect-absent" {
             guard args.isEmpty else { throw Stop.bad }
@@ -558,9 +1043,19 @@ extension StepRun {
             return
         case "expect-value":
             guard args.count == 1 else { throw Stop.bad }
+            // AppKit gives VoiceOver no value of a secure field.
+            if n.control is NSSecureTextField { throw fail("a secure field has no value to read") }
             if StepRun.axValueTags.contains(StepRun.tag(n)) {
                 guard let e = axElement(n) else { throw fail("\(StepRun.tag(n)) has no accessibility element") }
                 try expectStr(axValue(e), try text1(args, 0))
+                return
+            }
+            if let tokens = n.view as? TokenInput {
+                try expectStr(tokens.tokens.joined(separator: ", "), try text1(args, 0))
+                return
+            }
+            if let draft = (n.view as? EditableLabel)?.draft {
+                try expectStr(draft, try text1(args, 0))
                 return
             }
             try expectStr(n.attrs["value"] ?? text(n), try text1(args, 0))
@@ -570,6 +1065,19 @@ extension StepRun {
             let name = try text1(args, 0)
             guard let got = n.attrs[name] else { throw fail("no attribute \"\(name)\"") }
             try expectStr(got, try text1(args, 1))
+            return
+        case "expect-rect":
+            // X Y W H of the element's view in the window's content, from its top left, in points.
+            guard args.count == 4 else { throw Stop.bad }
+            let want = args.compactMap { Double($0) }
+            guard want.count == 4 else { throw Stop.bad }
+            guard let view = n.view, let content = view.window?.contentView else { throw fail("\(StepRun.tag(n)) is not on screen") }
+            let frame = view.convert(view.bounds, to: content)
+            let top = content.isFlipped ? Double(frame.origin.y) : Double(content.bounds.size.height - frame.origin.y - frame.size.height)
+            let got = [Double(frame.origin.x), top, Double(frame.size.width), Double(frame.size.height)]
+            if zip(got, want).contains(where: { abs($0 - $1) > 0.5 }) {
+                throw fail("the rect is \(got.map { Host.decimal($0) }.joined(separator: " "))")
+            }
             return
         case "expect-no-attr":
             guard args.count == 1 else { throw Stop.bad }
@@ -614,8 +1122,8 @@ extension StepRun {
             let want = args[0] == "true"
             let tag = StepRun.tag(n)
             var got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
-            // A checkbox's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
-            if StepRun.axTags.contains(tag), verb == "expect-checked" ? tag == "checkbox" : tag != "text-area" {
+            // A checkbox's, switch's or radio's AX value is 1 when it is on; a control's AXEnabled (not a text area's).
+            if StepRun.axTags.contains(tag), verb == "expect-checked" ? StepRun.checkableTags.contains(tag) : tag != "text-area" {
                 guard let e = axElement(n) else { throw fail("\(tag) has no accessibility element") }
                 got = verb == "expect-checked" ? StepRun.axText(e.accessibilityValue()) == "1" : !e.isAccessibilityEnabled()
             }
@@ -626,15 +1134,45 @@ extension StepRun {
         }
         // Actions: one event at the element.
         probe.reset()
+        if host.isBlocked(n) { throw fail("it waits behind a dialog or sheet") }
         switch verb {
         case "submit":
             guard args.isEmpty else { throw Stop.bad }
             try send(n, verb, "")
         case "click", "context-click":
-            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
-                // A click on a table row selects it, as the user does: the table's selection.
+            if verb == "click", let label = n.view as? EditableLabel {
                 guard args.isEmpty else { throw Stop.bad }
-                box.select(n)
+                _ = label.begin()
+                break
+            }
+            if verb == "click", Host.isColumn(n), n.parent?.view is ListBox || n.parent?.view is OutlineBox {
+                // A click on a column's header (MC-S18): the table's sort changes as AppKit
+                // changes it, and the list or outline hears `sort`.
+                guard args.isEmpty else { throw Stop.bad }
+                (n.parent?.view as? ListBox)?.pressColumn(n)
+                (n.parent?.view as? OutlineBox)?.pressColumn(n)
+                break
+            }
+            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? TilesBox {
+                // A click on a tile (MC-S22) selects it as on a table row.
+                let (i, _, _) = try pointerOptions(args, at: n)
+                guard i.mods & ~3 == 0 else { throw Stop.bad }
+                box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                lastTable = box.collection
+                break
+            }
+            if verb == "click", n.name == Host.elementName("row"), n.parent?.view is ListBox || n.parent?.view is OutlineBox {
+                // A click on a table row selects it, as the user does: the table's selection;
+                // `:mods "Shift"` extends it from the last click, `:mods "Primary"` toggles the row.
+                let (i, _, _) = try pointerOptions(args, at: n)
+                guard i.mods & ~3 == 0 else { throw Stop.bad }
+                if let box = n.parent?.view as? ListBox {
+                    box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                    lastTable = box.table
+                } else if let box = n.parent?.view as? OutlineBox {
+                    box.select(n, extend: i.mods & 2 != 0, toggle: i.mods & 1 != 0)
+                    lastTable = box.table
+                }
                 break
             }
             // Any other element gets the pointer's click (EV7): the pointer moves onto it, goes down and up.
@@ -673,6 +1211,13 @@ extension StepRun {
             // the rows it sees (A5; a lazy list asks the engine for them). COUNT is the Linux
             // test host's, which has no table: the places it mounts.
             guard args.count == 2, let first = Int(args[0]), Int(args[1]) != nil else { throw Stop.bad }
+            if let tiles = n.view as? TilesBox {
+                // Tiles (MC-S22): the line of place FIRST at the top.
+                host.window.display()
+                tiles.scroll(toPlace: first)
+                settleLists()
+                break
+            }
             guard let box = n.view as? ListBox else { throw fail("not a list") }
             host.window.display()
             box.scroll(toRow: first)
@@ -693,29 +1238,72 @@ extension StepRun {
             // it where it was (the Linux host's `takesFocus`).
             guard args.isEmpty else { throw Stop.bad }
             guard let view = focusView(n), !hasFocus(n) else { return }
-            if !host.window.makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
+            if !(view.window ?? host.window).makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
             settleFocus()
         case "blur":
             // The element leaves the focus to the window when it has it.
             guard args.isEmpty else { throw Stop.bad }
             guard hasFocus(n) else { return }
-            _ = host.window.makeFirstResponder(nil)
+            _ = (n.control?.window ?? host.window).makeFirstResponder(nil)
             settleFocus()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "input", try text1(args, 0))
+            if let tokens = n.view as? TokenInput {
+                // The words between commas are the field's tokens.
+                let list = try text1(args, 0).split(separator: ",").map { TokenInput.clean($0) }.filter { !$0.isEmpty }
+                tokens.objectValue = list.map { TokenText($0) }
+                host.tellTokens(tokens, of: n)
+                break
+            }
+            if let label = n.view as? EditableLabel {
+                // The text is the draft of the label's edit, which a commit sends.
+                guard label.begin(), let editor = label.currentEditor() as? NSTextView else { break }
+                editor.insertText(try text1(args, 0), replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+                break
+            }
+            // A picker tells of a new value with `change`.
+            try send(n, StepRun.pickerTags.contains(StepRun.tag(n)) ? "change" : "input", try text1(args, 0))
         case "select-option":
             guard args.count == 1 else { throw Stop.bad }
-            try send(n, "change", try text1(args, 0))
+            // A combo box's pick is its text too (Fields.swift `comboBoxSelectionDidChange`).
+            if n.name == Host.elementName("combo-box"), n.listeners["input"] != nil { try send(n, "input", try text1(args, 0)) }
+            if n.name != Host.elementName("combo-box") || n.listeners["change"] != nil { try send(n, "change", try text1(args, 0)) }
         case "slide":
             // The NSSlider takes the value inside its range; its value goes to `input`, as a
             // drag does.
             guard args.count == 1, var v = Double(args[0]) else { throw Stop.bad }
             if let slider = n.view as? NSSlider {
                 slider.doubleValue = v
-                v = min(max(slider.doubleValue, slider.minValue), slider.maxValue)
+                v = host.onScale(slider.doubleValue, slider, n)
             }
             try send(n, "input", String(Int(v.rounded())))
+        case "dblclick":
+            // A double click on a table row (MC-S19): the click selects it, the table's
+            // `doubleAction` activates it.
+            guard args.isEmpty else { throw Stop.bad }
+            guard n.name == Host.elementName("row") else { throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))") }
+            if let box = n.parent?.view as? TilesBox, let at = box.index(of: n) {
+                // A tile (MC-S22): the collection's double click.
+                box.select(place: at)
+                lastTable = box.collection
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                if !box.activate(places: [at]) { throw fail("no activate handler on the row") }
+                break
+            }
+            if let box = n.parent?.view as? OutlineBox, let at = box.index(of: n) {
+                box.select(row: at)
+                lastTable = box.table
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+                if !box.activate(rows: IndexSet(integer: at)) { throw fail("no activate handler on the row") }
+                break
+            }
+            guard let box = n.parent?.view as? ListBox, let at = box.index(of: n) else {
+                throw fail("the macOS runner double clicks a list row only, not \(StepRun.tag(n))")
+            }
+            box.select(row: at)
+            lastTable = box.table
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            if !box.activate(rows: IndexSet(integer: at)) { throw fail("no activate handler on the row") }
         case "check", "uncheck":
             guard args.isEmpty else { throw Stop.bad }
             let want = verb == "check"
@@ -727,29 +1315,122 @@ extension StepRun {
         }
     }
 
+    /// `host "select" "#ID" A B`: the user selects the scalars A to B of the field `id`;
+    /// `host "expect" "selection" "#ID" A B` reads the field's selection. False for another
+    /// host line. The linux_host.zig `selectionStep` twin.
+    func selectionStep(_ words: [String]) throws -> Bool {
+        let expects = words.count == 5 && words[0] == "expect" && words[1] == "selection"
+        guard expects || (words.count == 4 && words[0] == "select") else { return false }
+        let rest = words.dropFirst(expects ? 2 : 1)
+        let locator = rest[rest.startIndex]
+        guard let a = UInt64(rest[rest.startIndex + 1]), let b = UInt64(rest[rest.startIndex + 2]) else { throw Stop.bad }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: locator, nth: nil))
+        guard let view = focusView(n) else { throw fail("\(StepRun.tag(n)) is no text field or text area") }
+        if !hasFocus(n), !(view.window ?? host.window).makeFirstResponder(view) { throw fail("\(StepRun.tag(n)) does not take the focus") }
+        settleFocus()
+        guard let editor = host.textEditor(of: n) else { throw fail("\(StepRun.tag(n)) has no editor") }
+        let wanted = ScalarSelection(a, b)
+        if expects {
+            let got = ScalarSelection(range: editor.selectedRange(), in: editor.string)
+            if got != wanted { throw fail("selection: got \(got.start) \(got.end)") }
+            return true
+        }
+        probe.reset()
+        editor.setSelectedRange(wanted.range(in: editor.string))
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
+    }
+
+    /// `host "select-rows" "#ID" PLACE...` (MC-S19): the user selects the rows at the places of
+    /// the list `id`, places of a lazy list that are not mounted too, as Command-A or a Shift
+    /// click past the mounted rows does. False for another host line. The linux_host.zig
+    /// `selectRowsStep` twin.
+    func selectRowsStep(_ words: [String]) throws -> Bool {
+        guard words.count >= 2, words[0] == "select-rows" else { return false }
+        let places = try words.dropFirst(2).map { word -> Int in
+            guard let place = Int(word), place >= 0 else { throw Stop.bad }
+            return place
+        }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
+        if places.count > 1, n.attrs["selection"] != "multiple" { throw fail("the list takes one selected row (selection is not multiple)") }
+        if let box = n.view as? TilesBox {
+            // Tiles (MC-S22): a place of a lazy each that is not mounted too.
+            if let last = places.max(), last >= box.total { throw fail("the list has no place \(last)") }
+            probe.reset()
+            box.select(places: places)
+            lastTable = box.collection
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return true
+        }
+        if let box = n.view as? OutlineBox {
+            // An outline (MC-S21): its places are the rows it shows.
+            if let last = places.max(), last >= box.rows.count { throw fail("the list has no place \(last)") }
+            probe.reset()
+            box.select(places: places)
+            lastTable = box.table
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+            return true
+        }
+        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
+        if let last = places.max(), box.row(ofPlace: last) >= box.table.numberOfRows {
+            throw fail("the list has no place \(last)")
+        }
+        probe.reset()
+        box.select(places: places)
+        lastTable = box.table
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
+    }
+
+    /// `host "drag-row" "#ID" PLACE GAP` (MC-S20): the user drags the row at `PLACE` of the list
+    /// `id` and drops it before the row at `GAP`, through the calls AppKit makes of the table's
+    /// data source. The press selects the row unless it is selected, and the drag takes all
+    /// selected rows. False for another host line. The linux_host.zig `dragRowStep` twin.
+    func dragRowStep(_ words: [String]) throws -> Bool {
+        guard words.count == 4, words[0] == "drag-row" else { return false }
+        guard let place = Int(words[2]), let gap = Int(words[3]), place >= 0, gap >= 0 else { throw Stop.bad }
+        let n = try specOne(SpecLoc(by: .css, name: "css", arg: words[1], nth: nil))
+        guard let box = n.view as? ListBox else { throw fail("\(StepRun.tag(n)) is not a list") }
+        guard box.reorders else { throw fail("the list has no reorder") }
+        let row = box.row(ofPlace: place), gapRow = box.row(ofPlace: gap)
+        if gapRow > box.table.numberOfRows { throw fail("the list has no place \(gap)") }
+        if row >= box.table.numberOfRows || box.node(at: row) == nil { throw fail("the list has no mounted row at place \(place)") }
+        probe.reset()
+        lastTable = box.table
+        if !box.table.isRowSelected(row) { box.select(row: row) }
+        let rows = box.table.isRowSelected(row) ? box.table.selectedRowIndexes : IndexSet(integer: row)
+        for dragged in rows where box.tableView(box.table, pasteboardWriterForRow: dragged) == nil {
+            throw fail("the row at table row \(dragged) cannot be dragged")
+        }
+        box.dragBegan(rows)
+        let info = DragInfo(from: box.table)
+        if box.tableView(box.table, validateDrop: info, proposedRow: gapRow, proposedDropOperation: .above) != .move {
+            throw fail("the list refused the rows")
+        }
+        if !box.tableView(box.table, acceptDrop: info, row: gapRow, dropOperation: .above) { throw fail("the list did not take the rows") }
+        box.dragged = []
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        return true
+    }
+
     /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's
     /// files get handles in the engine (past 64 live they are refused) and the element gets its
-    /// `files` event, as Files.swift `deliverFiles` gives it. The linux_host.zig `pick` twin.
+    /// `files` event, as Files.swift `deliverFiles` gives it. On a button with `folder` the NAME
+    /// is a setup folder. The linux_host.zig `pick` twin.
     func pick(_ n: Node, dropped: Bool, _ names: [String]) throws {
         guard !names.isEmpty else { throw Stop.bad }
         let want = dropped ? "drop-zone" : "file-button"
         guard n.name == Host.elementName(want) else { throw fail("\(dropped ? "drop" : "files") needs a \(want), got \(StepRun.tag(n))") }
-        var refused = 0
-        var lines = ""
+        var lines: [String?] = []
         for w in names {
             guard StepRun.isQuoted(w) else { throw Stop.bad }
             let name = StepRun.unquoted(w)
-            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
-            let nm = Array(f.name.utf8), m = Array(f.mime.utf8), b = Array(f.text.utf8)
-            let id = nm.withUnsafeBufferPointer { np in
-                m.withUnsafeBufferPointer { mp in
-                    b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
-                }
-            }
-            if id == 0 { refused += 1; continue }
-            lines += "\n\(id)\t\(b.count)\t\(f.mime)\t\(f.name)"
+            let folder = n.attrs["folder"] == "true"
+            guard let f = folder ? (name: name, mime: "inode/directory", text: "") : setupFiles.first(where: { $0.name == name })
+            else { throw fail("no file \"\(name)\" in the setup") }
+            lines.append(StepRun.addSetupFile(f.name, f.mime, f.text))
         }
-        try send(n, "files", "\(refused)\(lines)")
+        try send(n, "files", pickedPayload(lines))
     }
 
     /// A string the engine lends (`boink_engine_test_storage_get`, `_saved`), or nil.
@@ -899,10 +1580,24 @@ extension StepRun {
             throw fail("no key event for \(word)")
         }
         let seen = host.keysHeard
+        let chosen = Menus.chosen
         NSApp.sendEvent(event)
         if host.keysHeard == seen {
             fputs("boink-macos: the key monitor did not see \(word): the matcher gets it directly\n", __stderrp)
             _ = host.hear(event)
+        }
+        // The window of a driven run is not key, so AppKit may give the key to no menu: the
+        // bar gets it here, when no `shortcut` took it and no item of the app ran.
+        if Menus.barHasKeys && !host.keyTaken && Menus.chosen == chosen,
+            let menuEvent = StepRun.menuKeyEvent(word, windowNumber: host.window.windowNumber) {
+            var took = NSApp.mainMenu?.performKeyEquivalent(with: menuEvent) == true
+            // AppKit matches the DEL of a real Delete key to an equivalent of backspace; for a
+            // made event it may not.
+            if !took, menuEvent.charactersIgnoringModifiers == "\u{7f}", let other = StepRun.backspaceEvent(menuEvent) {
+                fputs("boink-macos: press \(word): no item took DEL, sending backspace\n", __stderrp)
+                took = NSApp.mainMenu?.performKeyEquivalent(with: other) == true
+            }
+            if !took { fputs("boink-macos: press \(word): no item of the menu bar took it\n", __stderrp) }
         }
     }
 
@@ -910,7 +1605,7 @@ extension StepRun {
     /// a text area's text view (the views of the key view loop without Full Keyboard Access);
     /// nil for any other element.
     func focusView(_ n: Node) -> NSView? {
-        if n.name == Host.elementName("text-field"), let field = n.view as? NSTextField, field.isEditable, field.isEnabled {
+        if Host.textFieldNames.contains(n.name ?? ""), let field = n.control as? NSTextField, field.isEditable, field.isEnabled {
             return field
         }
         if n.name == Host.elementName("text-area"), let text = (n.view as? NSScrollView)?.documentView as? NSTextView, text.isEditable {
@@ -922,7 +1617,7 @@ extension StepRun {
     /// Node `n` has the focus: the window's first responder is its text area's text view, or
     /// the field editor of its text field (mapped back to the field by its delegate).
     func hasFocus(_ n: Node) -> Bool {
-        var responder: NSResponder? = host.window.firstResponder
+        var responder: NSResponder? = (n.control?.window ?? n.view?.window ?? host.window).firstResponder
         if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSTextField {
             responder = field
         }
@@ -930,7 +1625,7 @@ extension StepRun {
         if n.name == Host.elementName("text-area") {
             return responder === (n.view as? NSScrollView)?.documentView
         }
-        return responder === n.view
+        return responder === n.control
     }
 
     /// A pass of the run loop, so the lists' first-responder observation (Lists.swift
@@ -946,10 +1641,15 @@ extension StepRun {
     func settleLists() {
         for _ in 0..<4 {
             var lists: [ListBox] = []
-            host.root.walk { n in if let box = n.view as? ListBox, box.windowed { lists.append(box) } }
+            var tiles: [TilesBox] = []
+            host.root.walk { n in
+                if let box = n.view as? ListBox, box.windowed { lists.append(box) }
+                if let box = n.view as? TilesBox, box.windowed { tiles.append(box) }
+            }
             host.window.display()
             var sent = false
             for box in lists where box.report() { sent = true }
+            for box in tiles where box.report() { sent = true }
             if !sent { return }
         }
     }
@@ -1071,6 +1771,10 @@ extension StepRun {
                 if w[0] == "file", w.count == 4 {
                     setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
                 }
+                if w[0] == "folder", !addFolder(Array(w.dropFirst())) {
+                    fputs("bad spec near line \(lineNo)\n", __stderrp)
+                    return 2
+                }
                 if w[0] == "local-storage" || w[0] == "session-storage", w.count == 3 {
                     // The spec's own store (Files.swift: a test build never reads the defaults).
                     let k = Array(StepRun.unquoted(w[1]).utf8), v = Array(StepRun.unquoted(w[2]).utf8)
@@ -1097,7 +1801,11 @@ extension StepRun {
         boink_engine_test_http_sim(1)
         // A save is recorded under its suggested name, with no save panel (store.zig).
         boink_engine_test_files_sim(1)
+        // The stub captures nothing, so `audio.level` reads the engine's test value.
+        SurfaceSources.shared.register(AudioLevelSource { [boink_engine_test_audio_level()] })
         specFlags = flags
+        // The app ends when its last `<window>` goes (MS-W2): `expect-quit done`.
+        host.takeAppEnd = { [weak self] in self?.appEnded() }
         host.start(flags: flags, check: true)
         out.line("test \(name)")
         var failed: Int?
@@ -1109,6 +1817,7 @@ extension StepRun {
             }
             do {
                 try specStep(st.w)
+                recordLostTexts()
                 // One display pass, as the window server would give a shown window.
                 host.window.display()
                 settleLists()
@@ -1139,6 +1848,11 @@ extension Host {
         timers.removeAll()
         sources.removeAll()
         media.removeAll()
+        clickSubs.removeAll()
+        reopenSubs.removeAll()
+        pasteSubs.removeAll()
+        openSubs.removeAll()
+        heldQuestions.removeAll()
         boink_engine_ops_clear()
         boink_engine_deinit()
         boink_engine_ops_clear()
@@ -1156,4 +1870,30 @@ extension Host {
         boink_engine_test_http_sim(1)
         start(flags: flags, check: true)
     }
+}
+
+/// What AppKit tells a table about a drag of its own rows (MC-S20). Upstream's `DragInfo`
+/// (host/tests/RowDragTests.swift). The protocol gives it the main actor, as a preconcurrency
+/// isolation, so the step runner can make it.
+final class DragInfo: NSObject, NSDraggingInfo {
+    private let source: NSView?
+
+    init(from source: NSView?) { self.source = source }
+
+    var draggingSource: Any? { source }
+    var draggingPasteboard: NSPasteboard { NSPasteboard(name: .drag) }
+    var draggingDestinationWindow: NSWindow? { source?.window }
+    let draggingSourceOperationMask: NSDragOperation = .move
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    let draggedImage: NSImage? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+    func slideDraggedImage(to point: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

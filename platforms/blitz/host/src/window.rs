@@ -163,6 +163,8 @@ struct OsWin {
     asked: bool,
     /// Its document animated at its last frame.
     animating: bool,
+    /// Another window or the screen covers it whole (winit's `Occluded`; not on every system).
+    occluded: bool,
 }
 
 impl OsWin {
@@ -469,6 +471,7 @@ impl App {
         }
         let surface = window.surface_size();
         v.set_viewport(surface.width.max(1), surface.height.max(1), window.scale_factor() as f32);
+        v.focused = window.has_focus();
         if let Some(dark) = self.system_dark.or_else(|| window.theme().map(|t| t == Theme::Dark)) {
             v.doc.viewport_mut().color_scheme = color_scheme(dark);
         }
@@ -494,7 +497,7 @@ impl App {
         self.ids.insert(window.id(), k);
         window.request_redraw();
         eprintln!("[host] window {k}: opened {:?} {}x{} (logical {}x{}) on {}", v.shell.state().title.unwrap_or_default(), surface.width, surface.height, size.0, size.1, window_system(window.as_ref()));
-        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, asked: true, animating: false });
+        self.wins.insert(k, OsWin { window, renderer, pointer: PhysicalPosition::new(0.0, 0.0), buttons: MouseEventButtons::empty(), applied, a11y, a11y_stale: true, frames: 0, asked: true, animating: false, occluded: false });
     }
 
     /// Every open OS window's place (dev mode's state file): the content size and the
@@ -591,6 +594,15 @@ impl App {
         }
         for w in self.wins.values() {
             w.window.set_theme(Some(theme(dark)));
+        }
+    }
+
+    /// `<boink:status of="visible">` of window `k`: it is not covered and not minimized.
+    fn note_visible(&mut self, k: usize) {
+        let Some(w) = self.wins.get(&k) else { return };
+        let visible = !w.occluded && w.window.is_minimized() != Some(true);
+        if let Some(v) = ui::win(k) {
+            v.visible = visible;
         }
     }
 
@@ -1049,6 +1061,7 @@ impl ApplicationHandler for App {
                 let p = crate::select::dismiss(k);
                 self.push(k, p);
                 self.set_viewport(el, k);
+                self.note_visible(k);
                 let p = ui::window_event(k, "resize", "");
                 self.push(k, p);
             }
@@ -1063,6 +1076,10 @@ impl ApplicationHandler for App {
                 if on && k == 0 {
                     crate::controls::focus();
                 }
+                if let Some(v) = ui::win(k) {
+                    v.focused = on;
+                }
+                self.note_visible(k);
                 if !on {
                     let p = crate::select::dismiss(k);
                     self.push(k, p);
@@ -1074,18 +1091,17 @@ impl ApplicationHandler for App {
                 let p = ui::window_event(k, if on { "focus" } else { "blur" }, "");
                 self.push(k, p);
             }
-            WindowEvent::Occluded(hidden) if k == 0 => {
-                if let Some(m) = crate::media::loaded() {
-                    m.hide(hidden);
+            WindowEvent::Occluded(covered) => {
+                if k == 0 && let Some(m) = crate::media::loaded() {
+                    m.hide(covered);
                 }
-                if !hidden && let Some(w) = self.wins.get(&k) {
-                    w.window.request_redraw();
+                if let Some(w) = self.wins.get_mut(&k) {
+                    w.occluded = covered;
+                    if !covered {
+                        w.window.request_redraw();
+                    }
                 }
-            }
-            WindowEvent::Occluded(false) => {
-                if let Some(w) = self.wins.get(&k) {
-                    w.window.request_redraw();
-                }
+                self.note_visible(k);
             }
             WindowEvent::Ime(e) => {
                 if crate::shell::LOG_IME.load(std::sync::atomic::Ordering::Relaxed) {

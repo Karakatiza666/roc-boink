@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+import core.Input
+
+# The controls of the macOS schema. A static value is written into the markup, a value in
+# braces is a hole typed by its `Mac.*_word` encoder.
+Model : { user : Str, password : Str, hidden : Bool, hint : Mac.Autofill, on : Bool, copies : I64, level : I64, size : [Small, Large], topics : List(Str), query : Str, city : Str, cities : List(Str), disk : F64, stars : F64, link : Str, advanced : Bool, page : Str, day : Str, at : Str, tint : Str, tags : List(Str), sel : Input.TextSelection, title : Str }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { user: "", password: "", hidden: Bool.True, hint: Password, on: Bool.False, copies: 1, level: 0, size: Small, topics: [], query: "", city: "", cities: ["Oslo"], disk: 40, stars: 3, link: "/a", advanced: Bool.False, page: "A", day: "2026-01-05", at: "09:30", tint: "#3366ff", tags: ["a"], sel: { start: 0, end: 0 }, title: "T" }
+</script>
+
+<vstack>
+	<text-field autofill="username" bind:value={user} />
+	<text-field secure autofill={Password} bind:value={password} />
+	<text-field secure={hidden} autofill={hint} maxlength={20} bind:value={password} />
+	<switch title="Wi-Fi" bind:checked={on} />
+	<switch title="Slow" checked={hidden} enabled={on} size={Small} aria-label="Slow mode" />
+	<stepper min={0} max={10} step={2} wraps value={copies} />
+	<stepper aria-label="Copies" bind:value={copies} />
+	<slider min={0} max={100} step={5} bind:value={level} />
+	<vstack aria-label="Size">
+		<radio value={Small} bind:group={size}>Small</radio>
+		<radio value={Large} bind:group={size} enabled={on}>Large</radio>
+	</vstack>
+	<hstack aria-label="Topics">
+		<checkbox title="News" value="news" bind:group={topics} />
+		<checkbox title="Mail" value="mail" bind:group={topics} />
+	</hstack>
+	<search-field placeholder="Search" maxlength={40} enabled={on} size={Small} bind:value={query} onsubmit={|_| on = Bool.True} />
+	<combo-box choices={cities} placeholder="City" aria-label="City" bind:value={city} onchange={|v| city = v} />
+	<combo-box choices={["a", "b"]} value="a" />
+	<link href="https://example.com/help">Help</link>
+	<link href={link} enabled={on} aria-label="Go" onclick={|_| on = Bool.True}>Go</link>
+	<meter min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+	<meter kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+	<group-box title="Network" padding={All(12)}><text>a</text></group-box>
+	<disclosure title="Advanced" bind:open={advanced}><text>b</text></disclosure>
+	<disclosure title="Manual" open={on} ontoggle={|o| advanced = o}><text>c</text></disclosure>
+	<tabs aria-label="Pages" bind:value={page}>
+		<tab title="A"><text>a</text></tab>
+		{#if on}<tab title="B"><text>b</text></tab>{/if}
+	</tabs>
+	<tabs value="x" onchange={|v| page = v}><tab title="x"><text>x</text></tab></tabs>
+	<date-picker bind:value={day} min="2026-01-01" max={day} look={Calendar} enabled={on} />
+	<time-picker bind:value={at} seconds min="08:00" />
+	<color-picker value={tint} alpha aria-label="Tint" onchange={|v| tint = v} />
+	<progress spinner />
+	<progress spinner max={100} value={copies.to_str()} />
+	<token-field aria-label="Tags" placeholder="Tags" bind:value={tags} />
+	<token-field value={Mac.choices_word(tags)} enabled={on} onchange={|list| tags = list} />
+	<editable-text bind:value={title} />
+	<editable-text value={title} color={Accent} background={Adaptive({ light: 0xffffff, dark: 0 })} enabled={on} onchange={|v| title = v} />
+	<text-field bind:value={user} selection={sel} onselectionchange={|s| sel = s} />
+	<text-area bind:value={user} selection={{ start: 1, end: 2 }} />
+</vstack>

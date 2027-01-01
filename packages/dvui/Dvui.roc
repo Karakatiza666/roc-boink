@@ -414,7 +414,7 @@ Dvui :: [].{
 
 	## What `onsort` of a `<table>` gives its handler: the column of the clicked header,
 	## from 0, and the direction (the host flips it on a second click).
-	SortEvent : { column : U64, direction : Dvui.SortDir }
+	SortEvent : Input.SortEvent
 
 	## Batch 3B. A column of a `table`: its header, its width (`Px`, `Fill`, `Fit`,
 	## `Pct`) and the view of its cell (of a row's item).
@@ -1526,13 +1526,13 @@ Dvui :: [].{
 	## item's start): the host sends the move and the list behind `lens` is written.
 	reorder : List(Prop(s, Dvui.Container)), Lens(s, List(a)), (a -> Str), View(a) -> View(s) where [a.is_eq : a, a -> Bool]
 	reorder = |props, lens, key, item| {
-		moved = |s, _, _, ev|
-			match ev.split_on("\t") {
-				[f, t] => lens.modify(s, |l| move_item(l, U64.from_str(f) ?? 0, U64.from_str(t) ?? 0))
-				_ => s
-			}
+		moved = |s, _, _, ev| lens.modify(s, |l| Input.apply_reorder(l, reorder_event(ev)))
 		View.node("reorder", flat(props).append(On("reorder", 0, Pure(moved))), [Lift.each_eq(lens, key, item)])
 	}
+
+	## The move of the event text of the host: what `onreorder` of a `<reorder>` gets.
+	reorder_data : Str -> Input.Reorder
+	reorder_data = |ev| reorder_event(ev)
 
 	## Notifications in a corner of the window, over everything: one per item of the
 	## list behind `lens` (the model owns them; a `task` can remove one after a delay).
@@ -2004,18 +2004,6 @@ set_width = |l, i, px| {
 	$out.set(i, px) ?? $out
 }
 
-# Batch 3B: move item `from` to before index `before` (indices of the old list).
-move_item : List(a), U64, U64 -> List(a)
-move_item = |l, from, before|
-	match l.get(from) {
-		Err(_) => l
-		Ok(x) => {
-			rest = l.drop_at(from)
-			at = if (before > from) before - 1 else before
-			rest.take_first(at).append(x).concat(rest.drop_first(at))
-		}
-	}
-
 # A color on the shapes wire: `-` for Default (spaces split the fields).
 cw : Color -> Str
 cw = |c| {
@@ -2174,7 +2162,19 @@ anchor_str = |a|
 		BottomRight => "1 1"
 	}
 
-# Event data of a key: key, code and flags, split by tabs (as `Html`).
+# Event data of a reorder: "<from>\t<to>" (one row; `to` in the list before the move).
+reorder_event : Str -> Input.Reorder
+reorder_event = |ev|
+	match ev.split_on("\t") {
+		[f, t] =>
+			match (U64.from_str(f), U64.from_str(t)) {
+				(Ok(from), Ok(to)) => { from: [from], to }
+				_ => { from: [], to: 0 }
+			}
+		_ => { from: [], to: 0 }
+	}
+
+# Event data of a sort: "<column>\t<asc or desc>".
 sort_event : Str -> Dvui.SortEvent
 sort_event = |ev|
 	match ev.split_on("\t") {
@@ -2182,6 +2182,7 @@ sort_event = |ev|
 		_ => { column: 0, direction: Asc }
 	}
 
+# Event data of a key: key, code and flags, split by tabs (as `Html`).
 key_event : Str -> Dvui.KeyEvent
 key_event = |ev| {
 	parts = ev.split_on("\t")
@@ -2291,7 +2292,10 @@ expect View.render(Dvui.column([Dvui.style_of(|m| Style.new.pad(m))], []), 4) ==
 expect View.render(Dvui.button([Dvui.style_if(|m| m, Style.new.bg(Token(Primary)), Style.new)], []), Bool.True) == "<button style=\"bg\t@primary\"></button>"
 expect View.render(Dvui.button([Dvui.styled_of(|m, st| Style.new.radius(m).bg(if (st.hovered) Token(PrimaryHover) else Token(Primary)))], []), 3) == "<button style=\"bg\t@primary\nradius\t3\nhover:bg\t@primary_hover\"></button>"
 expect View.render(Dvui.grid_cols([Px(80), Fill, Fit, Pct(20)], [], []), {}) == "<grid cols=\"4\" col_sizes=\"80 fill fit 20%\"></grid>"
-expect move_item([1, 2, 3, 4], 0, 3) == [2, 3, 1, 4] and move_item([1, 2, 3, 4], 3, 0) == [4, 1, 2, 3] and move_item([1, 2, 3], 1, 3) == [1, 3, 2]
+expect Dvui.reorder_data("0\t3") == { from: [0], to: 3 }
+
+# Text that is not two places moves nothing.
+expect ["", "3", "a\t1", "1\tb", "-1\t2", "1\t2\t3"].map(Dvui.reorder_data) == List.repeat({ from: [], to: 0 }, 6)
 expect View.render(Dvui.canvas([], |m| [Rect({ x: 1, y: 2, w: 3, h: 4, fill: Token(Primary) }), Polyline({ points: m, width: 2, color: Default })]), [(0, 0), (5, 5)]) == "<canvas shapes=\"R 1 2 3 4 @primary\nP 2 - 0 0 5 5\"></canvas>"
 expect View.render(Dvui.canvas([Dvui.gpu("fractal")], |_| []), {}) == "<canvas gpu=\"fractal\" shapes=\"\"></canvas>"
 # EV8: the pointer handlers' events and mode bits (128 `|capture`, 256 samples, 512 `|lock`).

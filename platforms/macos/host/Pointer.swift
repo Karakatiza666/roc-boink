@@ -91,6 +91,8 @@ struct PointerState {
     var used = false
     /// A pen is near the tablet (`tabletProximity`).
     var penNear = false
+    /// The window of the last pointer event the host took (MS-W2: a window, a sheet or a popover).
+    weak var window: NSWindow?
     /// The moves held for a samples reader until the run loop pass ends, and their path.
     var pending: [PointerInput] = []
     var pendingPath: [Node] = []
@@ -116,16 +118,17 @@ extension Host {
 
     // MARK: Geometry
 
-    /// A window location in the viewport (from the top-left of the content view).
-    func viewportPoint(_ p: NSPoint) -> (Double, Double) {
+    /// A location in `window` in its viewport (from the top-left of its content view). Each
+    /// window, sheet and popover of the host is a viewport of its own (MS-W2).
+    func viewportPoint(_ p: NSPoint, in window: NSWindow) -> (Double, Double) {
         guard let content = window.contentView else { return (Double(p.x), Double(p.y)) }
         let q = content.convert(p, from: nil)
         return (Double(q.x), Double(content.isFlipped ? q.y : content.bounds.height - q.y))
     }
 
-    /// The border box of a node in the viewport (zero for a node with no view).
+    /// The border box of a node in the viewport of its window (zero for a node with no view).
     func box(of n: Node) -> NSRect {
-        guard let view = shownView(n), let content = window.contentView else { return .zero }
+        guard let view = shownView(n), let content = (view.window ?? window).contentView else { return .zero }
         let r = content.convert(view.bounds, from: view)
         let top = content.isFlipped ? r.minY : content.bounds.height - r.maxY
         return NSRect(x: r.minX, y: top, width: r.width, height: r.height)
@@ -142,19 +145,27 @@ extension Host {
         return nodePath(of: node)
     }
 
-    /// The nodes from `node` up to the root, nearest first.
+    /// The nodes from `node` up to the root, nearest first. A dialog or sheet ends the path:
+    /// it is a window of its own.
     func nodePath(of node: Node?) -> [Node] {
         var path: [Node] = []
         var cursor = node
         while let n = cursor {
             path.append(n)
-            cursor = n.parent
+            cursor = Host.isModal(n) ? nil : n.parent
         }
         return path
     }
 
-    /// The path under a window location.
-    func hitPath(_ location: NSPoint) -> [Node] {
+    /// Whether `window` shows the host's nodes: the window of a page (a `<window>`, the implicit
+    /// window, a sheet) or of a popover.
+    func hostsPointer(_ window: NSWindow) -> Bool {
+        if (windowPages + sheetPages).contains(where: { $0.window === window }) { return true }
+        return popovers.contains { $0.popover.contentViewController?.view.window === window }
+    }
+
+    /// The path under a location in `window`.
+    func hitPath(_ location: NSPoint, in window: NSWindow) -> [Node] {
         guard let content = window.contentView, let frame = content.superview else { return [] }
         return nodePath(under: content.hitTest(frame.convert(location, from: nil)))
     }
@@ -327,11 +338,11 @@ extension Host {
 
     /// Whether `n` is a control that acts in its own tracking loop.
     func isControl(_ n: Node) -> Bool {
-        ["button", "checkbox", "slider", "dropdown", "segmented", "file-button"].contains { Host.elementName($0) == n.name }
+        ["button", "checkbox", "switch", "radio", "stepper", "slider", "dropdown", "segmented", "file-button", "link", "disclosure", "date-picker", "time-picker", "color-picker"].contains { Host.elementName($0) == n.name }
     }
 
     /// A control's action at the release, for a run with no AppKit tracking (a spec step): a button's
-    /// `click` (a form's `submit` for a submit button), a checkbox's `change` to the opposite of its state.
+    /// `click` (a form's `submit` for a submit button), a link's `click` and then its `href`, a checkbox's or switch's `change` to the opposite of its state, a radio's `change`, a disclosure's `toggle`.
     @discardableResult
     func controlActs(_ c: Node, _ i: PointerInput) -> Int {
         if c.name == Host.elementName("button") {
@@ -341,7 +352,18 @@ extension Host {
             }
             return deliver([c], "click", i, button: 1, buttons: 0, clicks: max(1, i.clicks), pressure: 0).count
         }
-        if c.name == Host.elementName("checkbox") {
+        if c.name == Host.elementName("link") {
+            let ran = deliver([c], "click", i, button: 1, buttons: 0, clicks: max(1, i.clicks), pressure: 0).count
+            follow(c)
+            return ran + (c.attrs["href"] == nil ? 0 : 1)
+        }
+        if c.name == Host.elementName("disclosure") {
+            return fireAt(c, "toggle", c.attrs["open"] == "true" ? "false" : "true") ? 1 : 0
+        }
+        if c.name == Host.elementName("radio") {
+            return fireAt(c, "change", "true") ? 1 : 0
+        }
+        if c.name == Host.elementName("checkbox") || c.name == Host.elementName("switch") {
             return fireAt(c, "change", c.attrs["checked"] == "true" ? "false" : "true") ? 1 : 0
         }
         return 0
@@ -477,10 +499,11 @@ extension Host {
         }
     }
 
-    /// The window resigned the key: a captured pointer is cancelled (G7), the lock ends.
-    func windowResigned() {
+    /// The window of the pointers resigned the key: a captured pointer is cancelled (G7), the
+    /// lock ends.
+    func windowResigned(_ window: NSWindow) {
         if halted { return }
-        let (x, y) = viewportPoint(window.mouseLocationOutsideOfEventStream)
+        let (x, y) = viewportPoint(window.mouseLocationOutsideOfEventStream, in: window)
         for (id, held) in pointers.held {
             var i = PointerInput()
             i.x = x
@@ -506,8 +529,11 @@ extension Host {
             guard let self else { return event }
             return self.pointerEvent(event)
         }
-        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: nil) { [weak self] _ in
-            self?.windowResigned()
+        // The resign of the window the pointers are in (the last one a pointer event came in,
+        // else the main window): the windows come and go, so the observer takes every window's.
+        resignObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: nil) { [weak self] note in
+            guard let self, let window = note.object as? NSWindow, window === (self.pointers.window ?? self.window) else { return }
+            self.windowResigned(window)
         }
     }
 
@@ -531,7 +557,7 @@ extension Host {
     /// pressure, tilt, rotation and tangential pressure).
     func pointerInput(_ event: NSEvent, button: Int) -> PointerInput {
         var i = PointerInput()
-        (i.x, i.y) = viewportPoint(event.locationInWindow)
+        (i.x, i.y) = viewportPoint(event.locationInWindow, in: event.window ?? window)
         i.button = button
         i.mods = Host.modBits(event.modifierFlags)
         i.time = event.timestamp
@@ -568,7 +594,7 @@ extension Host {
 
     /// Whether the view of `node` runs its own tracking loop on a press (a control or text).
     func tracks(_ node: Node?) -> Bool {
-        guard let view = node?.view else { return false }
+        guard let view = node?.control else { return false }
         return view is NSControl || (view as? NSScrollView)?.documentView is NSTextView
     }
 
@@ -581,8 +607,11 @@ extension Host {
         }
         // A game reads the mouse, with or without a handler on the page (Devices.swift).
         devices.mouse(event)
-        if !pointers.used || event.window !== window { return event }
-        let path = hitPath(event.locationInWindow)
+        // The events of each window, sheet and popover of the host (MS-W2); a window under a
+        // sheet takes none (AppKit refuses them too).
+        guard pointers.used, let window = event.window, hostsPointer(window), window.attachedSheet == nil else { return event }
+        pointers.window = window
+        let path = hitPath(event.locationInWindow, in: window)
         switch event.type {
         case .scrollWheel, .magnify:
             return wheelEvent(event, path) ? nil : event
@@ -614,7 +643,7 @@ extension Host {
 
     /// A wheel turn or a pinch: whether a handler had `|prevent`.
     func wheelEvent(_ event: NSEvent, _ path: [Node]) -> Bool {
-        let (x, y) = viewportPoint(event.locationInWindow)
+        let (x, y) = viewportPoint(event.locationInWindow, in: event.window ?? window)
         var dx = 0.0
         var dy = 0.0
         var zoom = false
@@ -640,16 +669,17 @@ extension Host {
     /// the monitor would have sent it (`pointerup`, then the click of the elements around the control).
     func resolveTracking(_ id: Int) {
         guard !halted, let held = pointers.held[id], NSEvent.pressedMouseButtons == 0 else { return }
+        let window = pointers.window ?? self.window
         let location = window.mouseLocationOutsideOfEventStream
         var i = PointerInput()
-        (i.x, i.y) = viewportPoint(location)
+        (i.x, i.y) = viewportPoint(location, in: window)
         i.button = held.button
         i.id = id
         i.kind = id == 2 ? 1 : 0
         i.mods = Host.modBits(NSEvent.modifierFlags)
         i.time = Bench.now()
         i.clicks = 1
-        pointerUp(i, path: hitPath(location))
+        pointerUp(i, path: hitPath(location, in: window))
     }
 
     /// A button's action (`pressed`): its own `click`. With a press of the mouse on it, the elements

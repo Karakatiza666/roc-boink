@@ -19,6 +19,10 @@
 //! `headless/` of the bundle `roc-boink-dvui-platform` (a whole platform: the headless host,
 //! no window, no SDL), or for a path platform `headless/main.roc` beside it. Any other
 //! platform, or none there: an error, so a tool is never built with the window host unawares.
+//!
+//! `boink test` on the native host (`specPlatform`): a web app on the test-only spec platform
+//! (platforms/spec), the directory `spec/` beside the web platform of a checkout. For a release
+//! URL, spectest.zig takes the bundle roc-boink-spec-platform of the release (specrelease.zig).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -156,7 +160,7 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
         if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "no {s} (run zig build: it makes the platform flavors)", .{new}) };
         return .{ .dep = .{ .old = old, .new = new } };
     }
-    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec, .platform)) {
         .none => return .none,
         .fail => |why| return .{ .fail = why },
         .dir => |d| d,
@@ -166,7 +170,7 @@ pub fn pick(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, r
     return .{ .dep = .{ .old = spec, .new = new } };
 }
 
-const Cached = union(enum) {
+pub const Cached = union(enum) {
     /// The URL has no content hash.
     none,
     fail: []const u8,
@@ -174,19 +178,23 @@ const Cached = union(enum) {
     dir: []const u8,
 };
 
-/// The directory of the URL platform `spec` in roc's package cache. `roc` downloads it when it
-/// is not there yet (`roc deps` of a header with that platform only, written into
+/// The directory of the URL platform or package `spec` in roc's package cache. `roc` downloads
+/// it when it is not there yet (`roc deps` of a header that names it only, written into
 /// `<app_dir>/.boink/`).
-fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8) !Cached {
+pub fn cached(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Map, roc: []const u8, app_dir: []const u8, spec: []const u8, kind: enum { platform, package }) !Cached {
     const hash = urlHash(spec) orelse return .none;
     const dir = try cacheDir(a, env, hash) orelse return .{ .fail = no_cache_dir };
     if (!exists(io, try std.fs.path.join(a, &.{ dir, "main.roc" }))) {
-        // The download: a header that names the platform only, so the app's own modules
+        // The download: a header that names `spec` only, so the app's own modules
         // (a template's, not made yet) play no part.
         const top = try std.fs.path.join(a, &.{ app_dir, ".boink" });
         try Io.Dir.cwd().createDirPath(io, top);
-        const deps = try std.fs.path.join(a, &.{ top, "platform-deps.roc" });
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = deps, .data = try std.fmt.allocPrint(a, "app [] {{\n\tpf: platform \"{s}\",\n}}\n", .{spec}) });
+        const deps = try std.fs.path.join(a, &.{ top, "url-deps.roc" });
+        const header = switch (kind) {
+            .platform => try std.fmt.allocPrint(a, "app [] {{\n\tpf: platform \"{s}\",\n}}\n", .{spec}),
+            .package => try std.fmt.allocPrint(a, "package [] {{\n\tp: \"{s}\",\n}}\n", .{spec}),
+        };
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = deps, .data = header });
         const res = limitm.run(a, io, deps_about, .{ .argv = &.{ roc, "deps", deps } }) catch |e|
             return .{ .fail = try std.fmt.allocPrint(a, "cannot run {s} deps: {s}", .{ roc, @errorName(e) }) };
         Io.Dir.cwd().deleteFile(io, deps) catch {};
@@ -211,7 +219,7 @@ pub fn headless(a: std.mem.Allocator, io: Io, env: *const std.process.Environ.Ma
         return .{ .dep = .{ .old = old, .new = new } };
     }
     if (urlPlatform(spec) != .dvui) return .{ .fail = try std.fmt.allocPrint(a, "only the DVUI platform (roc-boink-dvui-platform) has a headless platform, not {s}", .{spec}) };
-    const dir = switch (try cached(a, io, env, roc, app_dir, spec)) {
+    const dir = switch (try cached(a, io, env, roc, app_dir, spec, .platform)) {
         .none => return .{ .fail = try std.fmt.allocPrint(a, "{s} has no content hash", .{spec}) },
         .fail => |why| return .{ .fail = why },
         .dir => |d| d,
@@ -578,6 +586,23 @@ test "isDevMode: the folder devmode and the bundle roc-boink-devmode" {
     try std.testing.expect(!isDevMode("/p/packages/core/main.roc"));
     try std.testing.expect(isDevMode("https://h/r/roc-boink-devmode-Ab3.tar.zst"));
     try std.testing.expect(!isDevMode("https://h/r/roc-boink-core-Ab3.tar.zst"));
+}
+
+/// The replacement that builds the web app `app` (its text `src`) on the spec platform of
+/// `boink test` (spectest.zig, the native host): for a path platform `P/web/<flavor>.roc`,
+/// `P/spec/main.roc` (its host source is `P/spec/host/main.zig`). `.none`: the app is not on the
+/// web platform. `.fail`: a URL platform (spectest.zig finds the spec platform of a release, the
+/// bundle roc-boink-spec-platform) or no spec platform beside the web one.
+pub fn specPlatform(a: std.mem.Allocator, io: Io, app: []const u8, src: []const u8) !Pick {
+    const row = flavor.appPlatform(src) orelse return .none;
+    if (row.platform != .web) return .none;
+    const pf = platformString(src).?;
+    if (isUrl(pf)) return .{ .fail = try std.fmt.allocPrint(a, "{s} is a release URL: its spec platform is the bundle roc-boink-spec-platform of the release", .{pf}) };
+    const cwd = try std.process.currentPathAlloc(io, a);
+    const old = try std.fs.path.resolveAlloc(a, &.{ cwd, std.fs.path.dirname(app) orelse ".", pf });
+    const new = try std.fs.path.resolveAlloc(a, &.{ std.fs.path.dirname(old).?, "..", "spec", "main.roc" });
+    if (!exists(io, new)) return .{ .fail = try std.fmt.allocPrint(a, "no spec platform {s} beside {s}", .{ new, old }) };
+    return .{ .dep = .{ .old = old, .new = new } };
 }
 
 test "urlHash: the name before the last dash and the extension go" {

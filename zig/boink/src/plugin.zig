@@ -34,6 +34,7 @@
 //!   boink to plugin  {"op":"finish"}
 
 const std = @import("std");
+const macappm = @import("macapp.zig");
 const foldersm = @import("folders.zig");
 const plugin_pathm = @import("plugin_path.zig");
 
@@ -403,38 +404,89 @@ pub fn webOf(r: WebReply) ?Web {
     };
 }
 
+/// `server`: the server program in the app's `Build.roc`.
+pub const server_op = "server";
+
+/// The reply to `server` (packages/plugin/Server.roc `parts`): `file` is "" when there is none,
+/// and `paths` counts only when `all` is false.
+pub const ServerReply = struct {
+    ok: bool,
+    file: []const u8 = "",
+    all: bool = true,
+    paths: []const []const u8 = &.{},
+    env: []const EnvVar = &.{},
+    output: []const u8 = "",
+};
+
+pub const EnvVar = struct { name: []const u8, value: []const u8 };
+
+/// `apps`: the app files of a project (the `apps` of `Build.roc`).
+pub const apps_op = "apps";
+
+pub const AppsReply = struct { ok: bool, apps: []const []const u8 = &.{} };
+
+/// `macos`: the data of the `.app` of a macOS app (the `macos` of `Build.roc`).
+pub const macos_op = "macos";
+
+/// The reply to `macos` (packages/plugin/MacBundle.roc `parts`): `texts` has the text values that
+/// `Build.roc` sets.
+pub const MacosReply = struct {
+    ok: bool,
+    texts: []const struct { key: []const u8, value: []const u8 } = &.{},
+    documents: []const macappm.DocumentType = &.{},
+    plain_http: []const []const u8 = &.{},
+    dock_icon: bool = true,
+    sandboxed: bool = false,
+    entitlements: []const macappm.Entitlement = &.{},
+};
+
 /// The directories of an app that a web build must not write into.
 const web_reserved = [_][]const u8{ ".boink", "www", "routes" };
+
+/// The entry of `web_reserved` that `dir` is, else null.
+pub fn reservedDir(dir: []const u8) ?[]const u8 {
+    for (web_reserved) |r| if (std.mem.eql(u8, dir, r)) return r;
+    return null;
+}
+
+pub const PathStack = [64][]const u8;
+
+/// A path that must name something inside the app directory: its names with no `.` and `..`
+/// (at least one, in `stack`), or why it is not such a path.
+pub fn insidePath(path: []const u8, stack: *PathStack) union(enum) { why: []const u8, parts: []const []const u8 } {
+    if (path.len == 0) return .{ .why = "is empty" };
+    if (path[0] == '/' or path[0] == '\\' or (path.len > 1 and path[1] == ':')) return .{ .why = "is not relative to the app directory" };
+    var n: usize = 0;
+    var parts = std.mem.tokenizeAny(u8, path, "/\\");
+    while (parts.next()) |p| {
+        if (std.mem.eql(u8, p, ".")) continue;
+        if (std.mem.eql(u8, p, "..")) {
+            // A `..` with no name left climbs out.
+            if (n == 0) return .{ .why = "is outside the app directory" };
+            n -= 1;
+            continue;
+        }
+        if (n == stack.len) return .{ .why = "is nested too deep" };
+        stack[n] = p;
+        n += 1;
+    }
+    if (n == 0) return .{ .why = "is the app directory itself" };
+    return .{ .parts = stack[0..n] };
+}
 
 /// A message (title `WEB PATH`) when the output path of a `Web` cannot be used: empty, or
 /// absolute, or not inside the app directory (a `..` that climbs out of it), or the app
 /// directory itself, or inside `.boink`, `www` or `routes`; null when it is fine. The text
 /// is the whole message, ready for `Diag.report`.
 pub fn webPathProblem(a: std.mem.Allocator, path: []const u8) !?[]const u8 {
-    const why: []const u8 = blk: {
-        if (path.len == 0) break :blk "is empty";
-        if (path[0] == '/' or path[0] == '\\' or (path.len > 1 and path[1] == ':')) break :blk "is not relative to the app directory";
-        // The names left after `.` and `..`; a `..` with none left climbs out.
-        var stack: [64][]const u8 = undefined;
-        var n: usize = 0;
-        var parts = std.mem.tokenizeAny(u8, path, "/\\");
-        while (parts.next()) |p| {
-            if (std.mem.eql(u8, p, ".")) continue;
-            if (std.mem.eql(u8, p, "..")) {
-                if (n == 0) break :blk "is outside the app directory";
-                n -= 1;
-                continue;
-            }
-            if (n == stack.len) break :blk "is nested too deep";
-            stack[n] = p;
-            n += 1;
-        }
-        if (n == 0) break :blk "is the app directory itself";
-        for (web_reserved) |r| if (std.mem.eql(u8, stack[0], r))
-            break :blk try std.fmt.allocPrint(a, "is inside `{s}`, which boink uses for something else", .{r});
-        break :blk "";
+    var stack: PathStack = undefined;
+    const why: []const u8 = switch (insidePath(path, &stack)) {
+        .why => |w| w,
+        .parts => |parts| if (reservedDir(parts[0])) |r|
+            try std.fmt.allocPrint(a, "is inside `{s}`, which boink uses for something else", .{r})
+        else
+            return null,
     };
-    if (why.len == 0) return null;
     return try std.fmt.allocPrint(a, "The output path `{s}` of `Web` {s}. Give a directory (or file) name inside the app directory, such as `dist`; `.boink`, `www` and `routes` belong to boink and the app.", .{ path, why });
 }
 

@@ -35,6 +35,12 @@ release_guard() {
   return 1
 }
 
+# dist_rustflags ROOT: CARGO_ENCODED_RUSTFLAGS of a release's Rust hosts, built from the
+# checkout ROOT: no path of the build machine is in them.
+dist_rustflags() {
+  printf '%s' "--remap-path-prefix=$1=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup" | tr ' ' '\037'
+}
+
 # zig_prefetch [ZIG_BUILD_OPTION...]: fetch the dependencies that a zig build with these options
 # needs (DVUI, SDL and their lazy ones, from archive URLs) before the build, so that one failed
 # download (HttpConnectionClosing, TlsInitializationFailed) does not fail the build. Three tries,
@@ -170,15 +176,21 @@ fetch() {
   fi
 }
 
+# The rows of urls.txt that are no bundle of a release: the packages of the server of
+# `boink new --ssr` (zig/boink/src/new.zig `third_party`). No check serves or fetches them.
+THIRD_PARTY="basic-webserver http"
+
 # fetch_all HOME WORK DIST: every bundle of DIST/urls.txt, in its order (core first), as the
 # kind that DIST/manifest.json gives it. Roc has a smaller size limit for a package than for a
 # platform, so a wrong kind can fail a large platform. An allow-list: only the kinds platform
 # and package are fetched, and a row of any other kind (tool: a boink archive; app: the boink
 # app bundle that Talon builds, scripts/release-boink-tool.sh; editor) is skipped, because no
-# app header names it. A row with no kind fails.
+# app header names it. A row of THIRD_PARTY is skipped too: Roc downloads it from its own
+# release. Any other row with no kind fails.
 fetch_all() {
   local name url kind
   while read -r name url; do
+    [[ " $THIRD_PARTY " != *" $name "* ]] || continue
     kind=$(python3 -I -c '
 import json, sys
 kinds = [f.get("kind") for f in json.load(open(sys.argv[1]))["files"] if f["name"] == sys.argv[2]]
@@ -429,6 +441,38 @@ m = re.search(r"pub const " + sys.argv[1] + r" = \[_\]\[\]const u8\{([^}]*)\}", 
 names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
 print(*names)
 sys.exit(not names)
+PY
+}
+
+# keep_targets MAIN TARGET...: the `targets` section of MAIN with only these targets (each
+# `\t\tNAME: {` ... `\t\t},` block of another target goes, with the comment lines just above it).
+keep_targets() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+path, keep = sys.argv[1], sys.argv[2:]
+lines = open(path).read().split("\n")
+out, i, section, seen = [], 0, False, []
+while i < len(lines):
+    l = lines[i]
+    if l.startswith("\ttargets: {"):
+        section = True
+    elif section and l == "\t}":
+        section = False
+    m = re.match(r"^\t\t([a-z0-9]+): \{$", l) if section else None
+    if m:
+        if m.group(1) not in keep:
+            while out and out[-1].startswith("\t\t#"):
+                out.pop()
+            while not lines[i].startswith("\t\t},"):
+                i += 1
+            i += 1
+            continue
+        seen.append(m.group(1))
+    out.append(l)
+    i += 1
+if sorted(seen) != sorted(keep):
+    sys.exit(f"{path}: the targets section has {seen}, not all of {keep}")
+open(path, "w").write("\n".join(out))
 PY
 }
 

@@ -9,6 +9,8 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` beside `
 
 `check`, `build`, `test`, `run`, `dev`, `site`, `bundle` and `plugin pin` take `app.roc` of the working directory when you name no app file, else `src/app.roc`, and they report this choice. With neither file they stop with exit code 2. An app in a file of another name, such as `main.roc`, must be named.
 
+In a directory whose `Build.roc` has `apps`, `check`, `build`, `dev` and `test` work on each app of the project. See [Many apps in one site](/docs/web/many-apps).
+
 ## Commands
 
 | Command | What it does |
@@ -19,12 +21,14 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` beside `
 | `boink ide listen GAME`, `boink ide ask GAME` | For an IDE and a tool of a language model: the tool asks the IDE that has the folder `GAME` open. The table of exit codes is in `zig/boink/src/ide.zig` |
 | `boink check` | Checks the types |
 | `boink build` | Builds the app. A web app with no `--output` gets a site in `dist/` |
-| `boink test` | Runs `roc test` on the app and its modules. See [Testing](/docs/boink/testing) |
+| `boink test` | Runs `roc test` on the app and its modules, then its specs. See [Testing](/docs/boink/testing) |
 | `boink run src/app.roc [args]` | Checks, then runs |
 | `boink explain FILE.boink` | Reports what boink found in a template: the reads of each hole and the writes of each handler |
 | `boink emit FILE.boink` | Prints the Roc code of a template |
 | `boink migrate [DIR ...]` | Rewrites old `<script module>` blocks |
 | `boink lsp` | The language server, on stdio. See [Editors](/docs/boink/editors) |
+| `boink bundle` | On a Mac: writes the [`.app` bundle](/docs/macos/bundle) of a macOS app |
+| `boink bundle [DIR]` | Checks a [package](/docs/boink/packages) with templates and writes the archive of its release |
 | `boink plugin pin` | Writes the `sha256` of each Exe [plugin](/docs/boink/plugins) into `Build.roc` |
 | `boink site --wasm=app.wasm` | Writes the site for a WebAssembly program that is already built |
 | `boink flavor ...` | Picks or makes a build flavor of a platform |
@@ -38,6 +42,7 @@ boink compiles your templates into a copy of the app in `.boink/<app>/` beside `
 |---|---|
 | `--platform=NAME` | `web` (default), `blitz`, `dvui`, `macos`, `android` or `ios` |
 | `--routes` | A [routed](/docs/boink/routing) app, only on `web`, `blitz` and `dvui` |
+| `--ssr` | A web app whose pages a [server](/docs/web/app-server) renders. It includes `--routes` |
 | `--urls=FILE` | Takes the URLs of the packages from a `urls.txt` or a `manifest.json`. A build of boink that is not a release needs it |
 
 ## check, build, test and run
@@ -52,12 +57,26 @@ Other options go to `roc`.
 | `--locked` | all | Stops when the lock file does not fit the [npm packages](/docs/web/assets#packages-from-buildroc) of `Build.roc`. For CI |
 | `--verify-plugins` | all | Runs each plugin twice and fails when the outputs differ |
 | `--output=FILE` | `build` | Writes only the program, native or WebAssembly, not a site |
+| `--server-opt=OPTION` | `build` | A Roc option of the build of the `server` of `Build.roc`, which has `--opt=speed` else |
 | `--check` | `build` | The check build of a web app, for browser tests |
 | `--headless` | `build` | A DVUI app on its headless platform |
 | `--url-scheme=NAME` | `build` | Makes the file that registers a link scheme of a Blitz or macOS app |
 | `--no-cache` | `build` | Runs roc again, also when static export finds the code unchanged |
 
 `boink check` ends with code 2 when the only problem is the warning `NEAR NAME`.
+
+## test
+
+| Flag | Meaning |
+|---|---|
+| `--host=H` | The host of the specs: `native`, `web`, `blitz`, `dvui`, `macos` or `android`. Else the host of the app's platform |
+| `--spec=GLOB` | Only the specs whose file name matches |
+| `--no-specs`, `--specs-only` | Only the `expect`s, or only the specs |
+| `--bless` | Writes the golden `NAME.verdict` of each spec |
+| `--flavor=check` or `release` | `web` only: the build of the specs |
+| `--install-browser` | `web` only: downloads the browser of the specs, then stops |
+
+See [Testing](/docs/boink/testing#specs).
 
 ## dev
 

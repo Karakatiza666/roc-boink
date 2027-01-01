@@ -1,0 +1,25 @@
+test "paged"
+ok 1 stub-http "page0" "/people/0" 200 "Person"
+ok 2 click role button "People"
+ok 3 expect-visible text "Loading page 0"
+ok 4 expect-rows role table "People" 1000000
+ok 5 expect-visible text "Loading" @0
+ok 6 expect-pending-effects 1
+ok 7 run-effect 1
+ok 8 expect-visible text "Page 0"
+ok 9 expect-visible text "Person 3"
+ok 10 stub-http "page5000" "/people/5000" 200 "Person"
+ok 11 scroll css "#people" 500010 10
+ok 12 expect-visible text "Loading page 5000"
+ok 13 expect-absent text "Person 3"
+ok 14 expect-visible text "Loading" @0
+ok 15 expect-pending-effects 1
+ok 16 run-effect 2
+ok 17 expect-visible text "Page 5000"
+ok 18 expect-visible text "Person 500012"
+ok 19 expect-absent text "Loading"
+ok 20 expect-rows role table "People" 1000000
+ok 21 scroll css "#people" 0 10
+ok 22 expect-visible text "Person 3"
+ok 23 expect-pending-effects 0
+passed 23 of 23

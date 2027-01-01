@@ -8,10 +8,10 @@
     // Target selection: an app whose platform file is in this directory (step T12). No
     // release yet.
     .platforms = .{"platforms/macos"},
-    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`
-    // and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
+    // No `include` of core: its `<boink:port>`, `<boink:every>`, `<boink:effect>`, `<boink:title>`,
+    // `<boink:leave>` and `<boink:persist>` are copied into `subs` below (RT6: the macOS host runs
     // the router's port `boink.nav`). Keep the entries equal to packages/core/boink.zon: a test in
-    // zig/boink/src/schema.zig compares them. `<boink:leave>` is refused (`refused_subs`).
+    // zig/boink/src/schema.zig compares them.
     // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
     // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
     // macOS host plays its spec with Core Animation (T18c).
@@ -44,31 +44,64 @@
         .{ .name = "capture", .on = .{"pointerdown"} },
         .{ .name = "lock", .on = .{"pointerdown"} },
     },
+    .handler_mods_doc = .{
+        .{ .name = "outside", .doc = "the macOS host sends a press to the view under the pointer only, not to the others" },
+    },
 
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.
     .elements = .{
-        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
-        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
+        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a vertical NSStackView" },
+        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution", "aria-label" }, .swap = true, .disclose = true, .doc = "a horizontal NSStackView" },
         .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .swap = true, .doc = "a vertical stack; Return or its submit button sends submit" },
-        .{ .name = "box", .attrs = .{ "fill", "border", "radius", "padding" }, .doc = "a rounded fill and border around one child" },
-        .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
+        .{ .name = "flow", .attrs = .{ "spacing", "line-spacing", "padding", "align" }, .swap = true, .doc = "children from the leading edge to the trailing edge, onto a new line where the width ends" },
+        .{ .name = "grid", .attrs = .{ "columns", "spacing", "padding" }, .swap = true, .doc = "equal-width columns, each row as tall as its tallest cell" },
+        .{ .name = "form-grid", .attrs = .{ "spacing", "padding" }, .swap = true, .doc = "an NSGridView of the rows of a form: the first column (the labels) is trailing, the others leading" },
+        .{ .name = "form-row", .doc = "one row of a `<form-grid>`: its children are the cells; no view" },
+        .{ .name = "box", .attrs = .{ "fill", "border", "radius", "shadow", "material", "gradient", "padding" }, .doc = "a rounded fill and border around one child" },
+        .{ .name = "scroll", .attrs = .{ "opening-height", "opening-width", "axis", "spacing", "padding" }, .doc = "an NSScrollView around a stack along its `axis` (vertical by default)" },
         // A table element: each child is one NSTableView row, so each item of an `{#each}`
         // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
-        .{ .name = "list", .attrs = .{ "opening-height", "aria-label" }, .table = true, .doc = "a view-based NSTableView; each child is one row" },
-        .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
-        .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
-        .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label" }, .doc = "an NSButton titled by its text" },
+        .{ .name = "list", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection", "reorder" }, .table = true, .doc = "a view-based NSTableView; each child is one row, after its `column` children (a table with a header); sends sort, selectionchange and reorder" },
+        // MC-S21: a tree of rows. The app gives the rows it shows, in pre-order, each with its
+        // `depth`; the host builds the tree of the NSOutlineView from the depths.
+        .{ .name = "outline", .attrs = .{ "opening-height", "aria-label", "sort", "autosave", "selection" }, .table = true, .doc = "an NSOutlineView; each child is one row, after its `column` children; a row's `depth` puts it under the row before it of one depth less; sends sort and selectionchange" },
+        // MC-S22: a lazy grid of items. Each child `row` is one tile of an NSCollectionView with a
+        // flow layout; the collection asks for the items in view, as a table asks for its rows.
+        .{ .name = "tiles", .attrs = .{ "opening-height", "aria-label", "selection", "tile-width", "tile-height", "spacing" }, .table = true, .doc = "an NSCollectionView with a flow layout; each child is one row, a tile of `tile-width` by `tile-height` points, `spacing` points apart (8); sends selectionchange" },
+        // MC-S18: a column of a table. It has no view: the list makes an NSTableColumn of it, and
+        // the children of each row are its cells, in column order.
+        .{ .name = "column", .attrs = .{ "title", "text-align", "sortable", "resizable" }, .doc = "one NSTableColumn of its `list` or `outline`, with a header; a row's children are its cells, one for each column in order; no view" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align", "selected", "depth", "branch", "open" }, .doc = "one table row of a list or an outline, or one tile of a tiles, laid out as a horizontal stack; sends select, and activate on a double click or Return; in an outline, toggle on a click of its triangle or the Right and Left keys" },
+        .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align", "face", "aria-live" }, .doc = "an NSTextField label of its text; `aria-live`: VoiceOver says its new text when it changes" },
+        .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit", "aria-label", "tint", "design", "face" }, .doc = "an NSButton titled by its text" },
         // `aria-label` (text, AX4) is the accessible name; it wins over the text, title or symbol.
-        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength" }, .doc = "an editable NSTextField; sends input, and blur when it stops editing" },
-        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
-        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size", "aria-label", "invalid" }, .doc = "a checkbox NSButton" },
-        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSlider" },
+        // MC-S11: a list of tokens, and a label that becomes a field.
+        .{ .name = "token-field", .attrs = .{ "value", "placeholder", "enabled", "aria-label", "invalid" }, .doc = "an NSTokenField: `value` is its list of tokens (`Mac.choices_word`); Return and a comma make one; sends change" },
+        .{ .name = "editable-text", .attrs = .{ "value", "color", "background", "enabled", "aria-label", "invalid" }, .doc = "a label that becomes a field on a click or Return (in a list row, a click on the selected row); sends change once on commit, Escape drops the draft" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size", "aria-label", "invalid", "maxlength", "secure", "autofill", "selection", "design", "face" }, .doc = "an editable NSTextField (`secure`: an NSSecureTextField); sends input, and blur when it stops editing" },
+        .{ .name = "text-area", .attrs = .{ "value", "design", "aria-label", "invalid", "selection", "face" }, .doc = "an NSTextView in an NSScrollView; sends input, and blur when it stops editing" },
+        .{ .name = "checkbox", .attrs = .{ "title", "checked", "value", "enabled", "title-display", "size", "aria-label", "invalid", "tint" }, .doc = "a checkbox NSButton; `value` is its item of a `bind:group` list" },
+        .{ .name = "radio", .attrs = .{ "value", "checked", "enabled", "size", "aria-label", "invalid", "tint" }, .doc = "a radio NSButton titled by its text; `value` with `bind:group` picks one of a group" },
+        .{ .name = "search-field", .attrs = .{ "value", "placeholder", "enabled", "size", "aria-label", "invalid", "maxlength" }, .doc = "an NSSearchField (icon, clear button); sends input, submit on Return (to itself, not to a form) and blur" },
+        .{ .name = "combo-box", .attrs = .{ "choices", "value", "placeholder", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSComboBox: free text with `choices` to complete it; sends input, change when a choice is picked, and blur" },
+        .{ .name = "slider", .attrs = .{ "min", "max", "step", "value", "enabled", "size", "aria-label", "invalid", "tint" }, .doc = "an NSSlider; `step`: only the values `min`, `min` + `step`, ..." },
+        .{ .name = "stepper", .attrs = .{ "min", "max", "step", "value", "wraps", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSStepper (no text: put a `text` beside it); sends input. `wraps` (no value): past `max` comes `min`" },
+        .{ .name = "switch", .attrs = .{ "title", "checked", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSwitch with its title beside it; sends change" },
         .{ .name = "dropdown", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSPopUpButton; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
-        .{ .name = "segmented", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSSegmentedControl; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
+        .{ .name = "segmented", .attrs = .{ "choices", "values", "value", "enabled", "size", "aria-label", "invalid", "tint" }, .doc = "an NSSegmentedControl; `values` (with `bind:value`) is the list of the field's values, one for each choice" },
         .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale", "aria-label" }, .doc = "an NSImageView of an SF Symbol" },
-        .{ .name = "asset-image", .attrs = .{ "asset", "aria-label", "scaling" }, .doc = "an image of the app's assets" },
-        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size", "aria-label" }, .doc = "an NSProgressIndicator bar" },
+        .{ .name = "asset-image", .attrs = .{ "asset", "src", "aria-label", "scaling" }, .doc = "an image of the app's assets (`asset`) or of a picked file (`src`, a `file://` URL of `file_url!`; it wins over `asset`)" },
+        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "spinner", "size", "aria-label" }, .doc = "an NSProgressIndicator bar; `spinner` (no value): a spinning ring, determinate with a `value`" },
+        .{ .name = "group-box", .attrs = .{ "title", "padding" }, .doc = "an NSBox with a title around one child" },
+        .{ .name = "disclosure", .attrs = .{ "title", "open" }, .doc = "a disclosure triangle with its title, then its one child, shown while open; sends toggle" },
+        .{ .name = "tabs", .attrs = .{ "value", "aria-label" }, .doc = "an NSTabView; `value` is the title of the selected tab, else the first tab shows; sends change" },
+        .{ .name = "tab", .attrs = .{"title"}, .doc = "one page of `<tabs>`: its title and one child" },
+        .{ .name = "date-picker", .attrs = .{ "value", "min", "max", "look", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSDatePicker of a calendar date, `YYYY-MM-DD`; sends change" },
+        .{ .name = "time-picker", .attrs = .{ "value", "min", "max", "seconds", "enabled", "size", "aria-label", "invalid" }, .doc = "an NSDatePicker of a time of day, `HH:MM` (`seconds`: `HH:MM:SS`); sends change" },
+        .{ .name = "color-picker", .attrs = .{ "value", "alpha", "enabled", "aria-label", "invalid" }, .doc = "an NSColorWell, `#rrggbb` (`alpha`: `#rrggbbaa`); sends change" },
+        .{ .name = "link", .attrs = .{ "href", "enabled", "aria-label", "tint", "design", "face" }, .doc = "a borderless NSButton that reads as a link, titled by its text; an `href` from `/` pushes a route, another one opens with the system; sends click" },
+        .{ .name = "meter", .attrs = .{ "min", "max", "value", "low", "high", "optimum", "kind", "editable", "aria-label", "tint" }, .doc = "an NSLevelIndicator; `editable` (`Rating` only) sends change" },
         .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
         .{ .name = "divider", .doc = "an NSBox separator" },
         .{ .name = "spacer", .doc = "empty space that grows" },
@@ -84,12 +117,89 @@
         // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
         // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for
         // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
-        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
+        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types", "folder", "aria-label" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
         .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
+        // Design 0010 mac-services 3.5: a drag of a file to another app.
+        .{ .name = "drag-source", .attrs = .{"file"}, .doc = "its one child, which the user drags out as the file of the handle `file`; sends dragged; its child gets no pointer events" },
+        // MS-W1 (design 0010 mac-shell 3.7): a window while it is mounted. Its children are its
+        // content, a vertical stack. An app with no `window` has the one implicit window.
+        .{ .name = "window", .attrs = .{ "title", "subtitle", "size", "min-size", "max-size", "position", "remember", "resizable", "title-bar", "background", "state", "visible", "edited" }, .doc = "an NSWindow while it is mounted; its children are its content (a vertical stack); sends close, activate and state" },
+        // MS-D1 (design 0010 mac-shell 3.8): an alert and a sheet on their window, while mounted.
+        // A `dialog` has no view: the host makes an NSAlert from its title and children.
+        .{ .name = "dialog", .attrs = .{ "title", "style" }, .doc = "an alert (an NSAlert sheet) on its window while it is mounted: its `title`, the text of its `text` children and 1 to 3 `button` children; Return chooses the first button, Escape the `Cancel` button or sends close; no view" },
+        .{ .name = "sheet", .attrs = .{"aria-label"}, .doc = "a sheet on its window while it is mounted, its children laid out as a vertical stack; Escape and Mod+Period click the `Cancel` button or send close" },
+        // MS-M2 (design 0010 mac-shell 3.5): menus. They have no view: the host makes the
+        // NSMenu objects from the elements. A `menu-item` sends click when the user chooses it
+        // or presses its `keys`.
+        .{ .name = "menu-bar", .doc = "menus that the app adds to the standard menu bar; no view" },
+        .{ .name = "menu", .attrs = .{ "title", "slot" }, .doc = "a menu of the menu bar (`title`), the items of a standard menu (`slot`), or a submenu; no view" },
+        .{ .name = "menu-item", .attrs = .{ "keys", "enabled", "checked", "icon", "standard", "aria-label" }, .doc = "an NSMenuItem titled by its text; sends click when it is chosen or its keys are pressed" },
+        .{ .name = "context-menu", .doc = "the menu of a secondary click on its parent's view; no view" },
+        .{ .name = "menu-button", .attrs = .{ "title", "icon", "enabled", "bezel", "size", "title-display", "aria-label" }, .doc = "a pull-down NSPopUpButton with a fixed title; its children are its menu" },
+        // MS-TB1 (design 0010 mac-shell 3.6): the toolbar of its window. The elements have no
+        // view: the host makes an NSToolbar and its items from them.
+        .{ .name = "toolbar", .attrs = .{ "style", "display" }, .doc = "the NSToolbar of its window while it is mounted (one for each window); no view" },
+        .{ .name = "toolbar-button", .attrs = .{ "key", "icon", "enabled", "aria-label" }, .doc = "an NSToolbarItem button titled by its text; sends click" },
+        .{ .name = "toolbar-menu", .attrs = .{ "key", "icon", "title", "enabled" }, .doc = "an NSMenuToolbarItem with a fixed `title`; its children are its menu" },
+        .{ .name = "toolbar-search", .attrs = .{ "key", "value", "placeholder", "aria-label" }, .doc = "an NSSearchToolbarItem (at most one in a toolbar); sends input, and submit on Return; turns on Edit > Find..." },
+        .{ .name = "toolbar-space", .attrs = .{"kind"}, .doc = "a gap of a toolbar, or the edge of a pane" },
+        .{ .name = "toolbar-toggle", .attrs = .{"pane"}, .doc = "AppKit's button that shows and hides a pane" },
+        .{ .name = "status-item", .attrs = .{ "key", "icon", "title", "aria-label" }, .doc = "an NSStatusItem in the menu bar while mounted, app-wide; its menu items are its menu, else a click sends click; no view" },
+        .{ .name = "dock-tile", .attrs = .{ "badge", "progress" }, .doc = "the badge and the progress bar of the Dock icon; no view" },
+        // MS-SP1 (design 0010 mac-shell 3.13): split views. A `split` is an NSSplitView of its
+        // two children; `panes` makes its window's content an NSSplitViewController with a
+        // sidebar, the content and an inspector.
+        .{ .name = "split", .attrs = .{ "axis", "divider", "remember", "first-size" }, .doc = "an NSSplitView of exactly two children, which the user resizes by its divider" },
+        .{ .name = "panes", .attrs = .{"remember"}, .doc = "an NSSplitViewController: its `sidebar`, its other children as the content (a vertical stack), its `inspector`; the one view of its window" },
+        .{ .name = "sidebar", .attrs = .{ "min-width", "max-width", "opening" }, .doc = "the sidebar pane of its `panes`, its children laid out as a vertical stack" },
+        .{ .name = "inspector", .attrs = .{ "min-width", "max-width", "opening" }, .doc = "the inspector pane of its `panes`, its children laid out as a vertical stack" },
+        .{ .name = "popover", .attrs = .{ "edge", "aria-label" }, .doc = "an NSPopover at the element around it, while mounted; its children are its content (a vertical stack); sends close (Escape, a click outside)" },
+    },
+    // MS-W1: the top-level elements of an app (docs/BOINK_SCHEMA.md 31). A template with several
+    // root nodes, each a window or a `<boink:...>` node, has them in the implicit `app`
+    // element, which has no view.
+    .roots = .{ .tag = "app", .tags = .{ "window", "menu-bar", "toolbar", "status-item", "dock-tile", "dialog", "sheet" }, .doc = "Only top-level elements (windows, menu bars, toolbars, status items, Dock tiles, dialogs and sheets) can be root nodes beside each other." },
+    // MS-N1: where the elements go (docs/BOINK_SCHEMA.md 30).
+    .nest = .{
+        .{ .tag = "window", .parents = .{}, .doc = "A window is a top-level element of the app, not a view in a window." },
+        // MS-D1: what an NSAlert shows. A sheet on a sheet is not an AppKit window order the
+        // host keeps.
+        .{ .tag = "dialog", .kids = .{ "text", "button" }, .count = .{ .tag = "button", .min = 1, .max = 3 }, .doc = "A dialog holds its text and its 1 to 3 buttons." },
+        .{ .tag = "sheet", .not_within = .{"sheet"}, .doc = "A sheet is on a window: a sheet cannot open another sheet." },
+        // A `<tab>` is a page of a `<tabs>`, and `<tabs>` holds only pages (NSTabView has no
+        // other child).
+        .{ .tag = "tab", .parents = .{"tabs"}, .doc = "A tab is a page of a `<tabs>`." },
+        .{ .tag = "tabs", .kids = .{"tab"}, .doc = "Each child of a `<tabs>` is a `<tab>`." },
+        // MC-S16: a `<form-row>` is a row of an NSGridView, which holds nothing else.
+        .{ .tag = "form-grid", .kids = .{"form-row"}, .doc = "Each child of a `<form-grid>` is a `<form-row>`." },
+        .{ .tag = "form-row", .parents = .{"form-grid"}, .doc = "A form row is a row of a `<form-grid>`." },
+        // MC-S18: the columns of a table are the first children of its `<list>`; the rows follow.
+        .{ .tag = "column", .parents = .{ "list", "outline" }, .first = true, .doc = "A column is a column of a `<list>` table or an `<outline>`, and the columns come before the rows." },
+        // MC-S22: each item of a tiles is a tile, a `row`.
+        .{ .tag = "tiles", .kids = .{"row"}, .doc = "Each child of a `<tiles>` is a `<row>`, one tile." },
+        // MS-M2: menus hold only menu items, submenus and dividers.
+        .{ .tag = "menu-bar", .kids = .{"menu"}, .doc = "A menu bar holds menus." },
+        .{ .tag = "menu", .parents = .{ "menu-bar", "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu is in a menu bar, a menu, a context menu, a menu button, a toolbar menu or a status item, and holds menu items, submenus and dividers." },
+        .{ .tag = "menu-item", .parents = .{ "menu", "context-menu", "menu-button", "toolbar-menu", "status-item" }, .doc = "A menu item is a choice of a menu." },
+        .{ .tag = "context-menu", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A context menu holds menu items, submenus and dividers." },
+        .{ .tag = "menu-button", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A menu button holds menu items, submenus and dividers." },
+        .{ .tag = "status-item", .kids = .{ "menu-item", "menu", "divider" }, .doc = "A status item holds the items of its menu, or nothing." },
+        .{ .tag = "dock-tile", .kids = .{}, .doc = "A Dock tile holds nothing: it has `badge` and `progress`." },
+        // MS-TB1: a toolbar holds only its items, on a window (not in a sheet or popover).
+        .{ .tag = "toolbar", .kids = .{ "toolbar-button", "toolbar-menu", "toolbar-search", "toolbar-space", "toolbar-toggle" }, .not_within = .{ "sheet", "popover" }, .count = .{ .tag = "toolbar-search", .min = 0, .max = 1 }, .doc = "A toolbar is on a window, and holds toolbar buttons, menus, a search field, spaces and pane toggles." },
+        .{ .tag = "toolbar-button", .parents = .{"toolbar"}, .doc = "A toolbar button is an item of a toolbar." },
+        .{ .tag = "toolbar-menu", .parents = .{"toolbar"}, .kids = .{ "menu-item", "menu", "divider" }, .doc = "A toolbar menu is an item of a toolbar, and holds menu items, submenus and dividers." },
+        .{ .tag = "toolbar-search", .parents = .{"toolbar"}, .doc = "A toolbar search is an item of a toolbar." },
+        .{ .tag = "toolbar-space", .parents = .{"toolbar"}, .doc = "A toolbar space is an item of a toolbar." },
+        .{ .tag = "toolbar-toggle", .parents = .{"toolbar"}, .doc = "A toolbar toggle is an item of a toolbar." },
+        // MS-SP1: a sidebar and an inspector are panes of a `panes`, which is on a window.
+        .{ .tag = "panes", .not_within = .{ "panes", "split", "sheet", "popover" }, .count = .{ .tag = "sidebar", .min = 0, .max = 1 }, .doc = "A panes element is the one view of its window, with at most one sidebar and one inspector." },
+        .{ .tag = "sidebar", .parents = .{"panes"}, .doc = "A sidebar is a pane of a panes element." },
+        .{ .tag = "inspector", .parents = .{"panes"}, .doc = "An inspector is a pane of a panes element." },
     },
     // The frame: every element (upstream `frame_attrs`). `data-control`: a press on the element holds a
     // virtual button of core `Controls`, as on the web.
-    .attributes = .{ "width", "height", "squeeze", "id", "data-control", "anchor" },
+    .attributes = .{ "width", "height", "squeeze", "id", "data-control", "anchor", "tooltip" },
     // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
     // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
@@ -98,23 +208,58 @@
     .live_value = .{
         .{ .tag = "text-field", .attr = "value" },
         .{ .tag = "text-area", .attr = "value" },
+        .{ .tag = "token-field", .attr = "value" },
+        .{ .tag = "editable-text", .attr = "value" },
+        .{ .tag = "search-field", .attr = "value" },
+        .{ .tag = "combo-box", .attr = "value" },
         .{ .tag = "slider", .attr = "value" },
+        .{ .tag = "stepper", .attr = "value" },
         .{ .tag = "dropdown", .attr = "value" },
         .{ .tag = "segmented", .attr = "value" },
+        .{ .tag = "tabs", .attr = "value" },
+        .{ .tag = "date-picker", .attr = "value" },
+        .{ .tag = "time-picker", .attr = "value" },
+        .{ .tag = "color-picker", .attr = "value" },
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock" },
+    .events = .{ "click", "input", "change", "blur", "submit", "select", "hover", "key", "shader", "files", "pointerdown", "pointerup", "pointermove", "pointercancel", "auxclick", "contextmenu", "wheel", "lock", "close", "activate", "state", "toggle", "selectionchange", "dragged", "sort", "reorder" },
     // EV5 (G1): on a value control the event that is its value change has no handler: the
     // error VALUE EVENT. AppKit sends `click` only from a button's action; the other controls
     // send `input` or `change`, so an `onclick` on them compiles and never runs.
     .value_events = .{
+        .{ .tag = "token-field", .events = .{"click"}, .doc = "`onclick` on a `<token-field>` is never sent: it sends `change`. Read the tokens with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "editable-text", .events = .{"click"}, .doc = "`onclick` on an `<editable-text>` is never sent: a click opens its edit. Read the text with `bind:value` or `onchange={|v| ...}`." },
         .{ .tag = "checkbox", .events = .{"click"}, .doc = "`onclick` on a `<checkbox>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "radio", .events = .{"click"}, .doc = "`onclick` on a `<radio>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:group` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "slider", .events = .{"click"}, .doc = "`onclick` on a `<slider>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "stepper", .events = .{"click"}, .doc = "`onclick` on a `<stepper>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "switch", .events = .{"click"}, .doc = "`onclick` on a `<switch>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:checked` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "dropdown", .events = .{"click"}, .doc = "`onclick` on a `<dropdown>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "segmented", .events = .{"click"}, .doc = "`onclick` on a `<segmented>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "date-picker", .events = .{"click"}, .doc = "`onclick` on a `<date-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "time-picker", .events = .{"click"}, .doc = "`onclick` on a `<time-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "color-picker", .events = .{"click"}, .doc = "`onclick` on a `<color-picker>` is never sent (AppKit sends `click` only from a button): it sends `change`. Read the value with `bind:value` or `onchange={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-field", .events = .{"click"}, .doc = "`onclick` on a `<text-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "search-field", .events = .{"click"}, .doc = "`onclick` on a `<search-field>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "combo-box", .events = .{"click"}, .doc = "`onclick` on a `<combo-box>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
         .{ .tag = "text-area", .events = .{"click"}, .doc = "`onclick` on a `<text-area>` is never sent (AppKit sends `click` only from a button): it sends `input`. Read the value with `bind:value` or `oninput={|v| ...}`; a click handler on the row around it runs after the change." },
+        .{ .tag = "window", .events = .{"click"}, .doc = "`onclick` on a `<window>` is never sent: a window is not a control. Put the handler on a button in it; a window sends `onclose`, `onactivate` and `onstate`." },
+        .{ .tag = "popover", .events = .{"click"}, .doc = "`onclick` on a `<popover>` is never sent: a popover is not a control. Put the handler on a button in it; a popover sends `onclose`." },
+        // MS-M2: the menu elements that hold items send nothing; the items do.
+        .{ .tag = "dialog", .events = .{"click"}, .doc = "`onclick` on a `<dialog>` is never sent: it sends `close` (Escape, with no `Cancel` button). Give each `<button>` child its own `onclick`, and `onclose={...}` to the dialog." },
+        .{ .tag = "sheet", .events = .{"click"}, .doc = "`onclick` on a `<sheet>` is never sent: it sends `close` (Escape, Mod+Period). Put `onclick` on a button in it, and `onclose={...}` on the sheet." },
+        .{ .tag = "menu-bar", .events = .{"click"}, .doc = "`onclick` on a `<menu-bar>` is never sent: a menu bar is not a control. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "menu", .events = .{"click"}, .doc = "`onclick` on a `<menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "context-menu", .events = .{"click"}, .doc = "`onclick` on a `<context-menu>` is never sent: opening a menu is not a choice. Put the handler on a `<menu-item>` in it, or `oncontextmenu` on its parent." },
+        .{ .tag = "menu-button", .events = .{"click"}, .doc = "`onclick` on a `<menu-button>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "dock-tile", .events = .{"click"}, .doc = "`onclick` on a `<dock-tile>` is never sent: a click on the Dock icon is `<boink:window event=\"reopen\">`." },
+        .{ .tag = "toolbar", .events = .{"click"}, .doc = "`onclick` on a `<toolbar>` is never sent: a toolbar is not a control. Put the handler on a `<toolbar-button>` in it." },
+        .{ .tag = "toolbar-menu", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-menu>` is never sent: a click opens its menu. Put the handler on a `<menu-item>` in it." },
+        .{ .tag = "toolbar-search", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-search>` is never sent: it sends `input` and `submit`. Read the value with `bind:value` or `oninput={|v| ...}`." },
+        .{ .tag = "toolbar-space", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-space>` is never sent: a space is not a control." },
+        .{ .tag = "toolbar-toggle", .events = .{"click"}, .doc = "`onclick` on a `<toolbar-toggle>` is never sent: AppKit shows and hides the pane itself." },
+        .{ .tag = "column", .events = .{"click"}, .doc = "`onclick` on a `<column>` is never sent: a click on its header sends `sort` to the `<list>`. Put `onsort={|e| ...}` on the list." },
     },
     // EV5: the typed events, as html's (`import core.Input`): the pointer events and clicks are an
     // `Input.PointerEvent`, the wheel an `Input.WheelEvent`, `hover` and `lock` a `Bool`. An
@@ -240,6 +385,104 @@
             .value_type = "Bool",
             .doc = "true when the mouse or a pen enters the element, false when it leaves (the host sends `enter` and `leave`)",
         },
+        // MS-W1: the events of a `window`.
+        .{
+            .events = .{"close"},
+            .tag = "window",
+            .value = "Mac.close_reason({ev})",
+            .value_type = "Mac.CloseReason",
+            .import = "import macos.Mac",
+            .doc = "the user asks to close the window: `Close` (the close button, Mod+W, File > Close Window) or `Quit`; the window stays until the app unmounts it",
+        },
+        .{
+            .events = .{"activate"},
+            .tag = "window",
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when the window becomes the main window, false when it stops being it",
+        },
+        .{
+            .events = .{"state"},
+            .tag = "window",
+            .value = "Mac.window_state({ev})",
+            .value_type = "Mac.WindowState",
+            .import = "import macos.Mac",
+            .doc = "the window's state at its mount, then each change by the user: `Normal`, `Minimized`, `Zoomed`, `FullScreen`",
+        },
+        // MC-S19: the rows the user selected in a list, by place.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "list",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the list: the places of all selected rows from 0, in order (a place of a lazy list may be a row that is not mounted); `Lazy.pick(items, places)` gives the items",
+        },
+        // MC-S21: the rows the user selected in an outline, by place among the rows it shows.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "outline",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the outline: the places of all selected rows from 0 among the rows it shows, in order; `Lazy.pick(rows, places)` gives the items",
+        },
+        // MC-S22: the tiles the user selected, by place.
+        .{
+            .events = .{"selectionchange"},
+            .tag = "tiles",
+            .value = "Mac.places({ev})",
+            .value_type = "Input.Places",
+            .import = "import macos.Mac",
+            .doc = "the user changed the selection of the tiles: the places of all selected tiles from 0, in order (a place of a lazy each may be a tile that is not mounted); `Lazy.pick(items, places)` gives the items",
+        },
+        .{
+            .events = .{"selectionchange"},
+            .value = "Mac.text_selection({ev})",
+            .value_type = "Input.TextSelection",
+            .import = "import macos.Mac",
+            .doc = "the selection of a text field or text area: `{ start, end }` in Unicode scalars, equal for a caret",
+        },
+        .{
+            .events = .{"change"},
+            .tag = "token-field",
+            .value = "Mac.tokens({ev})",
+            .value_type = "List(Str)",
+            .import = "import macos.Mac",
+            .doc = "the field's tokens after a change",
+        },
+        // MC-S18: a click on the header of a sortable column of a table.
+        .{
+            .events = .{"sort"},
+            .tag = "list",
+            .value = "Mac.sort_event({ev})",
+            .value_type = "Input.SortEvent",
+            .import = "import macos.Mac",
+            .doc = "a click on a sortable header: `{ column, direction }`, the column from 0 in template order and `Asc` or `Desc` (a second click on the sorted column flips it); the app sorts its rows and sets `sort`",
+        },
+        .{
+            .events = .{"sort"},
+            .tag = "outline",
+            .value = "Mac.sort_event({ev})",
+            .value_type = "Input.SortEvent",
+            .import = "import macos.Mac",
+            .doc = "a click on a sortable header of an outline: `{ column, direction }`, as on a `list`; the app sorts the children of each row and sets `sort`",
+        },
+        // MC-S20: a drag of rows of a list to another place.
+        .{
+            .events = .{"reorder"},
+            .tag = "list",
+            .value = "Mac.reorder_event({ev})",
+            .value_type = "Input.Reorder",
+            .import = "import macos.Mac",
+            .doc = "the user dragged rows of a list with `reorder`: `{ from, to }`, the places dragged and the place before which they go, in the list before the move; `Input.apply_reorder(items, r)` gives the new list",
+        },
+        .{
+            .events = .{"toggle"},
+            .value = "{ev} == \"true\"",
+            .value_type = "Bool",
+            .doc = "true when a disclosure or an outline row opens, false when it closes (an outline row: the user asks, and the app sets `open`)",
+        },
         .{
             .events = .{"lock"},
             .value = "{ev} == \"true\"",
@@ -252,12 +495,24 @@
     .bind = .{
         .{ .name = "value", .tag = "text-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
         .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "search-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "toolbar-search", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "combo-box", .hole = 12, .event = "input", .doc = "two-way: the text (typed or picked) and an input handler" },
+        .{ .name = "value", .tag = "editable-text", .hole = 12, .event = "change", .doc = "two-way: the text, written when an edit is committed" },
+        .{ .name = "value", .tag = "token-field", .types = .{.list}, .hole = 12, .import = "import macos.Mac", .value = "Mac.choices_word({value})", .event = "change", .decode = "Mac.tokens({ev})", .doc = "two-way: the list of tokens (`List(Str)`) and a change handler" },
+        .{ .name = "value", .tag = "token-field", .types = .{ .str, .entry, .value, .bool, .number }, .refuse = "`bind:value` of a `{type}` field on a `<token-field>`: its value is a list of tokens. Declare the field a `List(Str)`." },
+        .{ .name = "value", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
+        .{ .name = "value", .tag = "date-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
+        .{ .name = "value", .tag = "time-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
+        .{ .name = "value", .tag = "color-picker", .hole = 12, .event = "change", .doc = "two-way: the value text and a change handler" },
         // FM11 (docs/BOINK_SCHEMA.md 28): the slider binds a number of any type (`Bind.value`
         // keeps the old value on a text the type cannot read, so the old reset to 0 is gone); a
         // dropdown or segmented control binds its title (`Str`), or, with `values={list}` beside
         // `choices={list}` (two lists of one length), a value of any other type.
         .{ .name = "value", .tag = "slider", .types = .{.number}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: the value, a number of the field's type, and an input handler" },
         .{ .name = "value", .tag = "slider", .types = .{ .str, .entry, .value, .bool, .list }, .refuse = "`bind:value` of a `{type}` field on a `<slider>`: a slider always gives a number. Declare the field a number type (`U8`, `I64`, `F64`, `Dec`, ...)." },
+        .{ .name = "value", .tag = "stepper", .types = .{.number}, .hole = 12, .import = "import core.Bind", .value = "{value}.to_str()", .event = "input", .decode = "Bind.value({ev}, {value})", .doc = "two-way, typed: the value, a number of the field's type, and an input handler" },
+        .{ .name = "value", .tag = "stepper", .types = .{ .str, .entry, .value, .bool, .list }, .refuse = "`bind:value` of a `{type}` field on a `<stepper>`: a stepper always gives a number. Declare the field a number type (`U8`, `I64`, `F64`, `Dec`, ...)." },
         .{ .name = "value", .tag = "dropdown", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "value", .tag = "segmented", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "value", .tag = "dropdown", .types = .{ .value, .number, .bool }, .hole = 12, .attr = "values", .options_attr = "choices", .import = "import core.Bind", .value = "Bind.choice_title({options}, {attr}, {value})", .event = "change", .decode = "Bind.choice({ev}, {options}, {attr}, {value})", .doc = "two-way, typed: the title of the choice at the place of the field's value in `values`" },
@@ -265,7 +520,16 @@
         .{ .name = "value", .tag = "dropdown", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<dropdown>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "value", .tag = "segmented", .types = .{ .entry, .list }, .refuse = "`bind:value` of a `{type}` field on a `<segmented>`: it picks one choice. Bind a `Str` (the title), or a field of the type of `values={...}`." },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
-        .{ .name = "group", .refuse = "`bind:group`: the macos target has no radio inputs. For one choice of several, use `<segmented bind:value={p}>` or `<dropdown bind:value={p}>`; for each flag, `<checkbox bind:checked={p}>`." },
+        .{ .name = "checked", .tag = "switch", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: on (Bool) and a change handler" },
+        .{ .name = "open", .tag = "disclosure", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: open (Bool) and a toggle handler" },
+        .{ .name = "open", .tag = "row", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "toggle", .decode = "{ev} == \"true\"", .doc = "two-way: an outline row is open (Bool), and a toggle handler" },
+        // `bind:group`, as html's (docs/BOINK_SCHEMA.md 16.9): a radio writes its `value`; a
+        // checkbox adds or drops it from a list.
+        .{ .name = "group", .tag = "radio", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value} == {attr}) \"true\" else \"false\"", .event = "change", .decode = "{attr}", .doc = "radio group: checked when the path equals the value; a change sets the path to the value" },
+        .{ .name = "group", .tag = "checkbox", .hole = 11, .prop = "checked", .attr = "value", .value = "if ({value}.contains({attr})) \"true\" else \"false\"", .event = "change", .peers = true, .decode = "{value}.drop_if(|boink_x| {options}.contains(boink_x)).concat({options}.keep_if(|boink_x| (boink_x == {attr} and {ev} == \"true\") or (boink_x != {attr} and {value}.contains(boink_x))))", .doc = "checkbox group: checked when the list has the value; a change adds or removes it, and the list is in the document order of the group's checkboxes" },
+        .{ .name = "group", .refuse = "`bind:group`: only `<radio>` and `<checkbox>` take `bind:group`." },
+        .{ .name = "value", .tag = "radio", .refuse = "`bind:value` on `<radio>`: a radio picks one value of a group. Write `bind:group={p}` and a `value` on each radio of the group." },
+        .{ .name = "checked", .tag = "radio", .refuse = "`bind:checked` on `<radio>`: a radio that becomes unchecked sends no event, so the path goes stale. Write `bind:group={p}` and a `value` on each radio of the group." },
     },
     // FM3: the wiring of a `bind:` into `F.draft.<rest>` (F declared `Form(...)`): the key and
     // `F.edit(key)` in the bind's act; a choice touches there, a text field on `blur` (FM11:
@@ -278,15 +542,24 @@
         .focus = "[invalid]",
         .choice = .{
             .{ .tag = "checkbox" },
+            .{ .tag = "radio" },
             .{ .tag = "dropdown" },
             .{ .tag = "segmented" },
             .{ .tag = "slider" },
+            .{ .tag = "stepper" },
+            .{ .tag = "switch" },
+            .{ .tag = "date-picker" },
+            .{ .tag = "time-picker" },
+            .{ .tag = "color-picker" },
+            .{ .tag = "token-field" },
+            .{ .tag = "editable-text" },
         },
         .container = "form",
         // FM9: the field's `max_len` hint, as the limit of the typing (the empty text is none).
         .constraints = .{
             .{ .attr = "maxlength", .value = "{hint}.map_ok(|boink_h| if (boink_h.max_len == 0) \"\" else boink_h.max_len.to_str()) ?? \"\"", .on = .{
                 .{ .tag = "text-field" },
+                .{ .tag = "search-field" },
             } },
         },
     },
@@ -409,6 +682,23 @@
     // `pose` is the mobile attribute for the drawn state (docs/MOBILE_ANIMATION_DESIGN.md 5.1): `*` is every element.
     .refused_attrs = .{
         .{ .tag = "*", .attr = "pose", .doc = "the macOS target has no state animation. Use `in:` and `out:` on an `{#if}`." },
+        // MS-W1: a window has its own size attributes, in any form.
+        .{ .tag = "window", .attr = "width", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
+        .{ .tag = "window", .attr = "height", .any_value = true, .doc = "a window is sized by `size`, `min-size` and `max-size` (a `Mac.Size`), not by the frame of a view. Use `size={{ width: 520, height: 640 }}`." },
+        .{ .tag = "window", .attr = "squeeze", .any_value = true, .doc = "a window is not in a stack, so nothing squeezes it. Give it `min-size` instead." },
+        // MS-D1: AppKit sizes an alert itself.
+        .{ .tag = "dialog", .attr = "width", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
+        .{ .tag = "dialog", .attr = "height", .any_value = true, .doc = "a dialog is an NSAlert, which sizes itself. For your own layout use a `<sheet>`." },
+        // MC-S16: a row of an NSGridView is no view.
+        .{ .tag = "form-row", .attr = "width", .any_value = true, .doc = "a form row has no view. Put `width` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "height", .any_value = true, .doc = "a form row has no view. Put `height` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "squeeze", .any_value = true, .doc = "a form row has no view. Put `squeeze` on a cell, a child of the row." },
+        .{ .tag = "form-row", .attr = "tooltip", .any_value = true, .doc = "a form row has no view. Put `tooltip` on a cell, a child of the row." },
+        // MC-S21: a drop in an outline is also a drop into a row, a move between levels that
+        // `Input.Reorder` (places in one flat list) cannot say.
+        .{ .tag = "outline", .attr = "reorder", .any_value = true, .doc = "an outline does not reorder its rows: a drop can go into another row, which a flat `Input.Reorder` cannot say. Use a `<list>` with `reorder`, or move the rows with your own buttons or menu items." },
+        // MC-S22: the drag of NSCollectionView items is not ported yet (MC-S20 is the table's).
+        .{ .tag = "tiles", .attr = "reorder", .any_value = true, .doc = "tiles do not reorder their tiles yet: only a `<list>` has the drag. Use a `<list>` with `reorder`, or move the tiles with your own buttons or menu items." },
     },
     .refused = .{
         // `.effectGap` opens a gap for a row that comes: a removal has no gap.
@@ -435,8 +725,10 @@
     // `tag` is for that element only and wins over the entry without one: `align` is a
     // `HorizontalAlign` in a vertical stack and a `VerticalAlign` in a horizontal one.
     .typed = .{
-        .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
-        .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
+        .{ .name = "file", .tag = "drag-source", .value = "U32.to_str({value})", .doc = "U32, a file handle (picked, or made by `Files.make!`)" },
+        .{ .name = "progress", .tag = "dock-tile", .value = "Mac.dock_progress_word({value})", .module = "macos.Mac", .doc = "Mac.DockProgress: Idle, Indeterminate, Determinate({ completed : U64, total : U64 })" },
+        .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
+        .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), FillAtMost(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
         .{ .name = "squeeze", .value = "Mac.squeeze_word({value})", .module = "macos.Mac", .words = .{ "standard", "yield", "resist" }, .doc = "Mac.Squeeze: Standard, Yield, Resist" },
         .{ .name = "data-control", .value = "U8.to_str({value})", .doc = "U8, 0 to 31: the virtual button of core `Controls` that a press on the element holds" },
         .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
@@ -444,35 +736,95 @@
         .{ .name = "align", .tag = "vstack", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "align", .tag = "form", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "align", .tag = "hstack", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        // MC-S18: the sort arrow of a table, and its columns.
+        .{ .name = "sort", .tag = "list", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
+        .{ .name = "sortable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: a click on the header sends sort (true)" },
+        .{ .name = "resizable", .tag = "column", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can drag the edge of the header (true)" },
+        // MC-S19: the selection model of a list: how many rows, and which rows show as selected.
+        .{ .name = "selection", .tag = "list", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        // MC-S21: an outline, and the tree of its rows.
+        .{ .name = "sort", .tag = "outline", .value = "Mac.sort_state_word({value})", .module = "macos.Mac", .doc = "Mac.SortState: NoSort, Sorted({ column, direction }): the header that shows the sort arrow" },
+        .{ .name = "selection", .tag = "outline", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many rows the user may select (Single)" },
+        // MC-S22: tiles: the size of a tile and the selection model of a list.
+        .{ .name = "selection", .tag = "tiles", .value = "Mac.list_selection_word({value})", .module = "macos.Mac", .words = .{ "none", "single", "multiple" }, .doc = "Mac.Selection: NoSelection, Single, Multiple: how many tiles the user may select (Single)" },
+        .{ .name = "tile-width", .value = "U32.to_str({value})", .doc = "U32, points: the width of each tile (more than 0)" },
+        .{ .name = "tile-height", .value = "U32.to_str({value})", .doc = "U32, points: the height of each tile (more than 0)" },
+        .{ .name = "depth", .tag = "row", .value = "U32.to_str({value})", .doc = "U32: the level of an outline row, 0 at the top; a row one deeper than the row before it is its child" },
+        .{ .name = "branch", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the outline row shows a disclosure triangle (it can have children)" },
+        .{ .name = "selected", .tag = "row", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the row shows as selected; the app owns it, and the host writes the table's selection only when it differs" },
         .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        .{ .name = "align", .tag = "flow", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill (as Leading)" },
+        .{ .name = "line-spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "columns", .value = "Mac.columns_word({value})", .module = "macos.Mac", .doc = "Mac.Columns: Fixed(n), AtLeast(points)" },
         .{ .name = "distribution", .value = "Mac.distribution_word({value})", .module = "macos.Mac", .words = .{ "gravity", "fill", "fill-equally", "fill-proportionally", "equal-spacing", "equal-centering" }, .doc = "Mac.Distribution: Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering" },
         .{ .name = "fill", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark }), Rgba(r, g, b, a)" },
         .{ .name = "color", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark }), Rgba(r, g, b, a)" },
-        .{ .name = "border", .value = "Mac.border_word({value})", .module = "macos.Mac", .doc = "Mac.Border: NoBorder, Line({ color, width }), Dashed({ color, width })" },
+        .{ .name = "border", .value = "Mac.border_word({value})", .module = "macos.Mac", .doc = "Mac.Border: NoBorder, Line({ color, width }), Dashed({ color, width }), Sides({ color, width, top, leading, bottom, trailing })" },
         .{ .name = "radius", .value = "U32.to_str({value})", .doc = "U32, points" },
+        // Box looks (MC-S12; platforms/macos/host/Looks.swift).
+        .{ .name = "shadow", .value = "Mac.shadow_word({value})", .module = "macos.Mac", .doc = "Mac.Shadow: NoShadow, Soft, Raised, Custom({ color, radius, x, y, opacity })" },
+        .{ .name = "material", .value = "Mac.material_word({value})", .module = "macos.Mac", .words = .{ "none", "sidebar", "menu", "popover", "hud-window", "header-view", "content-background", "under-window-background" }, .doc = "Mac.Material: NoMaterial, Sidebar, Menu, Popover, HudWindow, HeaderView, ContentBackground, UnderWindowBackground" },
+        .{ .name = "gradient", .value = "Mac.gradient_word({value})", .module = "macos.Mac", .doc = "Mac.Gradient: NoGradient, Linear({ from, to, angle })" },
         .{ .name = "opening-height", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "opening-width", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "axis", .value = "Mac.scroll_axis_word({value})", .module = "macos.Mac", .words = .{ "vertical", "horizontal", "both" }, .doc = "Mac.ScrollAxis: Vertical, Horizontal, Both" },
         .{ .name = "text-style", .value = "Mac.text_style_word({value})", .module = "macos.Mac", .words = .{ "large-title", "title1", "title2", "title3", "headline", "subheadline", "body", "callout", "footnote", "caption1", "caption2" }, .doc = "Mac.TextStyle: LargeTitle, Title1, Title2, Title3, Headline, Subheadline, Body, Callout, Footnote, Caption1, Caption2" },
         .{ .name = "font-size", .value = "Mac.font_size_word({value})", .module = "macos.Mac", .doc = "Mac.FontSize: Standard, Fixed(n)" },
         .{ .name = "weight", .value = "Mac.weight_word({value})", .module = "macos.Mac", .words = .{ "standard", "light", "regular", "medium", "semibold", "bold", "heavy" }, .doc = "Mac.Weight: Standard, Light, Regular, Medium, Semibold, Bold, Heavy" },
-        .{ .name = "design", .value = "Mac.design_word({value})", .module = "macos.Mac", .words = .{ "proportional", "monospaced-digits", "monospaced" }, .doc = "Mac.Design: Proportional, MonospacedDigits, Monospaced" },
+        .{ .name = "design", .value = "Mac.design_word({value})", .module = "macos.Mac", .words = .{ "proportional", "monospaced-digits", "monospaced", "rounded", "serif" }, .doc = "Mac.Design: Proportional, MonospacedDigits, Monospaced, Rounded, Serif" },
+        .{ .name = "face", .value = "Mac.face_word({value})", .module = "macos.Mac", .words = .{"system"}, .doc = "Mac.Face: System, Packaged(postscript_name) (a font file of `assets/fonts/`)" },
+        .{ .name = "tint", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
         .{ .name = "overflow", .value = "Mac.overflow_word({value})", .module = "macos.Mac", .doc = "Mac.TextOverflow: Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(n)" },
         .{ .name = "text-align", .value = "Mac.text_align_word({value})", .module = "macos.Mac", .words = .{ "natural", "leading", "center", "trailing", "justified" }, .doc = "Mac.TextAlign: Natural, Leading, Center, Trailing, Justified" },
+        .{ .name = "aria-live", .value = "Mac.live_word({value})", .module = "macos.Mac", .words = .{ "off", "polite", "assertive" }, .doc = "Mac.Live: Off, Polite, Assertive" },
         .{ .name = "role", .value = "Mac.role_word({value})", .module = "macos.Mac", .words = .{ "normal", "default", "cancel", "destructive" }, .doc = "Mac.ButtonRole: Normal, Default, Cancel, Destructive" },
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "multiple", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel takes several files" },
+        .{ .name = "folder", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel picks one folder; the file is a `Files.folder` of mime `inode/directory`" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         // FM11: the invalid look: `AXInvalid` and the error ring. The form wiring writes it from
         // `F.issues(key)`; a hole of a `Bool`, so a string cannot be written.
         .{ .name = "invalid", .value = "if ({value}) \"true\" else \"false\"", .static = false, .doc = "Bool: the field is invalid (AXInvalid, the error ring)" },
         .{ .name = "maxlength", .value = "U32.to_str({value})", .doc = "U32: the most characters the field takes (typing past it is refused)" },
+        // `secure` with no value is a secure field; `secure={Bool}` swaps the field's kind in place.
+        // MC-S11: the ground of an editable label's field, and the caret of a text field or text
+        // area. A token field's `value` is a live value, so it takes no typed entry: it is
+        // `Mac.choices_word(list)`, which `bind:value` writes.
+        .{ .name = "background", .tag = "editable-text", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: the ground of the field while it is edited" },
+        .{ .name = "selection", .value = "Mac.selection_word({value})", .module = "macos.Mac", .doc = "Input.TextSelection: `{ start, end }` in Unicode scalars" },
+        .{ .name = "secure", .value = "if ({value}) \"true\" else \"false\"", .words = .{""}, .doc = "no value, or a Bool in braces: the text is hidden, for a password" },
+        .{ .name = "autofill", .value = "Mac.autofill_word({value})", .module = "macos.Mac", .words = .{ "username", "password", "new-password", "one-time-code", "email", "name", "phone" }, .doc = "Mac.Autofill: Username, Password, NewPassword, OneTimeCode, Email, Name, Phone" },
         .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         .{ .name = "bezel", .tag = "text-field", .value = "Mac.field_bezel_word({value})", .module = "macos.Mac", .words = .{ "square", "rounded" }, .doc = "Mac.FieldBezel: Square, Rounded" },
         .{ .name = "icon", .value = "Mac.icon_word({value})", .module = "macos.Mac", .doc = "Mac.Icon: NoIcon, Symbol(name)" },
         .{ .name = "title-display", .value = "Mac.title_display_word({value})", .module = "macos.Mac", .words = .{ "visible", "hidden" }, .doc = "Mac.TitleDisplay: Visible, Hidden" },
         .{ .name = "size", .value = "Mac.control_size_word({value})", .module = "macos.Mac", .words = .{ "mini", "small", "regular", "large" }, .doc = "Mac.ControlSize: Mini, Small, Regular, Large" },
+        .{ .name = "reorder", .tag = "list", .words = .{""}, .doc = "no value: the user can drag rows to another place in the list, which sends reorder" },
         .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
         .{ .name = "min", .value = "I64.to_str({value})", .doc = "I64" },
         .{ .name = "max", .value = "I64.to_str({value})", .doc = "I64" },
+        .{ .name = "step", .value = "I64.to_str({value})", .doc = "I64: the step between two values" },
+        .{ .name = "wraps", .words = .{""}, .doc = "no value: past `max` the stepper goes to `min`" },
+        // A meter's numbers are fractions, as html's: these win over the whole numbers above.
+        .{ .name = "min", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64" },
+        .{ .name = "max", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64" },
+        .{ .name = "value", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: the level" },
+        .{ .name = "low", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: below it is low" },
+        .{ .name = "high", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: above it is high" },
+        .{ .name = "optimum", .tag = "meter", .value = "F64.to_str({value})", .doc = "F64: the best level; it decides which end of `low` and `high` is bad" },
+        .{ .name = "kind", .value = "Mac.meter_kind_word({value})", .module = "macos.Mac", .words = .{ "continuous", "discrete", "rating", "relevancy" }, .doc = "Mac.MeterKind: Continuous, Discrete, Rating, Relevancy" },
+        .{ .name = "editable", .words = .{""}, .doc = "no value: the user sets the level" },
+        .{ .name = "spinner", .words = .{""}, .doc = "no value: a spinning ring" },
+        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the disclosure, or the branch row of an outline, is open (the app then gives its children after it)" },
+        // The bounds of a date or time picker are value texts, not the whole numbers above.
+        .{ .name = "min", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },
+        .{ .name = "max", .tag = "date-picker", .doc = "Str: `YYYY-MM-DD`" },
+        .{ .name = "min", .tag = "time-picker", .doc = "Str: `HH:MM` or `HH:MM:SS`" },
+        .{ .name = "max", .tag = "time-picker", .doc = "Str: `HH:MM` or `HH:MM:SS`" },
+        .{ .name = "look", .value = "Mac.date_look_word({value})", .module = "macos.Mac", .words = .{ "field", "calendar" }, .doc = "Mac.DateLook: Field, Calendar" },
+        .{ .name = "seconds", .words = .{""}, .doc = "no value: the time has seconds" },
+        .{ .name = "alpha", .words = .{""}, .doc = "no value: the colour has an alpha" },
+        .{ .name = "href", .doc = "a path from `/` (a route) or a URL" },
         .{ .name = "choices", .value = "Mac.choices_word({value})", .module = "macos.Mac", .doc = "List(Str): the titles" },
         .{ .name = "scale", .value = "Mac.symbol_scale_word({value})", .module = "macos.Mac", .words = .{ "small", "medium", "large" }, .doc = "Mac.SymbolScale: Small, Medium, Large" },
         .{ .name = "scaling", .value = "Mac.image_scaling_word({value})", .module = "macos.Mac", .words = .{ "fit", "fill", "stretch", "original" }, .doc = "Mac.ImageScaling: Fit, Fill, Stretch, Original" },
@@ -488,25 +840,88 @@
         .{ .name = "horizontal", .tag = "overlay", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
         .{ .name = "vertical", .tag = "overlay", .value = "Mac.overlay_vertical_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "fill" }, .doc = "Mac.OverlayVertical: Top, Center, Bottom, Fill" },
         .{ .name = "anchor", .value = "Mac.anchor_word({value})", .module = "macos.Mac", .words = .{ "top-leading", "top", "top-trailing", "leading", "center", "trailing", "bottom-leading", "bottom", "bottom-trailing" }, .doc = "Mac.Anchor: TopLeading, Top, TopTrailing, Leading, Center, Trailing, BottomLeading, Bottom, BottomTrailing: the place of a child in an `overlay`, at its natural size" },
+        // MS-W1: a window's attributes (`title` and `subtitle` are text, `remember` is the frame's
+        // autosave name, read at the mount).
+        .{ .name = "size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the content size the window opens at" },
+        .{ .name = "min-size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the smallest content size the user can give the window" },
+        .{ .name = "max-size", .tag = "window", .value = "Mac.size_word({value})", .module = "macos.Mac", .doc = "Mac.Size: { width, height }, points: the largest content size the user can give the window" },
+        .{ .name = "position", .tag = "window", .value = "Mac.window_position_word({value})", .module = "macos.Mac", .words = .{ "system", "centered" }, .doc = "Mac.WindowPosition: System, Centered, At({ x, y }) (points from the main screen's top-left, y down)" },
+        .{ .name = "resizable", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the user can resize and zoom the window (true)" },
+        .{ .name = "title-bar", .tag = "window", .value = "Mac.title_bar_word({value})", .module = "macos.Mac", .words = .{ "standard", "transparent", "over-content" }, .doc = "Mac.TitleBar: Standard, Transparent, OverContent (the content runs under the title bar)" },
+        .{ .name = "state", .tag = "window", .value = "Mac.window_state_word({value})", .module = "macos.Mac", .words = .{ "normal", "minimized", "zoomed", "full-screen" }, .doc = "Mac.WindowState: Normal, Minimized, Zoomed, FullScreen: the state the window opens in, read at the mount" },
+        .{ .name = "visible", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: false hides the window, which stays mounted (true)" },
+        .{ .name = "edited", .tag = "window", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the edited dot in the close button" },
+        // MS-M2: menus. `keys` is one shortcut of the core grammar (docs/BOINK_SCHEMA.md 31),
+        // checked by boink and written in the words of Shortcuts.swift. A standard item of the
+        // menu bar (Menus.swift) has its keys first: an item with the same keys never runs
+        // (error MENU KEY), unless it is that standard item.
+        .{
+            .name = "keys",
+            .tag = "menu-item",
+            .check = .keys,
+            .keys_form = .apple_word,
+            .owner_attr = "standard",
+            .shadowed_by = "shortcut",
+            .reserved = .{
+                .{ .keys = "mod+q", .owner = "quit" },
+                .{ .keys = "mod+w", .owner = "close" },
+                .{ .keys = "mod+h", .owner = "hide" },
+                .{ .keys = "alt+mod+h", .owner = "hide-others" },
+                .{ .keys = "mod+m", .owner = "minimize" },
+                .{ .keys = "ctrl+cmd+f", .owner = "full-screen" },
+                .{ .keys = "alt+mod+t", .owner = "show-toolbar" },
+                .{ .keys = "mod+comma", .owner = "settings", .declared = true },
+                .{ .keys = "mod+z", .owner = "undo" },
+                .{ .keys = "shift+mod+z", .owner = "redo" },
+                .{ .keys = "mod+x", .owner = "cut" },
+                .{ .keys = "mod+c", .owner = "copy" },
+                .{ .keys = "mod+v", .owner = "paste" },
+                .{ .keys = "mod+a", .owner = "select-all" },
+            },
+            .doc = "one shortcut: `mod+n`, `shift+mod+backspace`",
+        },
+        .{ .name = "style", .tag = "dialog", .value = "Mac.alert_style_word({value})", .module = "macos.Mac", .words = .{ "informational", "warning", "critical" }, .doc = "Mac.AlertStyle: Informational, Warning, Critical (default Informational)" },
+        .{ .name = "slot", .tag = "menu", .value = "Mac.menu_slot_word({value})", .module = "macos.Mac", .words = .{ "app", "file", "edit", "view", "window", "help" }, .doc = "Mac.MenuSlot: App, File, Edit, View, Window, Help: the standard menu that takes the items" },
+        .{ .name = "standard", .tag = "menu-item", .value = "Mac.standard_item_word({value})", .module = "macos.Mac", .words = .{ "about", "settings", "quit", "hide", "hide-others", "show-all", "close", "minimize", "zoom", "full-screen", "bring-all-to-front", "undo", "redo", "cut", "copy", "paste", "delete", "select-all" }, .doc = "Mac.StandardItem: About, Settings, Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, FullScreen, BringAllToFront, Undo, Redo, Cut, Copy, Paste, Delete, SelectAll" },
+        .{ .name = "bezel", .tag = "menu-button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
+        .{ .name = "edge", .tag = "popover", .value = "Mac.edge_word({value})", .module = "macos.Mac", .words = .{ "top", "bottom", "leading", "trailing" }, .doc = "Mac.Edge: Top, Bottom, Leading, Trailing: the side of the element the popover prefers (Bottom)" },
+        // MS-TB1: a toolbar's look, the kind of a space and the pane of a toggle.
+        .{ .name = "style", .tag = "toolbar", .value = "Mac.toolbar_style_word({value})", .module = "macos.Mac", .words = .{ "automatic", "unified", "unified-compact", "expanded" }, .doc = "Mac.ToolbarStyle: Automatic, Unified, UnifiedCompact, Expanded" },
+        .{ .name = "display", .tag = "toolbar", .value = "Mac.toolbar_display_word({value})", .module = "macos.Mac", .words = .{ "standard", "icon-only", "icon-and-label", "label-only" }, .doc = "Mac.ToolbarDisplay: Standard, IconOnly, IconAndLabel, LabelOnly" },
+        .{ .name = "kind", .tag = "toolbar-space", .value = "Mac.toolbar_space_word({value})", .module = "macos.Mac", .words = .{ "fixed", "flexible", "sidebar-edge", "inspector-edge" }, .doc = "Mac.ToolbarSpace: Fixed, Flexible, SidebarEdge, InspectorEdge" },
+        .{ .name = "pane", .tag = "toolbar-toggle", .value = "Mac.pane_word({value})", .module = "macos.Mac", .words = .{ "sidebar", "inspector" }, .doc = "Mac.Pane: Sidebar, Inspector" },
+        // MS-SP1: a split's axis, divider and opening size, and the widths and opening state of a pane.
+        .{ .name = "axis", .tag = "split", .value = "Mac.split_axis_word({value})", .module = "macos.Mac", .words = .{ "side-by-side", "stacked" }, .doc = "Mac.SplitAxis: SideBySide, Stacked" },
+        .{ .name = "divider", .tag = "split", .value = "Mac.divider_word({value})", .module = "macos.Mac", .words = .{ "thin", "thick", "pane-splitter" }, .doc = "Mac.Divider: Thin, Thick, PaneSplitter" },
+        .{ .name = "first-size", .tag = "split", .value = "U32.to_str({value})", .doc = "U32, points: the opening size of the first pane along the axis" },
+        .{ .name = "min-width", .value = "U32.to_str({value})", .doc = "U32, points: the smallest width the user can give the pane" },
+        .{ .name = "max-width", .value = "U32.to_str({value})", .doc = "U32, points: the largest width the user can give the pane" },
+        .{ .name = "opening", .value = "Mac.pane_opening_word({value})", .module = "macos.Mac", .words = .{ "shown", "collapsed" }, .doc = "Mac.PaneOpening: Shown, Collapsed: whether the pane shows when its window opens (Shown)" },
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },
     // The lazy list: the table of its `list` has one row for each place, the host asks for the rows
     // in view. The each is the only child of a `list`.
     .lazy = .{
-        .parents = .{"list"},
+        // MC-S22: and the only child of a `tiles`, which asks for the tiles in view.
+        .parents = .{ "list", "tiles" },
         .only = true,
-        .doc = "a lazy list: the table of its list has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
+        // MC-S18: the columns of a table go before its rows.
+        .beside = .{"column"},
+        .doc = "a lazy list: the table of its list (or the collection of its tiles) has a row for each place and mounts only the rows in view; `onrange` gets the rows in view",
     },
-    // RT11: core's leave guard is not on macOS yet (0.0.5: windowShouldClose,
-    // applicationShouldTerminate, isDocumentEdited and the router's holding). A template that
-    // uses it is the SUBSCRIPTION error with this reason; the host ignores an L3 `View.leave`.
     .refused_subs = .{
-        .{ .kind = "leave", .doc = "the leave guard is not on macOS yet (0.0.5); the web and Blitz have it." },
+        .{ .kind = "listen", .doc = "it runs JS effects, which only the web has." },
+        // web-apis 3.1.4: the facts of the page and the media queries of a browser.
+        .{ .kind = "status", .doc = "the macOS host does not send the state of the app or the network yet; the web, Blitz and DVUI have it." },
+        .{ .kind = "match", .doc = "a media query needs the CSS engine of a browser. macOS reads `prefers-color-scheme` with `<boink:media>`." },
     },
     // The system appearance (step M20a, D10): `<boink:media feature="prefers-color-scheme">`, the
     // web schema's entry with one feature. The handler gets `dark` or `light`: once when the
     // subscription starts, then on each change of `NSApp.effectiveAppearance` (Host.swift).
+    // MV-SV20 (design 0010 3.8): the accessibility settings of the system, with the CSS keywords.
+    // The default keyword is last. Each changes when the accessibility display options do
+    // (`accessibilityDisplayOptionsDidChangeNotification`).
     .subs = .{
         // Core's port, timer and task node (packages/core/boink.zon). RT6: the one port the
         // macOS host runs is the router's `boink.nav` (`engine/nav.zig`); any other name is
@@ -517,6 +932,34 @@
         // The title of the window or document: the text of the element, with holes; the last mounted
         // one shows (`View.title`).
         .{ .kind = "title", .order = 8, .text = true, .doc = "the window title: text with holes, the last mounted shows" },
+        // MS-H1 (design 0010 mac-shell 3.10): the app's own events. `reopen`: a click on the Dock
+        // icon or a second open of the running app.
+        .{ .kind = "window", .order = 3, .arg = "event", .check = .words, .words = .{.{ .name = "reopen", .values = .{} }}, .event = .arg, .doc = "an app event (reopen: a click on the Dock icon, or a second open): event, on" },
+        // Shortcuts (zig/boink/src/shortcut.zig): the shortcut form of the web's `key`, lowered
+        // to the `shortcut` element. The keys are those of `Mac.Key`.
+        .{
+            .kind = "key",
+            .order = 4,
+            .arg = "event",
+            .element = "shortcut",
+            .key_events = .{"shortcut"},
+            .events_refusal = "The macOS host sends a template no other key events: a control handles its own keys.",
+            .key_list = true,
+            .key_names = .{
+                "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
+                "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "f1", "f2", "f3", "f4", "f5",
+                "f6", "f7", "f8", "f9", "f10", "f11", "f12", "enter", "escape", "space", "tab", "backspace", "delete",
+                "home", "end", "page_up", "page_down", "up", "down", "left", "right", "minus", "equal", "comma",
+                "period", "slash",
+            },
+            .doc = "shortcuts of the window: event=shortcut with keys=\"mod+k, mod+shift+p\" and repeat",
+        },
+        // The formats of the user's region (core `Region`), at mount and on each change. The kind
+        // is also the text that makes `boink build` put region.js in a site (site.zig).
+        .{ .kind = "boink:core.Region", .tag = "region", .order = 14, .value = "Region.of_text({ev})", .value_type = "Region", .import = "import core.Region", .doc = "the formats of the user's region (numbers, sizes, dates), at mount and on each change: on" },
+        // The leave guard (RT11, MS-L1): it holds the router as on every platform, marks the main
+        // window edited, and makes its close and Quit ask first (engine/lifecycle.zig).
+        .{ .kind = "leave", .order = 9, .leave = true, .doc = "the leave guard: when={bool}, holds={Path|Query|Fragment}; leaving asks first while it is true" },
         // ST8: the stored model value (`View.persist`).
         .{ .kind = "persist", .order = 10, .persist = true, .value_type = "Stored.Problem", .doc = "keep a model value stored: stored={Stored key}, bind:value={path}, onproblem={|p| ...}; reads at mount, stores each change" },
         .{
@@ -526,8 +969,21 @@
             .check = .words,
             .words = .{
                 .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+                .{ .name = "prefers-reduced-motion", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "prefers-contrast", .values = .{ "more", "no-preference" } },
+                .{ .name = "prefers-reduced-transparency", .values = .{ "reduce", "no-preference" } },
+                .{ .name = "inverted-colors", .values = .{ "inverted", "none" } },
             },
-            .doc = "a media feature (prefers-color-scheme): feature, on",
+            .doc = "a media feature (prefers-color-scheme, prefers-reduced-motion, prefers-contrast, prefers-reduced-transparency, inverted-colors): feature, on",
         },
+        // The click on a notification of core `Notify` (design 0010 3.4). A click that came
+        // before the first one mounted is kept by the host and delivered then.
+        .{ .kind = "notification", .order = 12, .value = "Notify.response({ev})", .value_type = "Notify.Response", .import = "import core.Notify", .doc = "the click on a notification or on one of its actions: on" },
+        // A paste that no text field takes (design 0010 3.5): files, a picture (as a file) or a
+        // text. The newest mounted one gets it (host/Paste.swift).
+        .{ .kind = "paste", .order = 15, .value = "Files.pasted({ev})", .value_type = "Files.Pasted", .import = "import core.Files", .doc = "a paste that no text field takes, of files, a picture or a text: on" },
+        // The files that Finder or the Dock opens with the app. The host keeps those that come
+        // before the first one mounted (host/Paste.swift).
+        .{ .kind = "open", .order = 16, .value = "Ctx.picked({ev})", .value_type = "{ files : List(Ctx.FileInfo), refused : U64 }", .import = "import core.Ctx", .doc = "the files opened from Finder or dropped on the Dock icon: on" },
     },
 }

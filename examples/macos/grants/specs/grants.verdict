@@ -1,0 +1,13 @@
+test "Grants: an origin that is not granted never reaches the host"
+ok 1 expect-visible text "nothing"
+ok 2 click role button "Refused"
+ok 3 expect-pending-effects 0
+ok 4 expect-visible text "not granted: Grant.http"
+ok 5 click role button "Granted"
+ok 6 expect-pending-effects 1
+ok 7 stub-http "items" "https://api.example.com/items" 200 "hello"
+ok 8 run-effect 1
+ok 9 expect-pending-effects 0
+ok 10 expect-visible text "got hello"
+ok 11 expect-law
+passed 11 of 11

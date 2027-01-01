@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# macOS M13: the `file-button` and `drop-zone` elements and the `files` event of the macOS schema.
+# macOS M13: the `file-button` and `drop-zone` elements and the `files` event of the macOS schema,
+# and `asset-image src` (design 0010, MC-S17), which shows a picked file.
 # Usage: run.sh <boink> <roc> <work dir>
 #   1. the platform line of app.roc picks the macos schema: Picks.roc and Picks.roc.map;
 #   2. `boink explain` (the scope check) passes;

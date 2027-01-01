@@ -3,6 +3,7 @@ import Ctx
 import Template
 import Worker
 import Frame
+import Grant
 
 ## An app as one value: what a platform `requires` as `main : App(model)`.
 ## An app builds it with `App.{ ... }` and names only the optional fields it has:
@@ -32,6 +33,9 @@ import Frame
 ##   `""` for no page). `moved` gives where a guard sends the app instead of showing the page of
 ##   the model, `""` when the page shows. Only the web's export platform
 ##   (platforms/web/export.roc) reads it.
+## - `grants` lists what the app may do (`Grant`). Without it, everything is allowed. With it, a
+##   platform checks the list before `init!` (`Grant.check`) and limits its host calls to it
+##   (`Grant.guard`).
 ##
 ## A platform reads an optional field with `main.?ops`, which gives `Ok(ops)` or
 ## `Err(MissingField)`; the compiler drops the branch of a field the app did not give.
@@ -47,5 +51,6 @@ App(model) := {
 	services ?: List(Worker.Service),
 	editor ?: {},
 	dev ?: {},
+	grants ?: List(Grant),
 	export ?: { pages : {} -> List({ url : Str, page : Str, value : Str, opens : Str }), moved : model -> Str },
 }

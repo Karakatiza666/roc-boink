@@ -11,7 +11,8 @@
 //! - **Picked files**: a table of handles (at most `MAX_FILES` live, as upstream): a file
 //!   button or a drop zone adds the files the user picked (`addPath`), a test run adds the
 //!   files of its spec's setup (`addBytes`: the contents). Reads and digests run on the
-//!   caller's thread (macOS: the main thread, deviation F1). In a test run a save is recorded
+//!   caller's thread (macOS: the main thread, deviation F1). A folder the user picked is a
+//!   handle of the same table (`addFolder`, design 0010). In a test run a save is recorded
 //!   (`record`) under its suggested name, and `BOINK_SAVE_DIR` writes it there too.
 //!
 //! The unit tests at the end run in `zig build test-native` (build.zig, `hostlib-store`).
@@ -258,8 +259,11 @@ pub fn adopt(s: *Store, new_keys: []const []const u8, new_values: []const []cons
 
 // ---------------------------------------------------------------- picked files
 
-/// A picked file: a path (picked by the user), or contents (a test run's setup).
-pub const File = struct { id: u32, name: []u8, mime: []u8, size: u64, path: []u8, bytes: ?[]u8 };
+/// A picked file or folder: a path (picked by the user), or contents (a test run's setup).
+pub const File = struct { id: u32, name: []u8, mime: []u8, size: u64, path: []u8, bytes: ?[]u8, folder: bool = false };
+
+/// The mime of a folder's handle.
+pub const FOLDER_MIME = "inode/directory";
 
 fn add(s: *Store, name: []const u8, mime: []const u8, size: u64, path: []const u8, bytes: ?[]const u8) u32 {
     if (s.files.items.len >= MAX_FILES) return 0;
@@ -285,6 +289,20 @@ pub fn addPath(s: *Store, path: []const u8, name: []const u8, mime: []const u8, 
 /// A file of a spec's setup (test runs): its handle, 0 when refused.
 pub fn addBytes(s: *Store, name: []const u8, mime: []const u8, bytes: []const u8) u32 {
     return s.add(name, mime, bytes.len, "", bytes);
+}
+
+/// A folder, with the same bound as a file: its handle, 0 when refused.
+pub fn addFolder(s: *Store, path: []const u8, name: []const u8) u32 {
+    const id = s.add(name, FOLDER_MIME, 0, path, null);
+    if (id != 0) s.files.items[s.files.items.len - 1].folder = true;
+    return id;
+}
+
+/// The path that the calls in the folder `id` start from. It is valid until the handle goes.
+pub fn folderPath(s: *Store, id: u64) error{ Gone, NotAFolder }![]const u8 {
+    const f = s.find(id) orelse return error.Gone;
+    if (!f.folder) return error.NotAFolder;
+    return f.path;
 }
 
 pub fn find(s: *Store, id: u64) ?*File {
@@ -350,16 +368,36 @@ pub fn read(s: *Store, f: *const File, at: u64, len: u64, whole: bool) error{ To
 /// The bytes `digestFile` reads at a time.
 pub const DIGEST_CHUNK: usize = 64 * 1024;
 
-/// Kind 81: the hash of a file by the algorithm named in `alg`, streamed in chunks of
+/// The `text` of kind 81: the algorithm, or `ALG\tSTART\tLEN` for `len` bytes of the file
+/// from byte `start` (the part ends at the end of the file).
+pub const DigestSpec = struct {
+    alg: []const u8,
+    start: u64 = 0,
+    len: u64 = std.math.maxInt(u64),
+
+    pub fn parse(text: []const u8) DigestSpec {
+        var it = std.mem.splitScalar(u8, text, '\t');
+        var spec: DigestSpec = .{ .alg = it.first() };
+        if (it.next()) |start| {
+            spec.start = std.fmt.parseInt(u64, start, 10) catch 0;
+            spec.len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        }
+        return spec;
+    }
+};
+
+/// Kind 81: the hash of a file, or a part of it, as `text` says (`DigestSpec`), streamed in chunks of
 /// `chunk` bytes (`DIGEST_CHUNK` in the host). It has no size bound and never holds the
 /// whole file, as the web's digest of a Blob. `error.UnknownAlg`, or `error.Unreadable`
 /// when the file cannot be opened or read.
-pub fn digestFile(s: *Store, f: *const File, alg: []const u8, chunk: usize, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+pub fn digestFile(s: *Store, f: *const File, text: []const u8, chunk: usize, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    const spec: DigestSpec = .parse(text);
     inline for (algorithms) |e| {
-        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
+        if (std.ascii.eqlIgnoreCase(spec.alg, e[0])) {
             var h = e[1].init(.{});
             if (f.bytes) |b| {
-                h.update(b);
+                const from: usize = @intCast(@min(spec.start, b.len));
+                h.update(b[from..][0..@intCast(@min(spec.len, b.len - from))]);
             } else {
                 const gpa = s.hooks.gpa;
                 const path = gpa.dupeSentinel(u8, f.path, 0) catch s.oom();
@@ -369,14 +407,16 @@ pub fn digestFile(s: *Store, f: *const File, alg: []const u8, chunk: usize, out:
                 defer _ = close(fd);
                 const buf = gpa.alloc(u8, chunk) catch s.oom();
                 defer gpa.free(buf);
-                var at: u64 = 0;
-                while (true) {
-                    const r = pread(fd, buf.ptr, buf.len, @intCast(at));
+                var at: u64 = spec.start;
+                var left: u64 = spec.len;
+                while (left > 0) {
+                    const r = pread(fd, buf.ptr, @intCast(@min(buf.len, left)), std.math.cast(i64, at) orelse break);
                     if (r < 0) return error.Unreadable;
                     if (r == 0) break;
                     const n: usize = @intCast(r);
                     h.update(buf[0..n]);
                     at += n;
+                    left -= n;
                 }
             }
             h.final(out[0..e[1].digest_length]);
@@ -579,6 +619,21 @@ test "a range read, of bytes and of a path" {
     try testing.expectError(error.Unreadable, s.read(gone, 0, 1, false));
 }
 
+test "a folder handle: its path, its bound and its release" {
+    var s = testStore();
+    defer s.deinit();
+    const file = s.addBytes("a", "", "a");
+    const dir = s.addFolder("/home/u/photos", "photos");
+    try testing.expectEqualStrings("/home/u/photos", try s.folderPath(dir));
+    try testing.expectEqualStrings(FOLDER_MIME, s.find(dir).?.mime);
+    try testing.expectError(error.NotAFolder, s.folderPath(file));
+    try testing.expectError(error.Gone, s.folderPath(99));
+    try testing.expect(s.release(dir));
+    try testing.expectError(error.Gone, s.folderPath(dir));
+    for (1..MAX_FILES) |_| try testing.expect(s.addFolder("/d", "d") != 0);
+    try testing.expectEqual(@as(u32, 0), s.addFolder("/d", "d"));
+}
+
 test "ids go on after dropFiles" {
     var s = testStore();
     defer s.deinit();
@@ -592,6 +647,31 @@ test "ids go on after dropFiles" {
     try testing.expect(s.find(1) == null);
     // The store stays.
     try testing.expectEqualStrings("yes", s.get(1, "kept").?);
+}
+
+test "digestFile of a range of a file, on disk and in memory" {
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    const data = "0123456789abcdefghijklmnopqrstuvwxyz";
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "part.bin", .data = data });
+    const path = try dir.dir.realPathFileAlloc(testing.io, "part.bin", testing.allocator);
+    defer testing.allocator.free(path);
+    var s = testStore();
+    defer s.deinit();
+    const on_disk = s.addPath(path, "part.bin", "", data.len);
+    const in_memory = s.addBytes("part.bin", "", data);
+    var got: [64]u8 = undefined;
+    var want: [64]u8 = undefined;
+    // Chunks of 3, so a part ends inside a chunk; the last case starts past the end.
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "SHA-256\t10\t20", data[10..30] },
+        .{ "SHA-256\t30\t99", data[30..] },
+        .{ "SHA-256\t99\t5", "" },
+    };
+    for ([_]u32{ on_disk, in_memory }) |id| for (cases) |c| {
+        const h = try s.digestFile(s.find(id).?, c[0], 3, &got);
+        try testing.expectEqualSlices(u8, digest("SHA-256", c[1], &want).?, h);
+    };
 }
 
 test "digestFile streams in chunks and has no size bound (MC7)" {

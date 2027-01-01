@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const media_api = @import("media_api");
-const completion = @import("completion.zig");
+const completion = @import("hostio").completion;
 
 const gpa = std.heap.c_allocator;
 const frame_bytes: i64 = 4 << 20;

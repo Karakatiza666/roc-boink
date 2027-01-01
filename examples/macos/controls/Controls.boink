@@ -1,0 +1,131 @@
+<script lang="roc">
+import core.Ctx
+import core.Input
+import macos.Mac
+
+Size : [Small, Medium, Large]
+
+Model : { user : Str, password : Str, new_password : Str, show : Bool, wifi : Bool, copies : I64, level : I64, size : Size, topics : List(Str), query : Str, searches : U64, city : Str, more : U64, disk : F64, stars : F64, advanced : Bool, page : Str, day : Str, at : Str, tint : Str, note : Str, shout : Str, marks : U64, drafting : Bool, draft : Str, tags : List(Str), labels : List(Str), labelled : Bool, changes : U64, code : Str, sel : Input.TextSelection, title : Str, titled : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { user: "", password: "", new_password: "", show: Bool.False, wifi: Bool.False, copies: 1, level: 40, size: Medium, topics: ["mail"], query: "", searches: 0, city: "", more: 0, disk: 40, stars: 3, advanced: Bool.False, page: "General", day: "2026-01-05", at: "09:30", tint: "#3366ff", note: "", shout: "", marks: 0, drafting: Bool.True, draft: "", tags: ["roc"], labels: [], labelled: Bool.True, changes: 0, code: "hello", sel: { start: 0, end: 0 }, title: "Plan", titled: Bool.True }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(320)}>
+	<!-- Secure fields: `secure` with no value is always hidden; `secure={Bool}` swaps the
+	     field's kind, so "Show password" reveals the text. -->
+	<text-field autofill={Username} placeholder="User" aria-label="User" bind:value={user} />
+	<text-field secure autofill={Password} placeholder="Password" aria-label="Password" bind:value={password} />
+	<text-field secure={!show} autofill={NewPassword} placeholder="New password" aria-label="New password" bind:value={new_password} />
+	<checkbox title="Show password" bind:checked={show} />
+	<text>User is {user}</text>
+	<text>Password is {password}</text>
+	<text>New password is {new_password}</text>
+
+	<switch title="Wi-Fi" bind:checked={wifi} />
+	{#if wifi}<text>Wi-Fi is on</text>{:else}<text>Wi-Fi is off</text>{/if}
+	<!-- A stepper has no text of its own, so a `text` beside it shows the number. -->
+	<hstack>
+		<text>Copies: {copies}</text>
+		<stepper aria-label="Copies" min={1} max={10} step={1} bind:value={copies} />
+	</hstack>
+	<!-- `step`: the slider takes only the values 0, 5, 10, ... -->
+	<slider aria-label="Level" min={0} max={100} step={5} bind:value={level} />
+	<text>Level is {level}</text>
+
+	<!-- One choice of several: each radio has a `value`, and `bind:group` writes the picked one. -->
+	<vstack aria-label="Size">
+		<radio value={Small} bind:group={size}>Small</radio>
+		<radio value={Medium} bind:group={size}>Medium</radio>
+		<radio value={Large} bind:group={size}>Large</radio>
+	</vstack>
+	{#match size}
+		{:case Small}<text>Size is small</text>
+		{:case Medium}<text>Size is medium</text>
+		{:case Large}<text>Size is large</text>
+	{/match}
+	<!-- A checkbox group: each box adds or drops its `value` from the list. -->
+	<hstack aria-label="Topics">
+		<checkbox title="News" value="news" bind:group={topics} />
+		<checkbox title="Mail" value="mail" bind:group={topics} />
+	</hstack>
+	<text>Topics: {Str.join_with(topics, ", ")}</text>
+
+	<!-- Return in a search field sends its own `submit`. -->
+	<search-field placeholder="Search" aria-label="Search" bind:value={query} onsubmit={|_| searches = searches + 1} />
+	<text>Query is {query}, searched {searches.to_str()} times</text>
+	<!-- A combo box takes any text; `choices` complete it. -->
+	<combo-box choices={["Lisbon", "London", "Oslo"]} placeholder="City" aria-label="City" bind:value={city} />
+	<text>City is {city}</text>
+
+	<!-- A link: an `href` from `/` pushes a route; with no `href` it only sends `click`. -->
+	<link href="/settings">Settings</link>
+	<link onclick={|_| more = more + 1}>Show more</link>
+	<text>Shown more {more.to_str()} times</text>
+
+	<!-- A meter shows a level: `optimum` under `low` makes a high level bad. -->
+	<meter aria-label="Disk" min={0} max={100} value={disk} low={20} high={80} optimum={10} />
+	<button onclick={|_| disk = disk + 30}>Fill the disk</button>
+	<meter aria-label="Stars" kind={Rating} max={5} value={stars} editable onchange={|v| stars = F64.from_str(v) ?? stars} />
+	<text>Stars: {stars.to_str()}</text>
+	<progress spinner aria-label="Loading" />
+
+	<!-- A box with a title around one child, and a part that opens and closes. -->
+	<group-box title="Network">
+		<vstack><text>Proxy is off</text></vstack>
+	</group-box>
+	<disclosure title="Advanced" bind:open={advanced}>
+		<vstack><text>Advanced content</text></vstack>
+	</disclosure>
+	{#if advanced}<text>Advanced is open</text>{/if}
+
+	<!-- Pages: only the selected one shows, and `bind:value` is its title. -->
+	<tabs aria-label="Sections" bind:value={page}>
+		<tab title="General"><vstack><text>General settings</text></vstack></tab>
+		<tab title="Privacy"><vstack><text>Privacy settings</text></vstack></tab>
+	</tabs>
+	<text>Page is {page}</text>
+	<button onclick={|_| page = "Privacy"}>Show privacy</button>
+
+	<!-- Date, time and color: the value is the text of the web `input`. -->
+	<date-picker aria-label="Day" min="2026-01-01" bind:value={day} />
+	<time-picker aria-label="At" bind:value={at} />
+	<color-picker aria-label="Tint" bind:value={tint} />
+	<text>Day is {day} at {at}, tint {tint}</text>
+
+	<!-- An input method composes in a field: the app hears the text once, at the commit. A
+	     value the app writes meanwhile shows after a cancel. -->
+	<text-field placeholder="Note" aria-label="Note" bind:value={note} />
+	<text>Note is {note}</text>
+	<button onclick={|_| note = "Held"}>Write the note</button>
+	<text-field placeholder="Shout" aria-label="Shout" value={shout} oninput={|t| shout = t.with_ascii_uppercased()} />
+	<text>Shout is {shout}</text>
+	<!-- A field that goes while an input method composes in it: the host offers the text on a
+	     recovery sheet. -->
+	{#if drafting}<text-field placeholder="Draft" aria-label="Draft" bind:value={draft} />{/if}
+	<button onclick={|_| drafting = !drafting}>Toggle the draft</button>
+	<shortcut keys={[Cmd(K)]} onkey={|_| marks = marks + 1} />
+	<text>Marked {marks.to_str()} times</text>
+
+	<!-- A token field: Return and a comma make a token. Its value is a list. -->
+	<token-field aria-label="Tags" placeholder="Tags" bind:value={tags} />
+	<text>Tags: {Str.join_with(tags, " + ")}</text>
+	<button onclick={|_| tags = tags.append("new")}>Add a tag</button>
+	{#if labelled}<token-field aria-label="Labels" value={Mac.choices_word(labels)} onchange={|list| {
+		labels = list
+		changes = changes + 1
+	}} />{/if}
+	<button onclick={|_| labelled = !labelled}>Toggle the labels</button>
+	<text>{labels.len().to_str()} labels after {changes.to_str()} changes</text>
+
+	<!-- The caret: `selection` puts it, `onselectionchange` hears it. -->
+	<text-field id="code" aria-label="Code" bind:value={code} selection={sel} onselectionchange={|s| sel = s} />
+	<text>Selection {sel.start.to_str()} to {sel.end.to_str()}</text>
+	<button onclick={|_| sel = { start: 1, end: 3 }}>Select the middle</button>
+
+	<!-- A label that becomes a field on a click: Return commits, Escape drops. -->
+	{#if titled}<editable-text aria-label="Title" bind:value={title} />{/if}
+	<editable-text aria-label="Locked" value="Fixed" enabled={Bool.False} />
+	<text>Title is {title}</text>
+	<button onclick={|_| titled = !titled}>Toggle the title</button>
+</vstack>

@@ -442,7 +442,7 @@ boink_ab = |boink_i, boink_l| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.
 boink_op = |boink_o, boink_cx, boink_st, boink_l| {
 	boink_code = boink_o.c
 	match boink_code {
-		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		3 | 5 | 11 | 12 | 13 | 14 | 15 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i, boink_l), act: boink_st.act, branch: boink_st.branch }
 		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j, boink_l), keys: boink_kb(boink_o.i, boink_l), act: boink_st.act, branch: boink_st.branch }
 		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.i, boink_l), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| Template.{ ops: boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_l), gates: [] }) }

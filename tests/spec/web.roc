@@ -30,6 +30,14 @@
 # `Http.send!`: no browser, no redirect followed; `http` is the package of its types, at
 # the version basic-cli pins) and the hydration of the page. A
 # spec whose `(hosts ...)` does not name `web` gives one `skip` line.
+#
+#   web --base URL --at-base FILE.scm...
+#
+# `boink test --host=web` (zig/boink/src/spectest.zig): its test server serves one app at the
+# base URL itself, not at `/NAME/`. The app of each spec is that app, so a spec needs no
+# `(setup (app ...))`, the start location is under the path of URL, and the app's key prefix in
+# its store is that path (`storagePrefix` of boink's boot: `/:` at the root). A `(page PATH)`
+# is URL + PATH, as above.
 app [main!] {
 	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.33.0/Fq5bDZLSFweKhmVmrg3pQQykCJmvqZsmijkN9fLwARv2.tar.zst",
@@ -65,15 +73,20 @@ browser_env! = |{}| Env.dict!().keep_if(|(name, _)| !(["DISPLAY", "WAYLAND_DISPL
 
 main! = |raw_args| {
 	args = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
-	(base_arg, files) = match args {
+	(base_arg, after_base) = match args {
 		["--base", url, .. as rest] => (Ok(url), rest)
 		_ => (Err(NoBase), args)
 	}
+	(at_base, files) = match after_base {
+		["--at-base", .. as rest] if base_arg.is_ok() => (Bool.True, rest)
+		_ => (Bool.False, after_base)
+	}
 	if files.is_empty() or files.any(|f| f.starts_with("--")) {
-		Stderr.line!("usage: web [--base URL] FILE.scm...") ?? {}
+		Stderr.line!("usage: web [--base URL [--at-base]] FILE.scm...") ?? {}
 		return Err(Exit(2))
 	}
 	base = (base_arg ?? (Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788")).drop_suffix("/")
+	served_at = if (at_base) AtBase(path_of(base)) else Named
 	driver_env = browser_env!({})
 	# The `ime` step's DevTools port (SPEC_CDP_PORT, scripts/spec-web.sh), and the clipboard
 	# that `(host clipboard ...)` writes and Ctrl+V reads (JF1).
@@ -114,7 +127,7 @@ main! = |raw_args| {
 		lines = match Path.read_bytes!(Path.unix(file)) {
 			Ok(bytes) =>
 				match Str.from_utf8(bytes) {
-					Ok(source) => run!(page, base, source, $k)
+					Ok(source) => run!(page, { base, served_at }, source, $k)
 					Err(_) => { ok: Bool.False, lines: ["error 1:1: ${file} is not UTF-8"], env: Bool.False }
 				}
 			Err(PathErr(e, _)) => { ok: Bool.False, lines: ["error 1:1: ${file}: ${IOErr.to_str(e)}"], env: Bool.False }
@@ -177,10 +190,20 @@ quiet_ms = 10000
 mount_ms : U64
 mount_ms = 30000
 
+## The path of the URL `url` after its host, without a slash at the end: "" for the root.
+path_of : Str -> Str
+path_of = |url| {
+	parts = url.split_on("/")
+	rest = Str.join_with(parts.drop_first(3), "/").drop_suffix("/")
+	if (rest.is_empty()) "" else "/${rest}"
+}
+
 ## Run one spec on a fresh page: its verdict lines, whether every step passed, and
 ## whether it changed the viewport or the media preferences (`env`). `k` numbers the
-## spec in this run (the init script of its store, `seed!`).
-run! = |page, base, source, k| {
+## spec in this run (the init script of its store, `seed!`). `served_at`: `Named`, each app at
+## `/NAME/` of the base URL (serve.mjs); `AtBase(PATH)`, the one app at the base URL, whose path
+## is PATH (`--at-base`).
+run! = |page, { base, served_at }, source, k| {
 	spec = match Step.parse(source) {
 		Ok(s) => s
 		Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"], env: Bool.False }
@@ -225,10 +248,8 @@ run! = |page, base, source, k| {
 	(url, start) = match served {
 		Ok(path) => ("${base}${path}", location)
 		Err(NoPage) =>
-			match app_of(spec.setup) {
-				Ok(name0) => {
-					# BOINK_PAGE_AS (NAME=SERVED ...): the build serves this app under another name.
-					name = served_name!(name0)
+			match app_page!(spec.setup, base, served_at) {
+				Ok(app_url) => {
 					# `(bare)`: the page without its stylesheets (serve.mjs's `bare`, BOINK_SPECS 6.11).
 					bare = if (spec.setup.contains(Bare)) "&bare" else ""
 					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
@@ -248,8 +269,10 @@ run! = |page, base, source, k| {
 					http = if (placed.any(|p| Step.stubbed(p.step))) "&http" else ""
 					# The tape steps need their hook in the page (platforms/web/www/test-tape.js).
 					tape = if (placed.any(|p| of_tape(p.step))) "&tape" else ""
-					hooks = "${resub}${template}${ports}${http}${tape}"
-					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
+					# The JS effect steps need their hook in the page (platforms/web/www/test-js.js).
+					effects = if (placed.any(|p| Step.js_step(p.step))) "&js=${percent(staged_json(Step.leading_js_answers(placed)))}" else ""
+					hooks = "${resub}${template}${ports}${http}${tape}${effects}"
+					("${app_url}?manual-time${bare}${hooks}", Ok(start_path(served_at, location ?? "/")))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
 			}
@@ -266,7 +289,7 @@ run! = |page, base, source, k| {
 		if stored.is_empty() and !placed.any(|p| of_store(p.step)) {
 			(Err(NoStore), url)
 		} else {
-			match seed!(page, url, stored, k) {
+			match seed!(page, url, served_at, stored, k) {
 				Ok(seeded) => (Ok(k), seeded)
 				Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
 			}
@@ -303,10 +326,12 @@ run! = |page, base, source, k| {
 			},
 	)
 	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
-	var $st = { forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files, close: "none", pressed: Bool.False }
+	var $st = { forward: 0.U64, env: Bool.False, base, served_at, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files, close: "none", pressed: Bool.False }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
+	# The leading `answer-js` steps: their answers are in the page's URL already.
+	var $staged = Step.leading_js_answers(placed).len()
 	# `expect-react`'s window (docs/BOINK_SPECS.md 17): the check host's counters before the
 	# last action step (the start first, the mount included); read only in a spec with a
 	# checkpoint, so no other spec's page does more than its steps.
@@ -324,7 +349,12 @@ run! = |page, base, source, k| {
 			# After an action, the clock takes the animations it started. A checkpoint's
 			# `react` lines follow its verdict line.
 			now_st = $st
+			preset = $staged > 0
+			if preset {
+				$staged = $staged - 1
+			}
 			(done, said) = match p.step {
+				AnswerJs(_) if preset => (Ok(now_st), [])
 				ExpectReact(cp) =>
 					match checkpoint!(page, $counted, cp) {
 						Ok((Ok({}), ls)) => (Ok(now_st), ls)
@@ -445,6 +475,26 @@ clock! = |page, call| {
 	}
 }
 
+## The URL of the app's page, with a slash at the end: the base URL itself with `--at-base`,
+## else `/NAME/` of it (`app_of`, `served_name!`).
+app_page! = |setup, base, served_at|
+	match served_at {
+		AtBase(_) => Ok("${base}/")
+		Named => {
+			# BOINK_PAGE_AS (NAME=SERVED ...): the build serves this app under another name.
+			name = served_name!(app_of(setup)?)
+			Ok("${base}/${name}/")
+		}
+	}
+
+## The location a spec starts at: `location` of the app, under the base URL's path with
+## `--at-base`.
+start_path = |served_at, location|
+	match served_at {
+		AtBase(path) => "${path}${location}"
+		Named => location
+	}
+
 ## The app's name on the dev server: NAME for `DIR/NAME.roc` and `DIR/NAME/app.roc`, the
 ## spec's app of the html vocabulary
 ## (the server serves `build/OPT/NAME.wasm` at `/NAME/`).
@@ -529,21 +579,25 @@ of_store = |step|
 ## and marks the session store, so a `reload` keeps what the app wrote. The scripts of
 ## earlier specs stay on the page, each held off by its own K. The result is the page's URL
 ## with the K.
-seed! = |page, url, items, k| {
+seed! = |page, url, served_at, items, k| {
 	n = k.to_str()
 	sets = items.map(|i| "${if (i.area == Local) "localStorage" else "sessionStorage"}.setItem(p + ${js_str(i.key)}, ${js_str(i.value)}); ")
-	source = "(() => { if (new URLSearchParams(location.search).get('spec-store') !== '${n}' || sessionStorage.getItem('spec-store') === '${n}') return; const p = ${prefix_js("location.href")}; localStorage.clear(); sessionStorage.clear(); ${Str.join_with(sets, "")}sessionStorage.setItem('spec-store', '${n}') })()"
+	source = "(() => { if (new URLSearchParams(location.search).get('spec-store') !== '${n}' || sessionStorage.getItem('spec-store') === '${n}') return; const p = ${prefix_js(served_at, "location.href")}; localStorage.clear(); sessionStorage.clear(); ${Str.join_with(sets, "")}sessionStorage.setItem('spec-store', '${n}') })()"
 	Missing.init_script!(page, source)?
 	Ok("${url}${if (url.contains("?")) "&" else "?"}spec-store=${n}")
 }
 
 ## The app's key prefix in its store, a JS expression of the page URL `url` (a JS expression):
 ## runtime.js `storagePrefix` for a page that mounts `./app.wasm`, as serve.mjs's pages do (the
-## path of the page's `app.wasm`, then ":"). The runner does not read the prefix from the
+## path of the page's `app.wasm`, then ":"); with `--at-base`, the base URL's path (`/` at the
+## root), then ":", as boink's boot gives it. The runner does not read the prefix from the
 ## page; a spec that seeds a value the app shows (stopwatch reload.scm, step 1) checks that
 ## the two agree.
-prefix_js : Str -> Str
-prefix_js = |url| "(new URL('app.wasm', ${url}).pathname + ':')"
+prefix_js = |served_at, url|
+	match served_at {
+		AtBase(path) => js_str("${if (path.is_empty()) "/" else path}:")
+		Named => "(new URL('app.wasm', ${url}).pathname + ':')"
+	}
 
 ## The page has the store of its spec (the init script ran), when the spec has one.
 seeded! = |page, store|
@@ -558,7 +612,7 @@ seeded! = |page, store|
 ## The value of `key` in the app's local store (under its key prefix): `Ok(v)`, or
 ## `Err(Missing)`.
 stored_value! = |page, st, key| {
-	got = page.evaluate!("(() => { const v = localStorage.getItem(${prefix_js(js_str(st.url))} + ${js_str(key)}); return v === null ? 'none' : 'some ' + v })()").map_err(Str.inspect)?
+	got = page.evaluate!("(() => { const v = localStorage.getItem(${prefix_js(st.served_at, js_str(st.url))} + ${js_str(key)}); return v === null ? 'none' : 'some ' + v })()").map_err(Str.inspect)?
 	if (got.starts_with("some ")) Ok(Ok(got.drop_prefix("some "))) else Ok(Err(Missing))
 }
 
@@ -715,7 +769,7 @@ step! = |page, st, s|
 		# Another tab's write, as the browser tells this page of it: the key changes in the local
 		# store and a `storage` event of that area follows (the page's own writes fire none).
 		StorageChanged({ key, value }) => {
-			full = "${prefix_js(js_str(st.url))} + ${js_str(key)}"
+			full = "${prefix_js(st.served_at, js_str(st.url))} + ${js_str(key)}"
 			set =
 				match value {
 					Ok(v) => "localStorage.setItem(${full}, ${js_str(v)})"
@@ -848,6 +902,34 @@ step! = |page, st, s|
 				Ok({ before: _, after }) => Err("${after} send(s) on ${Emit.quote(port)}")
 				Err(_) => Err(got)
 			}
+		}
+		# JS effects, through the page's hook (test-js.js), as the native runner's.
+		AnswerJs({ name, answer }) => {
+			(how, text) = answer_parts(answer)
+			_ = js_hook!(page, "answer(${js_str(name)}, '${how}', ${js_str(text)})")?
+			Ok(st)
+		}
+		EmitJs({ name, event }) => {
+			(how, text) = match event {
+				Value(json) => ("value", json)
+				End => ("end", "")
+				Fail(json) => ("fail", json)
+			}
+			why = js_hook!(page, "emit(${js_str(name)}, '${how}', ${js_str(text)})")?
+			if (why == "") Ok(st) else Err(why)
+		}
+		ExpectJsCall({ name, index, json }) => {
+			got = js_hook!(page, "call(${js_str(name)}, ${index.to_str()})")?
+			match got.split_first(" ") {
+				Ok({ before: "ok", after }) if Step.same_json(after, json) => Ok(st)
+				Ok({ before: "ok", after }) => Err("call ${index.to_str()} of ${Emit.quote(name)} has ${Emit.quote(after)}")
+				Ok({ before: _, after }) => Err("${after} call(s) of ${Emit.quote(name)}")
+				Err(_) => Err(got)
+			}
+		}
+		ExpectJsListening({ name, count }) => {
+			got = js_hook!(page, "listening(${js_str(name)}, ${count.to_str()})")?
+			if (got == count.to_str()) Ok(st) else Err("${got} stream(s) of ${Emit.quote(name)}")
 		}
 		# The task failures since the last task check: none, or exactly the one named.
 		ExpectNoTaskErrors => task_check!(page, st, Err(NoText))
@@ -1087,8 +1169,8 @@ step! = |page, st, s|
 			_ = page.evaluate!("(async () => { (await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats(true); return '' })()").map_err(Str.inspect)?
 			Ok(st)
 		}
-		Host({ words: ["expect", "service-stats", name, n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.False)
-		Host({ words: ["expect", "service-stats", name, "max", n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.True)
+		Host({ words: ["expect", "service-stats", name, n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes", "services"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.False)
+		Host({ words: ["expect", "service-stats", name, "max", n], .. }) => counted!(page, st, "service-stats", ["steps", "allocs", "bytes", "services"], name, |k| "(await import(new URL('jobs.js', performance.getEntriesByType('navigation')[0].name).href)).jobStats()[${js_str(service_fields.get(k) ?? "")}]", n, Bool.True)
 		Host({ words: ["expect", "locks", want], .. }) => {
 			got = page.evaluate!("navigator.locks.query().then((q) => q.held.map((l) => (l.name.includes(':') ? l.name.slice(l.name.lastIndexOf(':') + 1) : 'unprefixed ' + l.name)).join(','))").map_err(Str.inspect)?
 			if (got == want) Ok(st) else Err("held locks: ${Emit.quote(got)}")
@@ -1308,6 +1390,43 @@ to_hex = |bytes| {
 	Str.from_utf8($out) ?? ""
 }
 
+## Call the JS effect hook (platforms/web/www/test-js.js): `testJs.CALL`, as a string.
+js_hook! = |page, call| {
+	missing = "the page has no JS effect hook (serve.mjs gives it to a page URL with js)"
+	got = page.evaluate!("(async () => window.testJs ? String(await testJs.${call}) : '${missing}')()").map_err(Str.inspect)?
+	if (got == missing) Err(got) else Ok(got)
+}
+
+## How test-js.js names a staged answer, and its text.
+answer_parts : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] -> (Str, Str)
+answer_parts = |answer|
+	match answer {
+		Reply(json) => ("ok", json)
+		Fail(json) => ("fail", json)
+		Throw(message) => ("throw", message)
+		Hold => ("hold", "")
+		Handle => ("handle", "")
+	}
+
+## The staged answers as the JSON `[[name, how, text]]` that test-js.js reads from the URL.
+staged_json : List({ name : Str, answer : [Reply(Str), Fail(Str), Throw(Str), Hold, Handle] }) -> Str
+staged_json = |answers| {
+	rows = answers.map(
+		|a| {
+			(how, text) = answer_parts(a.answer)
+			"[${js_str(a.name)}, ${js_str(how)}, ${js_str(text)}]"
+		},
+	)
+	"[${Str.join_with(rows, ",")}]"
+}
+
+## Each byte of `s` as `%XX`, for a query value.
+percent : Str -> Str
+percent = |s| {
+	digit = |n| Str.from_utf8_lossy([if (n < 10) '0' + n else 'A' + n - 10])
+	Str.join_with(s.to_utf8().map(|b| "%${digit(b // 16)}${digit(b % 16)}"), "")
+}
+
 ## `expect frame-stats NAME [max] N`: counter NAME, in the order of `framestats.Name`, is N (or at most N).
 frames! = |page, st, name, n, at_most| {
 	names = ["turns", "vsync", "arrival", "lists", "reads", "dropped", "allocs", "bytes", "moved", "shared", "refreshes", "largest"]
@@ -1320,7 +1439,7 @@ copy_names = ["list_bytes", "list_copied", "raw_bytes", "raw_copied"]
 
 ## The fields of jobs.js `jobStats` for the names of `service-stats`.
 service_fields : List(Str)
-service_fields = ["counted", "allocs", "abytes"]
+service_fields = ["counted", "allocs", "abytes", "services"]
 
 ## Counter NAME of `names` (its index `k` gives the JavaScript expression `js(k)`, which may
 ## await) is N, or at most N.

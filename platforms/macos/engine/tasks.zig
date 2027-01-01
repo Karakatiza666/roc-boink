@@ -25,8 +25,10 @@
 //!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
 //!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
 //!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
-//!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
-//!   waits for the save panel the same way (`boink_host_save`, `boink_engine_save_done`).
+//!   77, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; on macOS and the
+//!   Linux test host the reads and digests of a file on disk (80, 81) and the copy of a
+//!   picked file (82) run on the IO pool (`svc_io.zig`). A save (82) waits for the save panel
+//!   the same way as HTTP (`boink_host_save`, `boink_engine_save_done`).
 //!   Kinds 78 and 79 (`io.exclusive!`, ST10) take and end a lock file under `flock`
 //!   (hostlib/locks.zig): the task tries every 10 ms on its scheduler, and its end ends its holds.
 //!   Every other kind answers status 0 at once.
@@ -36,7 +38,7 @@
 //! - **Time**: `boink_host_now` (ms since the Unix epoch; the fake clock in step runs).
 //!   The scheduler's clock is ns since the first start.
 //! - **Workers** (step M18, `workers.zig`): `Host.work!` hands a pure job to a worker
-//!   thread; kind 40 waits for its answer (a cancellation point), and a canceled or ended
+//!   thread; kind 240 waits for its answer (a cancellation point), and a canceled or ended
 //!   task cancels its jobs. Job timeouts are deadlines of `workers.zig` on this clock,
 //!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
 //! - **`core.Worker`** (kinds 140 to 142, hostlib/jobs): byte jobs on the job threads of
@@ -55,6 +57,18 @@
 //!   resources go at its end.
 //! - **Files, sounds, saves and text** (kinds 143 to 149, 153 to 156 and 159): `libboink_media`
 //!   (media.zig), loaded or linked as the GPU library, and the text engine of the system (text.zig).
+//! - **Web APIs** (design 0010 web-apis 3.1): kind 4 random bytes (the OS CSPRNG), 40 and 41
+//!   the clipboard through `boink_host_clipboard` (it answers at once, or later through
+//!   `boink_engine_clipboard_done`: then the task waits as for a save), the ranges of kind 81
+//!   (`ALG\tSTART\tLEN`) and of `boink-file`. Media kinds 160 to 179 (`svc_media.zig`) on macOS
+//!   and the Linux test host; iOS and Android answer status 3.
+//! - **System services** (design 0010): open and environment (45, 47; `svc_desktop.zig`),
+//!   reveal, preview and open of a file handle (183 to 185; `svc_desktop.zig`),
+//!   child processes (50 to 56; `svc_io.zig`), folders, remembered files and app files (190 to
+//!   198; `svc_folders.zig`), notifications (180 to 182, to the host through `svc_desktop.zig`,
+//!   which may answer later: `boink_engine_desktop_done`), TCP and TLS (210 to 213; `svc_tcp.zig`
+//!   on hostlib/net), and the other kinds 186 to 209 (`svc_desktop.zig`, `svc_region.zig`),
+//!   status 3 now; SQLite (220 to 226) is `svc_sqlite.zig`, on macOS and the Linux test host.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now).
@@ -78,6 +92,16 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const conn_ids = @import("conn_ids.zig");
+const call_kinds = @import("call_kinds.zig");
+const svc_desktop = @import("svc_desktop.zig");
+const svc_folders = @import("svc_folders.zig");
+const svc_region = @import("svc_region.zig");
+const svc_sqlite = @import("svc_sqlite.zig");
+const svc_tcp = @import("svc_tcp.zig");
+const svc_media = @import("svc_media.zig");
+const svc_io = @import("svc_io.zig");
+const spec_host = @import("spec_host.zig");
 const jobs = @import("jobs");
 /// The GPU kinds have a path where the root says so (`boink_gpu`): the Android and macOS
 /// libraries and their recording sinks, and iOS. Every other root answers status 3.
@@ -144,7 +168,7 @@ const Glue = struct {
     }
 };
 
-const Info = struct {
+pub const Info = struct {
     serial: u32,
     id: TaskId = 0,
     /// The block that owns it (a freed block cancels it).
@@ -161,7 +185,8 @@ const Info = struct {
     taped_sheet: []const u8 = "",
 };
 
-var sched: S = undefined;
+pub var sched: S = undefined;
+pub const Task = S.Task;
 var ON = false;
 var T0: i64 = 0;
 var live: std.ArrayList(*Info) = .empty;
@@ -185,7 +210,7 @@ fn oom() noreturn {
 
 var TRACE_BUF: std.ArrayList(u8) = .empty;
 
-fn note(comptime f: []const u8, args: anytype) void {
+pub fn note(comptime f: []const u8, args: anytype) void {
     if (!TRACE) return;
     TRACE_BUF.print(gpa, "  @{d} ", .{nowMs() - T0}) catch oom();
     TRACE_BUF.print(gpa, f ++ "\n", args) catch oom();
@@ -230,6 +255,7 @@ pub fn init() void {
     sched.on_end = &onEnd;
     sched.on_cancel = &onCancel;
     sched.run_defer = &runDefer;
+    if (svc_io.on) sched.release_conn = &releaseConn;
     A.on_free = &onFree;
     A.run_tasks = &run;
     workers.clock = &clockNs;
@@ -244,6 +270,9 @@ pub fn deinit() void {
     for (live.items) |i| cancelTask(i, "exit");
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    if (svc_io.on) svc_tcp.deinit();
+    svc_sqlite.deinit();
+    if (svc_io.on) svc_io.deinit();
     workers.deinit();
     jobs.deinit();
     media.stop();
@@ -272,6 +301,8 @@ pub fn deinit() void {
     if (socketCalls()) |s| s.reset();
     for (save_waits.items) |w| gpa.free(w.where);
     save_waits.deinit(gpa);
+    for (clip_waits.items) |w| gpa.free(w.text);
+    clip_waits.deinit(gpa);
     // A fresh start drops the picked files; the storage maps stay (a spec's `reload`).
     store.dropFiles();
     if (TRACE) simDeinit();
@@ -283,6 +314,7 @@ pub fn deinit() void {
     parked = .empty;
     http_waits = .empty;
     save_waits = .empty;
+    clip_waits = .empty;
     TRACE_BUF = .empty;
     TRACE_OUT = .empty;
     if (TRACE) {
@@ -325,7 +357,7 @@ fn infoOf(t: *S.Task) *Info {
     return @ptrCast(@alignCast(t.info.?));
 }
 
-fn current() ?*Info {
+pub fn current() ?*Info {
     const t = sched.current orelse return null;
     return if (t.info) |p| @ptrCast(@alignCast(p)) else null;
 }
@@ -342,6 +374,7 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     // Its worker jobs go with it (M18 and `core.Worker`: `on_cancel`).
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
+    svc_sqlite.release(t.id);
 }
 
 fn findKey(anchor: Handle, key: []const u8) ?usize {
@@ -380,12 +413,27 @@ fn onFree(bh: Handle) void {
     }
 }
 
+/// A scope ended (`sched.release_conn`): its database, TCP connection or media capture closes,
+/// its unfinished recording is dropped, or its child process is killed.
+fn releaseConn(t: *S.Task, conn: u64) void {
+    const held = conn_ids.split(conn);
+    switch (held.owner) {
+        .child => svc_io.release(t, held.id),
+        .database => svc_sqlite.close(held.id),
+        .tcp => svc_tcp.release(held.id),
+        .media => svc_media.release(held.id),
+    }
+}
+
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
     workers.askerGone(t.id);
     jobs.askerGone(t.id);
     if (socketCalls()) |s| s.end(t.id);
+    if (svc_io.on) svc_io.taskEnded(t.id);
+    if (svc_io.on) svc_tcp.taskEnded(t.id);
+    svc_sqlite.release(t.id);
     // Its `Task` GPU resources go (design 6.3).
     if (gpu_on) gpuEndScope(t.id);
     if (media.running()) |m| m.table.end_scope(m.svc, t.id);
@@ -598,12 +646,12 @@ pub fn leave() void {
     guard.leaveHost();
 }
 
-fn answer(status: u16, num: u64, text: []const u8) Answer {
+pub fn answer(status: u16, num: u64, text: []const u8) Answer {
     return .{ .status = status, .num = num, .text = if (text.len == 0) RocStr.empty() else RocStr.fromSlice(text, &engine.HOST), .body = Bytes.empty() };
 }
 
 /// An answer with bytes (copied into a Roc list).
-fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
+pub fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
     var a = answer(status, num, text);
     if (body.len > 0) a.body = Bytes.fromSlice(body, &engine.HOST);
     return a;
@@ -642,6 +690,10 @@ fn facts() Answer {
         if (has) w.print("\n{s} 1", .{name}) catch unreachable;
     }
     return answer(200, 0, w.buffered());
+}
+
+pub fn rocStr(s: []const u8) RocStr {
+    return RocStr.fromSlice(s, &engine.HOST);
 }
 
 /// True when the task making this call was canceled.
@@ -723,6 +775,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // Core `Http.open!` and its `Transfer` (F10, kinds 105 to 109): macOS and Android have no HTTP
         // transfers yet (0.0.5), so each answers a network error that says so (on or off a task).
         105...109 => return answer(3, 0, if (builtin.abi.isAndroid()) "HTTP transfers (Http.open!): not on Android yet" else "HTTP transfers (Http.open!): not on macOS yet"),
+        4 => return randomBytes(num),
         16 => return digest(text, body),
         70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
         // A canceled task writes nothing (status 2), as on the web.
@@ -754,7 +807,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         // Durable storage: UserDefaults persists itself, so it is always granted (`num` 1).
         77 => return answer(200, 1, ""),
-        80, 81, 84 => return fileCall(kind, num, text),
+        84 => return fileCall(kind, num, text),
         // The pointer (EV7): `Ctx.release_pointer!` (say kind 13) and `Ctx.unlock_pointer!` (14) as
         // call kinds 90 and 91, `text` the pointer id; the host sets its state, no wait.
         90 => {
@@ -820,7 +873,13 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         },
         else => {},
     }
-    const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+    const i = current() orelse {
+        if (call_kinds.runsInTask(kind)) guard.fatal("Host.call!: this kind runs in a task");
+        return answer(3, 0, not_here);
+    };
+    if (@hasDecl(@import("root"), "boink_test_entries")) {
+        if (stagedAnswer(i, kind, text)) |a| return a;
+    }
     switch (kind) {
         2 => {
             note("t{d} sleep {d}", .{ i.serial, num });
@@ -859,9 +918,12 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // An `Io.restrict` without `net` answers this one itself.
         19 => return answer(200, 0, ""),
         20, 23, 24 => return if (socketCalls()) |s| s.wait(i, kind, num, text) else answer(0, 0, not_here),
+        45, 47 => return svc_desktop.call(kind, num, text, body),
+        50...56 => return if (svc_io.on) svc_io.process(i, kind, num, text, body) else answer(3, 0, "processes: " ++ not_here ++ " yet"),
+        80, 81 => return fileCall(kind, num, text),
         78 => return lockTake(i, text),
         82 => return save(i, num, text, body),
-        40 => return workWait(i, num),
+        40, 41 => return clipboard(i, kind, text),
         140 => return jobSubmit(i, text, body),
         141 => return jobWait(i, num),
         142 => {
@@ -875,6 +937,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return jobWait(i, jobs.open(i.id, text, body));
         },
         151 => {
+            if (TRACE) spec_host.record("worker close");
             jobs.close(num);
             return answer(200, 0, "");
         },
@@ -883,6 +946,7 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             const id = jobs.askPort(i.id, num, body) orelse return answer(12, 0, "");
             return jobWait(i, id);
         },
+        240 => return workWait(i, num),
         // The kinds of core `GpuDevice`, `Gpu` and `Render` (hostlib/gpu/api.zig).
         120...138 => return if (gpu_on) gpuCall(i, kind, num, text, body) else answer(3, 0, not_here),
         143...146, 153, 154, 159 => return mediaCall(i, kind, num, text, body),
@@ -892,12 +956,45 @@ fn hostCall(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // `Controls.labels!`.
         157 => return if (key_labels.len > 0) answer(200, 0, key_labels) else answer(3, 0, not_here),
         158 => return facts(),
+        // Media (core `Media`, design 0010 web-apis 3.3): macOS and the Linux test host.
+        160...179 => return if (svc_media.on) svc_media.call(i, kind, num, text, body) else answer(3, 0, media_not_here),
+        // System services (design 0010): a file each, all status 3 until their step.
+        180...189 => return svc_desktop.call(kind, num, text, body),
+        190...199 => return svc_folders.call(kind, num, text, body),
+        200...209 => return svc_region.call(kind, num, text, body),
+        210...219 => return svc_tcp.call(i, kind, num, text, body),
+        220...226 => return svc_sqlite.call(i, kind, num, text, body),
+        // No standard input in an app: end of input (status 0, as on the web).
+        10 => return answer(0, 0, ""),
         else => {
-            // Files and storage: M11 and M13.
-            note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
-            return answer(0, 0, if (builtin.abi.isAndroid()) "not on the Android host yet" else "not on the macOS host yet");
+            // A kind with no service here answers 3 (`NotHere`), never 0.
+            note("t{d} kind {d}: not on this host", .{ i.serial, kind });
+            return answer(3, 0, not_here);
         },
     }
+}
+
+// A test run: a spec's `(host-answer "io KIND" ...)` answers the call, and the host records
+// `io KIND "TEXT"`. A held answer waits until the task is canceled.
+fn stagedAnswer(i: *Info, kind: u32, text: []const u8) ?Answer {
+    var buf: [16]u8 = undefined;
+    const name = std.fmt.bufPrint(&buf, "io {d}", .{kind}) catch unreachable;
+    const staged = spec_host.take(name) orelse return null;
+    const line = std.fmt.allocPrint(gpa, "{s} \"{s}\"", .{ name, text }) catch oom();
+    defer gpa.free(line);
+    spec_host.record(line);
+    if (!staged.hold) return answer(staged.status, 0, staged.text);
+    note("t{d} {s}: held", .{ i.serial, name });
+    while (sched.sleepFor(std.time.ns_per_hour)) {}
+    return waitStatus(false);
+}
+
+/// `$HOME/Library/Application Support/<$BOINK_APP_NAME or boink-app>` in `buf`; null without
+/// a home folder. The sandbox of macOS puts `HOME` in the app's container.
+pub fn appSupportDir(buf: []u8) ?[]const u8 {
+    const home = getenv("HOME") orelse return null;
+    const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
+    return std.fmt.bufPrint(buf, "{s}/Library/Application Support/{s}", .{ std.mem.span(home), app }) catch null;
 }
 
 // Kind 78 (`io.exclusive!` takes a lock, ST10): the file `<dir>/<name>.lock` under `flock`, tried
@@ -913,9 +1010,9 @@ fn lockTake(i: *Info, name: []const u8) Answer {
         return waitStatus(false);
     }
     var buf: [1024]u8 = undefined;
-    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (!builtin.os.tag.isDarwin()) null else if (getenv("HOME")) |h| blk: {
-        const app = if (getenv("BOINK_APP_NAME")) |n| std.mem.span(n) else "boink-app";
-        break :blk std.fmt.bufPrint(&buf, "{s}/Library/Application Support/{s}/boink-locks", .{ std.mem.span(h), app }) catch null;
+    const dir: ?[]const u8 = if (TRACE) null else if (getenv("BOINK_LOCK_DIR")) |d| std.mem.span(d) else if (!builtin.os.tag.isDarwin()) null else if (appSupportDir(&buf)) |app_dir| blk: {
+        const sub = std.fmt.bufPrint(buf[app_dir.len..], "/boink-locks", .{}) catch break :blk null;
+        break :blk buf[0 .. app_dir.len + sub.len];
     } else null;
     while (true) {
         switch (locks.tryTake(dir, i.serial, name)) {
@@ -979,10 +1076,11 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 //
 // Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
 // algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
-// (`num` the size; kind 81 has no bound), 6 unreadable (`text` why). The store reads on the main thread.
+// (`num` the size; kind 81 has no bound), 6 unreadable (`text` why).
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
+    if (f.folder and kind != 84) return answer(6, 0, "cannot read a folder");
     if (kind == 84) {
         const u = store.url(f);
         defer gpa.free(u);
@@ -996,8 +1094,20 @@ fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
         at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
         len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
     }
+    // A file on disk is read on the IO pool; a spec's file (bytes in memory) and the hosts
+    // without a pool read here, at once.
+    if (svc_io.on and f.bytes == null) {
+        const i = current() orelse {
+        if (call_kinds.runsInTask(kind)) guard.fatal("Host.call!: this kind runs in a task");
+        return answer(3, 0, not_here);
+    };
+        if (kind == 81) return svc_io.digest(i, f.path, text);
+        if (!ranged and f.size > Store.MAX_READ) return answer(8, f.size, "");
+        return svc_io.read(i, f.path, at, if (ranged) len else f.size);
+    }
     if (kind == 81) {
-        // Streamed in chunks: no size bound, never the whole file in memory (MC7).
+        // Streamed in chunks: no size bound, never the whole file in memory (MC7). `text` is
+        // `ALG`, or `ALG\tSTART\tLEN` for a part (`Store.DigestSpec`).
         var out: [64]u8 = undefined;
         const h = store.digestFile(f, text, Store.DIGEST_CHUNK, &out) catch |e| return switch (e) {
             error.UnknownAlg => answer(6, 0, "unknown digest"),
@@ -1034,13 +1144,16 @@ pub fn filesSim(on: bool) void {
 
 fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
     if (i.canceled) return answer(2, 0, "");
-    var path: []const u8 = "";
+    // Owned: the handle may go while the panel is open.
+    var path: []u8 = &.{};
+    defer gpa.free(path);
     var copy: []const u8 = body;
     var owned: ?[]u8 = null;
     defer if (owned) |o| gpa.free(o);
     if (num != 0) {
         const f = store.find(num) orelse return answer(4, 0, "");
-        path = f.path;
+        path = gpa.dupe(u8, f.path) catch oom();
+        if (TRACE and files_sim and svc_io.on and f.bytes == null) return saveDiskCopy(i, path, name);
         if (TRACE and files_sim) {
             owned = store.read(f, 0, f.size, true) catch return answer(6, 0, "cannot read the file");
             copy = owned.?;
@@ -1063,7 +1176,31 @@ fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
     const w = save_waits.swapRemove(n);
     defer gpa.free(w.where);
     if (!ok or !w.done) return answer(2, 0, "");
+    // macOS: the panel gave the place, and the copy of a picked file is made on the IO pool.
+    if (svc_io.on and w.status == 200 and path.len > 0) {
+        var copied = svc_io.copy(i, path, w.where);
+        if (copied.status == 200) {
+            copied.text.decref(&engine.HOST);
+            copied.text = rocStr(w.where);
+        }
+        return copied;
+    }
     return answer(w.status, 0, w.where);
+}
+
+/// A test run's save of a file on disk: the copy and its read run on the IO pool, and the
+/// bytes of the copy are recorded under `name`.
+fn saveDiskCopy(i: *Info, src: []const u8, name: []const u8) Answer {
+    const dest = std.fmt.allocPrint(gpa, "{s}.saved", .{src}) catch oom();
+    defer gpa.free(dest);
+    const copied = svc_io.copy(i, src, dest);
+    if (copied.status != 200) return copied;
+    var got = svc_io.readWhole(i, dest);
+    defer got.body.decref(&engine.HOST);
+    if (got.status != 200) return got;
+    note("t{d} save {s}", .{ i.serial, name });
+    store.record(name, got.body.items());
+    return answer(200, 0, name);
 }
 
 fn saveDoneMain(id: u32, status: u16, where: []const u8) void {
@@ -1088,10 +1225,114 @@ pub fn saveDone(id: u32, status: u16, where: []const u8) void {
     A.external("boink_engine_save_done", &doSaveDone, &a);
 }
 
-// ---------------------------------------------------------------- workers (kind 40, M18)
+// ---------------------------------------------------------------- web APIs (design 0010 web-apis 3.1)
+
+/// Kind 4 (`Io.random_bytes!`): `num` bytes of the OS CSPRNG; 6 for more than `MAX_RANDOM`.
+const MAX_RANDOM = 65536;
+
+// Darwin and bionic have `arc4random_buf`; glibc (the Linux test host) has `getrandom`.
+extern fn arc4random_buf(buf: [*]u8, n: usize) void;
+extern fn getrandom(buf: [*]u8, n: usize, flags: c_uint) isize;
+
+fn randomBytes(num: u64) Answer {
+    if (num > MAX_RANDOM) return answer(6, 0, "random bytes: at most 65536");
+    const out = gpa.alloc(u8, @intCast(num)) catch oom();
+    defer gpa.free(out);
+    if (builtin.os.tag.isDarwin() or builtin.abi.isAndroid()) {
+        arc4random_buf(out.ptr, out.len);
+    } else {
+        var got: usize = 0;
+        while (got < out.len) {
+            const r = getrandom(out.ptr + got, out.len - got, 0);
+            if (r < 0) return answer(6, 0, "random bytes: getrandom failed");
+            got += @intCast(r);
+        }
+    }
+    return answerBytes(200, 0, "", out);
+}
+
+/// The text of the media kinds 160 to 179 (core `Media`) where `svc_media.zig` is off.
+const media_not_here = if (builtin.abi.isAndroid() or @hasDecl(@import("root"), "boink_no_media")) "the microphone and camera: not on Android yet" else "the microphone and camera: not on iOS yet";
+
+// Kinds 40 (`Clipboard.text!`) and 41 (`Clipboard.set_text!`): the host's clipboard
+// (`boink_host_clipboard`, op 0 reads, 1 writes `text`). The host answers at once (200 and
+// the text, 7 empty, 5 denied, 3 not here with the reason), or with 0 and later through
+// `boink_engine_clipboard_done` (Android and iOS); then the task waits as a save does. A
+// canceled task reads nothing and writes nothing (status 2). A failed write is also a log line
+// (`Clipboard.copy!` drops its answer).
+
+/// The host: `id` names a later answer; a read sets `out` and `out_len` (valid until the next call).
+extern fn boink_host_clipboard(id: u32, op: u32, text: [*]const u8, text_len: usize, out: *?[*]const u8, out_len: *usize) u32;
+
+const ClipWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, text: []u8 = &.{} };
+var clip_waits: std.ArrayList(ClipWait) = .empty;
+var clip_serial: u32 = 0;
+
+/// A call of the host's clipboard and its answer.
+const ClipCall = struct { id: u32, op: u32, text: []const u8, out: ?[*]const u8 = null, out_len: usize = 0, status: u32 = 0 };
+fn clipCallOnMain(ctx: *anyopaque) void {
+    const c: *ClipCall = @ptrCast(@alignCast(ctx));
+    c.status = boink_host_clipboard(c.id, c.op, c.text.ptr, c.text.len, &c.out, &c.out_len);
+}
+
+fn clipboard(i: *Info, kind: u32, text: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    clip_serial += 1;
+    const id = clip_serial;
+    var request: ClipCall = .{ .id = id, .op = if (kind == 41) 1 else 0, .text = text };
+    // AppKit runs on the main stack, not the task's fiber.
+    sched.callOnMain(&clipCallOnMain, &request);
+    if (request.status != 0) return clipAnswer(i, kind, @intCast(@min(request.status, std.math.maxInt(u16))), if (request.out) |p| p[0..request.out_len] else "");
+    // The host answers in a later turn, so the wait is in place before its answer.
+    const seq = sched.beginWait() orelse return answer(2, 0, "");
+    clip_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    const ok = sched.endWait();
+    const n = for (clip_waits.items, 0..) |w, k| {
+        if (w.id == id) break k;
+    } else guard.fatal("clipboard: a wait without its entry");
+    const w = clip_waits.swapRemove(n);
+    defer gpa.free(w.text);
+    if (!ok or !w.done) return answer(2, 0, "");
+    return clipAnswer(i, kind, w.status, w.text);
+}
+
+fn clipAnswer(i: *Info, kind: u32, status: u16, text: []const u8) Answer {
+    note("t{d} clipboard {s} {d}", .{ i.serial, if (kind == 41) "write" else "read", status });
+    if (kind == 41 and status != 200) {
+        var buf: [256]u8 = undefined;
+        engine.log(std.fmt.bufPrint(&buf, "clipboard: the write failed (status {d}) {s}", .{ status, text[0..@min(text.len, 160)] }) catch "clipboard: the write failed");
+    }
+    // A write answers no text but a reason.
+    return answer(status, 0, if (kind == 41 and status == 200) "" else text);
+}
+
+fn clipDoneMain(id: u32, status: u16, text: []const u8) void {
+    for (clip_waits.items) |*w| if (w.id == id and !w.done) {
+        w.done = true;
+        w.status = status;
+        w.text = gpa.dupe(u8, text) catch oom();
+        sched.wakeIf(w.task, w.seq);
+        return;
+    };
+}
+
+const ClipArgs = struct { id: u32, status: u16, text: []const u8 };
+fn doClipDone(ctx: *anyopaque) void {
+    const a: *ClipArgs = @ptrCast(@alignCast(ctx));
+    clipDoneMain(a.id, a.status, a.text);
+}
+
+/// `boink_engine_clipboard_done`: an entry of the main thread, then the tasks run. An answer
+/// for a task that was canceled, or a second answer, is dropped.
+pub fn clipboardDone(id: u32, status: u16, text: []const u8) void {
+    var a = ClipArgs{ .id = id, .status = status, .text = text };
+    A.external("boink_engine_clipboard_done", &doClipDone, &a);
+}
+
+// ---------------------------------------------------------------- workers (kind 240, M18)
 //
 // `Worker.submit!` hands a pure job to `workers.zig` (`Host.work!`), which runs it on a
-// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 40, num the
+// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 240, num the
 // job's id): status 3 done (then `Host.work_take!`), 2 canceled, 7 timed out, 11 lost (the
 // text says why), 12 refused. The wait is a cancellation point: a canceled asker cancels its
 // jobs (`onCancel`), and so does an asker that ends (`onEnd`).
@@ -1141,8 +1382,19 @@ fn workNote(msg: []const u8) void {
 fn doWorkDone(_: *anyopaque) void {
     workers.deliver();
     jobs.deliver();
+    if (svc_io.on) svc_io.deliver();
     deliverLibraries();
     if (after_work) |f| f();
+}
+
+/// `await-work` of a test run, for the IO pool: 1 a completion waits, 0 no wait, 2 timed out.
+pub fn ioWaitReply(ms: u64) u32 {
+    return if (svc_io.on) svc_io.waitReply(ms) else 0;
+}
+
+/// A setup file of a spec written to disk (`host-answer "file-on-disk"`): its path in `buf`.
+pub fn diskFile(buf: []u8, name: []const u8, bytes: []const u8) ?[]const u8 {
+    return if (svc_io.on) svc_io.diskFile(buf, name, bytes) else null;
 }
 
 /// Called at the end of `boink_engine_work_done` (the arrival turn of `frame_loop.zig`).
@@ -1152,7 +1404,7 @@ pub var tell_game: ?*const fn (text: []const u8) void = null;
 
 // ---------------------------------------------------------------- core.Worker (kinds 140 to 142)
 //
-// `core.Worker` jobs are bytes (hostlib/jobs): 140 submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL`,
+// `core.Worker` jobs are bytes (hostlib/jobs): 140 submits (`text` `NAME\tTIMEOUT_MS\tON_CANCEL\t...`,
 // `body` the input; `num` the id), 141 waits (200 and the output; 2 canceled, 7 timed out, 11
 // lost with why), 142 cancels. The wait is a cancellation point; the asker's cancel or end
 // cancels its jobs (`onCancel`, `onEnd`).
@@ -1225,7 +1477,7 @@ extern fn clock_gettime(id: c_int, ts: *GpuTimespec) c_int;
 const GpuTimespec = extern struct { sec: i64, nsec: i64 };
 
 /// The text of status 3 for the GPU range.
-const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
+pub const not_here = if (builtin.abi.isAndroid()) "not on android" else if (builtin.os.tag == .ios) "not on ios" else "not on macos";
 
 /// The loaded table of `libboink_gpu.dylib` (macOS); null until a load succeeds.
 var gpu_loaded: ?*const gpu_api.Api = null;
@@ -1670,17 +1922,26 @@ fn firstLine(req: []const u8) []const u8 {
 }
 
 fn http(i: *Info, timeout_ms: u64, req0: []const u8, body: []const u8) Answer {
-    // `boink-file\tID` (core `Http.file_body`): Swift gets the picked file's path in its place
-    // and uploads the file from disk.
+    // `boink-file\tID` (core `Http.file_body`), or `ID\tSTART\tLEN` (`Http.file_part_body`):
+    // the host gets the picked file's path in its place, and for a part the line
+    // `boink-file-range\tSTART\tLEN` after it, and uploads the file (or the part) from disk.
     var req = req0;
     var with_path: []u8 = &.{};
     defer gpa.free(with_path);
     if (std.mem.indexOf(u8, req0, "\nboink-file\t")) |at| {
         const v = at + "\nboink-file\t".len;
         const end = std.mem.indexOfScalarPos(u8, req0, v, '\n') orelse req0.len;
-        const id = std.fmt.parseInt(u64, req0[v..end], 10) catch 0;
+        var it = std.mem.splitScalar(u8, req0[v..end], '\t');
+        const id = std.fmt.parseInt(u64, it.next().?, 10) catch 0;
         const f = store.find(id) orelse return answer(0, 0, "files: no such file");
-        with_path = std.mem.concat(gpa, u8, &.{ req0[0..v], f.path, req0[end..] }) catch oom();
+        var range_buf: [64]u8 = undefined;
+        var range_line: []const u8 = "";
+        if (it.next()) |first_text| {
+            const first = std.fmt.parseInt(u64, first_text, 10) catch return answer(0, 0, "files: a part needs START and LEN");
+            const len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch return answer(0, 0, "files: a part needs START and LEN");
+            range_line = std.fmt.bufPrint(&range_buf, "\nboink-file-range\t{d}\t{d}", .{ first, len }) catch unreachable;
+        }
+        with_path = std.mem.concat(gpa, u8, &.{ req0[0..v], f.path, range_line, req0[end..] }) catch oom();
         req = with_path;
     }
     const seq = sched.beginWait() orelse return answer(2, 0, "");

@@ -1,0 +1,7 @@
+test "Words: the count of a text, from one call of JS"
+ok 1 answer-js "Words.count" ok "{\"words\":3,\"chars\":15}"
+ok 2 fill css "#words-field" "hello big world"
+ok 3 click css "#count"
+ok 4 expect-js-call "Words.count" 1 "\"hello big world\""
+ok 5 expect-text css "#counts" "3 words, 15 characters"
+passed 5 of 5

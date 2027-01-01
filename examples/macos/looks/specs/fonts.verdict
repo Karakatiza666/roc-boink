@@ -1,0 +1,14 @@
+test "Looks: fonts and tints"
+ok 1 expect-attr css "#clock" "design" "rounded"
+ok 2 expect-attr css "#quote" "face" "packaged:NotoSans-Regular"
+ok 3 expect-attr css "#field" "design" "serif"
+ok 4 expect-attr css "#go" "face" "system"
+ok 5 expect-attr css "#go" "design" "monospaced"
+ok 6 expect-attr css "#go" "tint" "green"
+ok 7 expect-attr css "#guide" "tint" "purple"
+ok 8 expect-attr css "#level" "tint" "red"
+ok 9 expect-attr css "#lift" "tint" "teal"
+ok 10 check label "Lift the card"
+ok 11 expect-attr css "#go" "tint" "orange"
+ok 12 expect-law
+passed 12 of 12

@@ -26,11 +26,13 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
-#              (an APP with no examples/macos folder: tests/spec/APP.roc and tests/spec/specs/NAME.scm,
-#              the hidden-item specs that the web, Blitz and native runners share)
+#              (an APP with no examples/macos folder: the app of app_src in scripts/macos.sh and
+#              tests/spec/specs/NAME.scm, the specs that the other runners share)
 #   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP>.steps,
 #              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
 #   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
+#   menus APP  (apps job) the standard menu bar on the test host: tests/macos/menus-<APP>.steps,
+#              its dump of titles, keys and enabled items against menus-<NAME>.out (scripts/macos.sh menus)
 #   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
 #   ax-mutant APP  (apps job) the host that names a control and not its cell: the tree and the app's
@@ -71,7 +73,8 @@
 #              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The job also
 #              runs the Stopwatch's UserDefaults across two launches, App Transport
 #              Security of http_fetch, a quarantine flag on About.app (spctl, open). So list stopwatch,
-#              http_fetch and about for those. Results are in the job summary; the build, the launch
+#              http_fetch and about for those. `release about` also runs `boink bundle` (bundle-cli): About.app, and
+#              VoiceMemo.app of the Build.roc of voice_memo (the microphone usage text, the entitlements). Results are in the job summary; the build, the launch
 #              smoke, the UserDefaults check and the quarantine check gate (an app not listed is missing), the rest warns.
 #              sync also runs the checks of ST9 (another process's write of UserDefaults) and ST10 (flock files);
 #              any list with a release line runs the deep link check (RT13, Nav.app with a URL scheme, built by the check); both warn
@@ -115,6 +118,7 @@
 #   macrepro   RB1: on one runner, the release host and the platform bundle built twice at ONE path (build
 #              A saved, the copy removed, a fresh copy, cold Zig caches): same path => same bytes; the bundles and a path scan
 #              compared (scripts/macos-repro.py); red on a difference or a path hit; logs in log-macrepro (1 day)
+#   boink-test  `boink test --host=macos` on a new macOS project, on the Swift test host
 # The full list; at most 3 Mac runners at once (the waves of the workflow).
 engine
 check
@@ -129,6 +133,13 @@ app about
 app search
 app loads_box
 app fade
+app menus
+app panes
+app stopwatch
+app windows
+app status_item
+app split_third
+app window_stray
 spec contacts search-select
 spec contacts scroll
 spec bulk bulk
@@ -169,6 +180,8 @@ spec worker_limits spin
 spec stopwatch initial
 spec stopwatch start-stop-reset
 spec stopwatch reload
+spec stopwatch hide
+spec stopwatch status
 spec host_calls host_calls
 spec file_inspector inspect
 spec effects effects
@@ -196,12 +209,86 @@ spec sync exclusive-waiter
 spec sync query
 spec sync query-debounce
 spec nav history
+spec menus context
+spec menus keys
+spec menus menus
+spec nav leave
+spec nav quit-free
+spec windows close
+spec windows quit
+spec windows several
+spec windows quit-windows
+spec windows dialog
+spec windows sheet
+spec windows popover
+spec windows quit-sheet
+spec windows window
+spec announce announce
+spec controls caret
+spec controls combo
+spec controls disclosure
+spec controls editable
+spec controls ime
+spec controls link
+spec controls meter
+spec controls pickers
+spec controls radio
+spec controls search_field
+spec controls secure
+spec controls stepper
+spec controls switch
+spec controls tabs
+spec controls tokens
+spec copy_board copy_board
+spec file_inspector disk
+spec file_inspector preview
+spec grants grants
+spec invoice invoice
+spec line_chat line_chat
+spec looks flow
+spec looks fonts
+spec looks form_grid
+spec looks looks
+spec looks scroll
+spec names kinds
+spec notes_db notes_db
+spec paste_board board
+spec paste_board reopen
+spec photo_folder folder
+spec processes processes
+spec region region
+spec reminders reminders
+spec table outline
+spec table paged
+spec table reorder
+spec table select
+spec table sort
+spec table tiles
+spec visualizer level
+spec voice_memo voice_memo
+spec workers quit_finish
+spec host_steps host_steps
+spec not_here_macos not_here
+spec wake_tpl when_wake
+spec worker_memory worker_memory
+spec worker_stream worker_stream
+spec worker worker
+spec worker worker_stop
+spec service service
+spec service_fork service_fork
+spec service_fork service_fork_one
+spec loads_l3 loads
+spec target_macos_await_delay await_delay
+spec target_macos_gpu gpu_unsupported
 timings
 edit todos
 edit-mutant todos
+menus counter
+menus menus
 ax all
 ax-mutant names
 window todos
+windows windows
 tab todos
 tab gallery
 tab-mutant todos
@@ -227,7 +314,11 @@ safari
 release-bundle
 release-bundle-upload
 keysprobe
+boink-test
+stubprobe
 gpu
 media
 game dots
 game cove
+boinktool
+macrepro

@@ -2,14 +2,23 @@
 import core.Ctx
 
 # The system appearance: `media` tells `dark` or `light` once at mount, then on each change.
-Model : { scheme : Str, changes : I64 }
+# The accessibility settings (MV-SV20) are told the same way, with their CSS keywords.
+Model : { scheme : Str, changes : I64, motion : Str, contrast : Str, transparency : Str, inverted : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { scheme: "light", changes: 0 }
+init! = |_args, _ctx| { scheme: "light", changes: 0, motion: "no-preference", contrast: "no-preference", transparency: "no-preference", inverted: "none" }
 </script>
 
 <vstack spacing={12} padding={All(20)} align={Center}>
 	<boink:media feature="prefers-color-scheme" on={|e| scheme = e; changes = changes + 1} />
+	<boink:media feature="prefers-reduced-motion" on={|e| motion = e} />
+	<boink:media feature="prefers-contrast" on={|e| contrast = e} />
+	<boink:media feature="prefers-reduced-transparency" on={|e| transparency = e} />
+	<boink:media feature="inverted-colors" on={|e| inverted = e} />
 	<text text-style={LargeTitle}>appearance: {scheme}</text>
 	<text text-style={Caption1}>{changes} reports</text>
+	<text text-style={Caption1}>motion: {motion}</text>
+	<text text-style={Caption1}>contrast: {contrast}</text>
+	<text text-style={Caption1}>transparency: {transparency}</text>
+	<text text-style={Caption1}>inverted: {inverted}</text>
 </vstack>

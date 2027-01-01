@@ -1,0 +1,8 @@
+<script lang="roc">
+Model : { level : I64 }
+</script>
+
+<!-- `bind:group` is on `<radio>` and `<checkbox>` alone. -->
+<vstack>
+	<slider min={0} max={100} bind:group={level} />
+</vstack>

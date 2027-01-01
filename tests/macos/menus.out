@@ -1,0 +1,111 @@
+> start
+= TEMPLATE 3 PROTO 44 ATTRDEF 18 HANDLER 10 SLOT 3 CLONE 5 TEXT 9 ATTR 10 | views 29 calls 21 blocks 5
+> dump
+(window
+  (vstack :padding "16 16 16 16"
+    (menu-bar
+      (menu :slot "file"
+        (menu-item :keys "cmd+n" "New Note")
+        (divider)
+        (menu-item :keys "shift+cmd+delete" :enabled "true" "Delete All"))
+      (menu :title "Note"
+        (menu-item :keys "cmd+p" :checked "false" :enabled "true" "Pinned")
+        (menu-item :keys "cmd+k" "Clear Log")
+        (menu :title "Sort By"
+          (menu-item :checked "true" "Date")
+          (menu-item :checked "false" "Title"))))
+    (shortcut :keys "cmd+k")
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
+      (row
+        (text "Groceries")
+        (context-menu
+          (menu-item "Delete")))
+      (row
+        (text "Ideas")
+        (context-menu
+          (menu-item "Delete"))))
+    (menu-button :title "Add Layer" :icon "symbol:plus"
+      (menu-item "Ring")
+      (menu-item "Wave"))
+    (text "2" " notes, by " "Date" "")
+    (text "Layers: " "")
+    (text "Log: " "none")))
+> menu "File" "New Note"
+= CLONE 1 TEXT 2 | views 4 calls 5 blocks 6
+> press "cmd+p"
+= TEXT 1 ATTR 1 | views 0 calls 2 blocks 6
+> menu "Note" "Sort By" "Title"
+= TEXT 1 ATTR 2 | views 0 calls 3 blocks 6
+> press "cmd+k"
+= TEXT 1 | views 0 calls 1 blocks 6
+> dump
+(window
+  (vstack :padding "16 16 16 16"
+    (menu-bar
+      (menu :slot "file"
+        (menu-item :keys "cmd+n" "New Note")
+        (divider)
+        (menu-item :keys "shift+cmd+delete" :enabled "true" "Delete All"))
+      (menu :title "Note"
+        (menu-item :keys "cmd+p" :checked "true" :enabled "true" "Pinned")
+        (menu-item :keys "cmd+k" "Clear Log")
+        (menu :title "Sort By"
+          (menu-item :checked "false" "Date")
+          (menu-item :checked "true" "Title"))))
+    (shortcut :keys "cmd+k")
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
+      (row
+        (text "Groceries")
+        (context-menu
+          (menu-item "Delete")))
+      (row
+        (text "Ideas")
+        (context-menu
+          (menu-item "Delete")))
+      (row
+        (text "Untitled")
+        (context-menu
+          (menu-item "Delete"))))
+    (menu-button :title "Add Layer" :icon "symbol:plus"
+      (menu-item "Ring")
+      (menu-item "Wave"))
+    (text "3" " notes, by " "Title" ", pinned")
+    (text "Layers: " "")
+    (text "Log: " "shortcut")))
+> context-menu text "Ideas" "Delete"
+= TEXT 1 REMOVE 1 | views 0 calls 6 blocks 5
+> menu-button menu-button "Add Layer" "Ring"
+= TEXT 1 | views 0 calls 1 blocks 5
+> dump
+(window
+  (vstack :padding "16 16 16 16"
+    (menu-bar
+      (menu :slot "file"
+        (menu-item :keys "cmd+n" "New Note")
+        (divider)
+        (menu-item :keys "shift+cmd+delete" :enabled "true" "Delete All"))
+      (menu :title "Note"
+        (menu-item :keys "cmd+p" :checked "true" :enabled "true" "Pinned")
+        (menu-item :keys "cmd+k" "Clear Log")
+        (menu :title "Sort By"
+          (menu-item :checked "false" "Date")
+          (menu-item :checked "true" "Title"))))
+    (shortcut :keys "cmd+k")
+    (shortcut :keys "cmd+j shift+cmd+l" :no-repeat "")
+    (list :opening-height "160"
+      (row
+        (text "Groceries")
+        (context-menu
+          (menu-item "Delete")))
+      (row
+        (text "Untitled")
+        (context-menu
+          (menu-item "Delete"))))
+    (menu-button :title "Add Layer" :icon "symbol:plus"
+      (menu-item "Ring")
+      (menu-item "Wave"))
+    (text "2" " notes, by " "Title" ", pinned")
+    (text "Layers: " "Ring")
+    (text "Log: " "shortcut")))

@@ -1,0 +1,7 @@
+── ● REFUSED ATTRIBUTE ── Size.boink:7:12
+
+7 | 	<form-row width={Fill}><text>a</text></form-row>
+    	          ^
+
+`<form-row width>`: a form row has no view. Put `width` on a cell, a child of the row.
+
