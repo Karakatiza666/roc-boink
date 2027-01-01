@@ -1019,6 +1019,7 @@ const win = struct {
     extern "kernel32" fn AcquireSRWLockExclusive(l: *?*anyopaque) callconv(.winapi) void;
     extern "kernel32" fn ReleaseSRWLockExclusive(l: *?*anyopaque) callconv(.winapi) void;
     extern "kernel32" fn SleepConditionVariableSRW(cv: *?*anyopaque, l: *?*anyopaque, ms: u32, flags: u32) callconv(.winapi) i32;
+    extern "kernel32" fn Sleep(ms: u32) callconv(.winapi) void;
     extern "kernel32" fn WakeAllConditionVariable(cv: *?*anyopaque) callconv(.winapi) void;
     extern "kernel32" fn QueryPerformanceCounter(n: *i64) callconv(.winapi) i32;
     extern "kernel32" fn QueryPerformanceFrequency(f: *i64) callconv(.winapi) i32;
@@ -1119,8 +1120,8 @@ pub const Cond = if (windows) struct {
 ///
 /// On wgpu-core 30 (the pin v30.0.0-rb.1) acquire and present hold no device lock of wgpu-core
 /// across the platform call, so P takes neither lock there: G encodes and submits frame f + 1
-/// while P waits for an image or presents frame f (frame-pipelining.md step 7). G's waits for the
-/// GPU go in slices (`waitPoll`), so a present does not wait for a whole fence wait of G. A host
+/// while P waits for an image or presents frame f (frame-pipelining.md step 7). G waits for a read
+/// with `waitMap`, so a present does not wait for a whole fence wait of G. A host
 /// with P gives G no native surface (DVUI: `no_screen`), so G never configures while P presents.
 ///
 /// G only tries the locks at the start of a round (a job, a poll and the parked jobs) and defers
@@ -1211,42 +1212,33 @@ pub const DeviceLock = struct {
     }
 };
 
-/// One thread at a time polls a device. Remove this lock when wgpu-core has gfx-rs/wgpu#9958
-/// (https://github.com/gfx-rs/wgpu/pull/9958): version 30 panics when a timed wait of one thread ends
-/// while another thread polls. Only the present thread of a window with no display waits for the GPU
-/// beside G, so with a display nobody waits for this lock. It is held for one slice of `waitPoll`. The
-/// callbacks of wgpu run under it and only set fields: they must not poll. A submit cleans up too, with
-/// no lock: its own work is then in the queue, which is so not empty.
-var poll_lock: Lock = .{};
+// wgpu-core 30 stops the app after a wait with a time limit that runs out while another thread polls or
+// submits (https://github.com/gfx-rs/wgpu/pull/9958, not in 30). So no wait here has a limit: the wait is
+// a full one (`waitPoll`), or the thread asks and sleeps (`waitMap`).
 
-fn devicePoll(device: c.WGPUDevice, wait: bool, idx: ?*const c.WGPUSubmissionIndex, timeout_ns: u64) c.WGPUNativePollStatus {
-    poll_lock.lock();
-    defer poll_lock.unlock();
-    return lib.wgpuDevicePoll(device, @intFromBool(wait), idx, timeout_ns);
-}
-
-/// Polls each device of the instance too.
-fn processEvents(instance: c.WGPUInstance) void {
-    poll_lock.lock();
-    defer poll_lock.unlock();
-    lib.wgpuInstanceProcessEvents(instance);
-}
-
-/// A wait for the GPU in slices of `poll_slice_ns` (wgpu-native 30 `timeout_ns`). The fence wait of
-/// a blocking `wgpuDevicePoll` holds the snatch lock of the device (read), and a present of P takes
-/// it (write) for a short time: between two slices the lock is free, so a present never waits for
-/// a whole GPU wait of another thread. `idx`: wait for that submission (null: all work). Gives up
-/// after `max_poll_slices` slices; the caller checks its callbacks.
+/// A full wait for submission `idx` (null: all work). It holds the snatch lock of the device (read), and
+/// a present of P takes it (write). So only a thread that no present waits for calls this: P, or G of a
+/// host with no P.
 pub fn waitPoll(device: c.WGPUDevice, idx: ?*const c.WGPUSubmissionIndex) void {
-    var n: u32 = 0;
-    while (n < max_poll_slices) : (n += 1) {
-        if (devicePoll(device, true, idx, poll_slice_ns) != c.WGPUNativePollStatus_Timeout) return;
+    _ = lib.wgpuDevicePoll(device, 1, idx, 0);
+}
+
+/// Wait until the callback of a map has set `done`, 10 s at most. The device is free between two polls,
+/// so a present does not wait for the GPU work of another thread.
+pub fn waitMap(device: c.WGPUDevice, done: *const std.atomic.Value(bool)) void {
+    const began = monoNs();
+    while (true) {
+        _ = lib.wgpuDevicePoll(device, 0, null, 0);
+        if (done.load(.acquire) or monoNs() - began > 10 * std.time.ns_per_s) return;
+        sleepUs(100);
     }
 }
 
-/// A test makes it shorter.
-pub var poll_slice_ns: u64 = std.time.ns_per_ms;
-const max_poll_slices = 10_000;
+fn sleepUs(us: u32) void {
+    if (windows) return win.Sleep(@max(1, us / 1000));
+    const t: std.c.timespec = .{ .sec = 0, .nsec = @as(isize, us) * std.time.ns_per_us };
+    _ = std.c.nanosleep(&t, null);
+}
 
 // ------------------------------------------------------------------ the GPU thread
 
@@ -2007,8 +1999,8 @@ const Gpu = struct {
         g.makes.deinit(g.s.gpa);
         // A map that is pending calls back into `slabs`: wait for it.
         for (&g.slabs) |*sl| if (sl.used and !sl.done.load(.acquire) and g.device != null) {
-            _ = devicePoll(g.device, true, null, 0);
-            processEvents(g.instance);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
         };
         g.dropSlabs();
         g.dropChunks(true);
@@ -2373,7 +2365,7 @@ const Gpu = struct {
         info2.userdata1 = &dreq;
         _ = lib.wgpuAdapterRequestDevice(g.adapter, &ddesc, info2);
         var n: usize = 0;
-        while (!dreq.done and n < 1000) : (n += 1) processEvents(g.instance);
+        while (!dreq.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
         if (dreq.device == null) {
             g.failWhat(.device, g.adapter_text[0..g.adapter_len]);
             const why = lastLine(dreq.msg[0..dreq.len]);
@@ -2565,7 +2557,7 @@ const Gpu = struct {
         info.userdata1 = req;
         _ = lib.wgpuInstanceRequestAdapter(g.instance, opts, info);
         var n: usize = 0;
-        while (!req.done and n < 1000) : (n += 1) processEvents(g.instance);
+        while (!req.done and n < 1000) : (n += 1) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
     // ---------------------------------------------------------------- errors
@@ -2829,7 +2821,7 @@ const Gpu = struct {
         g.s.lock.unlock();
         g.s.note(.g, .g_wait_poll, 0, 0);
         const cmd = lib.wgpuCommandEncoderFinish(enc, null);
-        const idx = lib.wgpuQueueSubmitForIndex(g.queue, 1, &cmd);
+        lib.wgpuQueueSubmit(g.queue, 1, &cmd);
         lib.wgpuCommandBufferRelease(cmd);
         var r: MapReq = .{};
         var info = std.mem.zeroes(c.WGPUBufferMapCallbackInfo);
@@ -2837,12 +2829,7 @@ const Gpu = struct {
         info.callback = onMap;
         info.userdata1 = &r;
         _ = lib.wgpuBufferMapAsync(tmp, c.WGPUMapMode_Read, 0, @intCast(size), info);
-        waitPoll(g.device, &idx);
-        var n: usize = 0;
-        while (!r.done.load(.acquire) and n < 1000) : (n += 1) {
-            processEvents(g.instance);
-            waitPoll(g.device, null);
-        }
+        waitMap(g.device, &r.done);
         if (!r.ok.load(.acquire)) return null;
         defer lib.wgpuBufferUnmap(tmp);
         const ptr: [*]const u8 = @ptrCast(lib.wgpuBufferGetConstMappedRange(tmp, 0, @intCast(size)) orelse return null);
@@ -3359,12 +3346,12 @@ const Gpu = struct {
         var pending = false;
         for (&g.chunks) |*ch| pending = pending or ch.pending;
         if (wait and pending and g.device != null) {
-            _ = devicePoll(g.device, true, null, 0);
-            processEvents(g.instance);
+            _ = lib.wgpuDevicePoll(g.device, 1, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
         }
         for (&g.chunks) |*ch| dropChunk(ch);
         // A map that the destroy aborted calls back now, while `chunks` is there.
-        if (wait and pending and g.instance != null) processEvents(g.instance);
+        if (wait and pending and g.instance != null) lib.wgpuInstanceProcessEvents(g.instance);
     }
 
     fn freeChunk(g: *Gpu, len: u64) ?*Chunk {
@@ -3386,8 +3373,8 @@ const Gpu = struct {
         for (&g.chunks) |*ch| pending = pending or ch.pending;
         if (pending) {
             // Maps of finished submissions come back with no wait.
-            _ = devicePoll(g.device, false, null, 0);
-            processEvents(g.instance);
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
             g.settleChunks();
             if (g.freeChunk(len)) |ch| return ch;
         }
@@ -3818,8 +3805,8 @@ const Gpu = struct {
     /// oldest first.
     fn poll(g: *Gpu) void {
         if (g.inflight.items.len > 0 and g.device != null) {
-            _ = devicePoll(g.device, false, null, 0);
-            processEvents(g.instance);
+            _ = lib.wgpuDevicePoll(g.device, 0, null, 0);
+            lib.wgpuInstanceProcessEvents(g.instance);
         }
         g.settleChunks();
         if (g.isLost() and !g.lost_done) g.lose();

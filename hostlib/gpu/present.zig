@@ -1500,17 +1500,10 @@ pub const Present = struct {
         }
     }
 
-    /// Wait for the maps of the reads (screenshots and tests: P waits for the GPU), with no lock:
-    /// the polls wait in slices (`gpu.waitPoll`), so a destroy of G does not wait for a whole
-    /// fence wait of P.
+    /// Wait for the maps of the reads (screenshots and tests: P waits for the GPU), with no lock. A
+    /// destroy of G does not wait for it (`gpu.waitMap`).
     fn waitReads(device: c.WGPUDevice, pending: []Pending) void {
-        var n: usize = 0;
-        while (n < 1000) : (n += 1) {
-            var all = true;
-            for (pending) |*x| all = all and x.done.load(.acquire);
-            if (all) break;
-            gpu.waitPoll(device, null);
-        }
+        for (pending) |*x| gpu.waitMap(device, &x.done);
     }
 
     /// Copy the mapped reads out as RGBA rows (with the scope lock).

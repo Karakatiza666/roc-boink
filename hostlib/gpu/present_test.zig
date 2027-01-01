@@ -689,8 +689,9 @@ test "present: an offscreen window has one frame on the GPU, as a display" {
 }
 
 test "present: threads that wait for the GPU at the same time do not stop the app" {
-    // wgpu-core 30 panics when a timed wait ends, another thread cleans the finished submissions, and the
-    // first one then finds an empty queue with its old fence value (gfx-rs/wgpu#9958).
+    // wgpu-core 30 panics when a wait with a time limit ends, another thread cleans the finished
+    // submissions, and the first one then finds an empty queue with its old fence value
+    // (gfx-rs/wgpu#9958). With a limit of 1 ns in `waitPoll` this test fails in some seconds.
     const side = 64;
     var f = try Fix.init(2) orelse return error.SkipZigTest;
     defer f.deinit();
@@ -701,18 +702,18 @@ test "present: threads that wait for the GPU at the same time do not stop the ap
         .{ .pos = .{ 0, side }, .col = .{ 1, 1, 1, 9 }, .uv = .{ 0, 1 } },
     };
     const quads: [8][6]u16 = @splat(.{ 0, 1, 2, 0, 2, 3 });
-    // Short slices, so that nearly each wait ends before the GPU is done.
-    const slice = gpu.poll_slice_ns;
-    gpu.poll_slice_ns = 1;
-    defer gpu.poll_slice_ns = slice;
     var stop: std.atomic.Value(bool) = .init(false);
     const Waiter = struct {
         fn run(device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
             while (!end.load(.acquire)) gpu.waitPoll(device, null);
         }
+        fn ask(device: gpu.c.WGPUDevice, end: *std.atomic.Value(bool)) void {
+            gpu.waitMap(device, end);
+        }
     };
     var threads: [3]std.Thread = undefined;
-    for (&threads) |*t| t.* = try std.Thread.spawn(.{}, Waiter.run, .{ f.p.dev.device, &stop });
+    for (threads[0..2]) |*t| t.* = try std.Thread.spawn(.{}, Waiter.run, .{ f.p.dev.device, &stop });
+    threads[2] = try std.Thread.spawn(.{}, Waiter.ask, .{ f.p.dev.device, &stop });
     defer {
         stop.store(true, .release);
         for (threads) |t| t.join();

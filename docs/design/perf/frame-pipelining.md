@@ -159,10 +159,10 @@ is simpler and needs no new state on G.
 | P: ops, buffer writes, encode, submit | `ScopeLock` | `ScopeLock` (none if scopes are per thread) |
 | P: acquire, present | `SurfaceLock` (G rounds wait) | none |
 | P: configure (resize, Outdated, Lost) | `SurfaceLock` and `ScopeLock` | `SurfaceLock` and `ScopeLock` (configure waits for idle; a submit of G in that wait is fatal, step 0 (c)) |
-| P: screenshot read map polls (`waitReads`) | `SurfaceLock` (a poll takes the fence lock) | none; polls wait in slices of 1 ms (`gpu.waitPoll`) |
+| P: screenshot read map polls (`waitReads`) | `SurfaceLock` (a poll takes the fence lock) | none; polls that do not wait, with sleeps of 0.1 ms (`gpu.waitMap`) |
 | G: a round with a frame list (no scope after W1) | `SurfaceLock` try, defer when taken | `SurfaceLock` try (taken only during a configure of P) |
 | G: a round with a scoped kind (create, pipeline, task list, surface size) | both | both |
-| G: a blocking poll (kind 130 with a screen texture, the `screen` read-back) | in the round | in slices of 1 ms (`gpu.waitPoll`), so a present of P never waits for a whole fence wait |
+| G: a blocking poll (kind 130 with a screen texture, the `screen` read-back) | in the round | the read-back: as P (`gpu.waitMap`), so a present of P never waits for a whole fence wait. Kind 130 with a screen texture is for hosts with no P |
 | P: window add or remove, `nativeSurface` | both | both |
 
 `tryG` stays a try: G never blocks on P. `lockP` waits on the lock's condition variable, signaled by
@@ -296,7 +296,7 @@ Step 7 as built (branch perf-w10s7, pin v30.0.0-rb.1):
 | Present | No device lock (`wgpuSurfacePresent`, `fakePresent`). The gate opens at the submit, before the present, so G can run a list that writes a canvas of the record while P presents it. |
 | Configure, window add and remove, teardown | Both locks (`surfaceHold`), as before. `tryG` still takes the surface lock in every round, so no G submit lands in the idle wait of a configure. |
 | Reads (`Read` steps) | Map under the scope lock (`mapReads`), wait with no lock (`waitReads`), copy and unmap under the scope lock (`finishReads`). |
-| Waits for the GPU | `gpu.waitPoll`: `wgpuDevicePoll` with `timeout_ns` 1 ms in a loop, up to 10000 slices. Used by P's reads and by G's blocking polls in kind 130 (screen texture) and the `screen` read-back (`readBack`). The fence wait holds the snatch lock (read) and a present takes it (write): between slices the present gets it. The polls at the end of G (`deinit`) stay unbounded (P is gone). |
+| Waits for the GPU | No wait has a time limit: wgpu-core 30 panics when one runs out while another thread polls or submits (gfx-rs/wgpu#9958). Reads of P and the `screen` read-back of G: `gpu.waitMap`, polls that do not wait, with sleeps of 0.1 ms, 10 s at most. A full wait holds the snatch lock (read) and a present takes it (write), so only P (the last frame of an offscreen window) and a host with no P use one (`gpu.waitPoll`). The polls at the end of G (`deinit`) are full ones too (P is gone). |
 | G's own surfaces | A host with P gives G no native surface (DVUI has `no_screen`). So G never configures or presents while P presents. A host that does must keep G's configure out of P's present. |
 | Error scopes | Unchanged: one stack per device (step 0 (b)). Acquire and present report no error to the error sink (wgpu-native makes their errors fatal or a status), so they need no scope lock. |
 | Latency | `Present.Options.latency`: 1 (default) or 2, limited to 1..2 at start, read by `configure` (`desiredMaximumFrameLatency`). The DVUI host sets it from `Dvui.latency` of the main window (Q2). |
