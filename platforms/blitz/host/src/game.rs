@@ -1869,12 +1869,12 @@ impl List {
 /// Spec host only (`host gpu-hold`): while held, the lists that ended are not told to their
 /// tasks, as on a GPU that has not finished them.
 #[cfg(feature = "spec")]
-static HELD: Mutex<Option<Vec<(EndCell, Instant, bool)>>> = Mutex::new(None);
+static ENDS_HELD: Mutex<Option<Vec<(EndCell, Instant, bool)>>> = Mutex::new(None);
 
 /// `host gpu-hold` (true) and `host gpu-release`: the release tells the held lists, in order.
 #[cfg(feature = "spec")]
 pub(crate) fn hold(on: bool) {
-    let mut held = lock(&HELD);
+    let mut held = lock(&ENDS_HELD);
     if on {
         held.get_or_insert_with(Vec::new);
     } else {
@@ -1885,7 +1885,7 @@ pub(crate) fn hold(on: bool) {
 /// The list of `cell`, submitted at `sent`, has ended.
 fn finish(cell: &EndCell, sent: Instant, ok: bool) {
     #[cfg(feature = "spec")]
-    if let Some(held) = lock(&HELD).as_mut() {
+    if let Some(held) = lock(&ENDS_HELD).as_mut() {
         held.push((cell.clone(), sent, ok));
         return;
     }
