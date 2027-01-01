@@ -37,7 +37,7 @@ muts = [
     ("kit: a failed large level is tried without a pause", K, "ok_or(60) * 1000", "ok_or(60)"),
     ("text: the size of a picture is at another place", T, "width: word(16), height: word(20)", "width: word(20), height: word(16)"),
     ("sound: the step before", S, "tick: Game.tick(game)", "tick: Game.tick(game) + 1"),
-    ("kit: a game that is not ready runs", K, "_ => Kit.idle(k, i)", "_ => Kit.show(spec, Kit.step(spec, k, i), i)"),
+    ("kit: a game that is not ready runs", K, "Err(MissingField) => Kit.idle(k, i)", "Err(MissingField) => Kit.show(spec, Kit.step(spec, k, i), i)"),
     ("kit: an arrival turn draws", K, "(Ready, Arrival(_)) => Kit.quiet(Kit.step(spec, k, i))", "(Ready, Arrival(_)) => Kit.show(spec, Kit.step(spec, k, i), i)"),
     ("kit: a report is not told", K, "if (k.told != Nothing or ", "if ("),
     ("kit: a problem is told again", K, "told: if (i.reports.is_empty()) Nothing else View", "told: View"),
