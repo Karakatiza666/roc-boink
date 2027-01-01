@@ -2002,6 +2002,8 @@ pub const Gen = struct {
     src: []const u8,
     /// The text and the scripts before the load pass.
     user_src: []const u8 = "",
+    /// A script of the file is indented: `src` has it at column 0 (`parse.outdent`).
+    outdented: bool = false,
     user_scripts: []const parse.Script = &.{},
     opts: Options,
     diag: *Diag,
@@ -2332,7 +2334,7 @@ pub const Gen = struct {
     /// The file a reader edits: the plugin's source, else the template.
     /// LD5: the text that the user wrote, `g.src` without the tail of the load pass.
     fn userSrc(g: *const Gen) []const u8 {
-        return if (g.diag.tail.items.len > 0) g.diag.src else g.src;
+        return g.diag.src;
     }
 
     fn sourceName(g: *const Gen) []const u8 {
@@ -10466,9 +10468,9 @@ pub const Gen = struct {
 
     const Col0 = union(enum) { def: []const u8, annotation: []const u8, other, body };
 
-    /// What the line of a script that starts at `p` is, by its column 0. `body`: a part of the
+    /// What the line of a script that starts at `p` is, by its first characters. `body`: a part of the
     /// text before it (an indented line, `else`, `}`, `.concat(...)`, `Str.concat(...)`).
-    fn col0(src: []const u8, p: usize, end: usize) Col0 {
+    pub fn col0(src: []const u8, p: usize, end: usize) Col0 {
         const line = src[p .. std.mem.indexOfScalarPos(u8, src[0..end], p, '\n') orelse end];
         if (line.len == 0 or !(std.ascii.isAlphabetic(line[0]) or line[0] == '_')) return .body;
         var q: usize = 0;
@@ -16915,15 +16917,31 @@ pub const Gen = struct {
         return null;
     }
 
+    /// The script text `from..end`, without the white space that `parse.outdent` put at the end
+    /// of a line: in a multi-line string it would be text.
+    fn copyLines(g: *Gen, b: *Buf, from: u32, end: u32) !void {
+        var p = from;
+        if (g.outdented) while (p < end) {
+            const nl: u32 = @intCast(std.mem.indexOfScalarPos(u8, g.src[0..end], p + 1, '\n') orelse end);
+            var e = nl;
+            while (e > p and (g.src[e - 1] == ' ' or g.src[e - 1] == '\t')) e -= 1;
+            // The user's own white space stays.
+            while (e < nl and g.diag.src[g.diag.origin(e)] != '\n') e += 1;
+            try b.copy(g.a, g.src, p, e, true);
+            p = nl;
+        };
+        try b.copy(g.a, g.src, p, end, true);
+    }
+
     fn emitCopy(g: *Gen, o: *Out, span: parse.Span, indent: usize) !void {
         var b: Buf = .{};
         var p = span.start;
         if (g.opts.file_prefix.len > 0) while (importPath(g.src[0..span.end], p)) |at| {
-            try b.copy(g.a, g.src, p, at, true);
+            try g.copyLines(&b, p, at);
             try b.s(g.a, g.opts.file_prefix);
             p = at;
         };
-        try b.copy(g.a, g.src, p, span.end, true);
+        try g.copyLines(&b, p, span.end);
         try o.lines(g.a, indent, b);
     }
 
@@ -19427,9 +19445,12 @@ fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Ou
     if (given.comps) |cs| opts.comps = try cs.at(a, if (cs.from.len > 0) cs.from else given.module, src0);
     var ps: parse.Parser = .{ .src = src0, .gpa = a, .diag = diag, .schema = opts.schema };
     var file = try ps.parseFile();
+    // From here on, each script starts at column 0.
+    var text = src0;
+    for (file.scripts) |s| text = try parse.outdent(a, text, s.body);
     // NEAR NAME reads the user's text: the load pass moves the scripts.
     const user_scripts = try a.dupe(parse.Script, file.scripts);
-    const loaded = try lowerLoads(a, src0, &file, opts, diag);
+    const loaded = try lowerLoads(a, text, &file, opts, diag);
     // Before the components of `.js` files, which get their attributes as one record.
     const named = if (opts.npm) |files| try pkgfilem.lower(.{ .a = a, .diag = diag, .src = loaded.src, .file = &file, .files = files, .schema = opts.schema }) else loaded.src;
     const src = if (opts.js) |files| try jsfilem.lower(.{ .a = a, .diag = diag, .src = named, .file = &file, .files = files, .schema = opts.schema }) else named;
@@ -19439,7 +19460,7 @@ fn compileFile(a: Allocator, src0: []const u8, given: Options, diag: *Diag) E!Ou
     try checkScriptUrls(opts.schema, a, src, file.nodes, diag);
     try checkRefusedAttrs(opts.schema, src, file.nodes, diag);
     try checkValueEvents(opts.schema, a, src, file.nodes, diag);
-    var g: Gen = .{ .a = a, .src = src, .user_src = src0, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows, .script_imports = try importsm.scanTemplate(a, src0) };
+    var g: Gen = .{ .a = a, .src = src, .user_src = text, .outdented = text.ptr != src0.ptr, .user_scripts = user_scripts, .opts = opts, .diag = diag, .load_rows = loaded.rows, .script_imports = try importsm.scanTemplate(a, src0) };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
     for (file.scripts, 0..) |s, k| {
@@ -19882,7 +19903,8 @@ fn publicTypeHeads(a: Allocator, src: []const u8, copy: parse.Span) ![]const []c
     return out.items;
 }
 
-pub fn splitDefs(a: Allocator, src: []const u8, copy: parse.Span) ![]ScriptDef {
+pub fn splitDefs(a: Allocator, user_src: []const u8, copy: parse.Span) ![]ScriptDef {
+    const src = try parse.outdent(a, user_src, copy);
     var out: std.ArrayList(ScriptDef) = .empty;
     const end: usize = copy.end;
     var p: usize = copy.start;
@@ -19988,6 +20010,80 @@ test "PU1: the script text splits into definitions (SCRIPT_MODULE_DESIGN 4.1)" {
     try std.testing.expectEqual(@as(u32, @intCast(src.len)), defs[defs.len - 1].end);
     // The head of an annotated value is its annotation line.
     try std.testing.expect(std.mem.startsWith(u8, src[defs[2].head..], "start : "));
+}
+
+test "an indented script: the same module as at column 0, and a map to the columns of the source" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const flat =
+        \\<script lang="roc">
+        \\import core.Ctx
+        \\import core.Loaded
+        \\
+        \\# The state.
+        \\Model : {
+        \\  n : U64,
+        \\  users : Loaded(U64, Str, Str),
+        \\}
+        \\
+        \\get! = |_id, _io| Ok("a")
+        \\user = users.at(n).from(get!)
+        \\
+        \\text =
+        \\  \\two spaces  
+        \\  \\end
+        \\
+        \\init! : Str, Ctx(Model) => Model
+        \\init! = |_flags, _ctx| { n: twice(1), users: Loaded.empty }
+        \\</script>
+        \\<script public lang="roc">
+        \\Tone := [Light, Dark].{
+        \\  is_eq : _
+        \\}
+        \\twice : U64 -> U64
+        \\twice = |x|
+        \\  x * 2
+        \\</script>
+        \\<main>{#await user}{:then u}<p>{u}{text}</p>{:catch _}{/await}<button onclick={|_| n = twice(n)}>x</button></main>
+    ;
+    var d: Diag = .{ .gpa = a, .file = "P.boink", .src = flat };
+    const want = try compile(a, flat, .{ .file = "P.boink", .module = "P" }, &d);
+    for ([_][]const u8{ "\t", "    " }) |indent| {
+        var src: std.ArrayList(u8) = .empty;
+        var indented: std.ArrayList(bool) = .empty;
+        var in_script = false;
+        var lines = std.mem.splitScalar(u8, flat, '\n');
+        while (lines.next()) |l| {
+            if (std.mem.startsWith(u8, l, "</script")) in_script = false;
+            const deeper = in_script and l.len > 0;
+            try indented.append(a, deeper);
+            try src.print(a, "{s}{s}\n", .{ if (deeper) indent else "", l });
+            if (std.mem.startsWith(u8, l, "<script")) in_script = true;
+        }
+        var di: Diag = .{ .gpa = a, .file = "P.boink", .src = src.items };
+        const got = try compile(a, src.items, .{ .file = "P.boink", .module = "P" }, &di);
+        // Line 2 has the hash of the source.
+        const cut = std.mem.indexOf(u8, want.roc, "\nimport ").?;
+        try std.testing.expectEqualStrings(want.roc[cut..], got.roc[std.mem.indexOf(u8, got.roc, "\nimport ").?..]);
+        try std.testing.expectEqualStrings(d.out.items, di.out.items);
+        var map: std.ArrayList(u8) = .empty;
+        var rows = std.mem.splitScalar(u8, want.map, '\n');
+        while (rows.next()) |row| {
+            if (map.items.len > 0) try map.append(a, '\n');
+            var parts: [5][]const u8 = undefined;
+            var it = std.mem.splitScalar(u8, row, ' ');
+            for (&parts) |*x| x.* = it.next() orelse "";
+            const line = std.fmt.parseInt(usize, parts[2], 10) catch 0;
+            if (row.len == 0 or !std.ascii.isDigit(row[0]) or !indented.items[line - 1]) {
+                try map.appendSlice(a, row);
+                continue;
+            }
+            const col = try std.fmt.parseInt(usize, parts[3], 10);
+            try map.print(a, "{s} {s} {d} {d} {s}", .{ parts[0], parts[1], line, col + indent.len, parts[4] });
+        }
+        try std.testing.expectEqualStrings(map.items, got.map);
+    }
 }
 
 test "PU1: a known name of the `<script>` moves into the type block, by role (SCRIPT_MODULE_DESIGN 3.2, 4.1)" {
@@ -21417,6 +21513,18 @@ test "bind and hole entries (16): the table by tag, the decode, the hole value, 
     try std.testing.expectError(error.Reported, compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4));
     try std.testing.expectEqualStrings("CLASS", d4.items.items[0].title);
     try std.testing.expectEqualStrings("`class:on` needs an expression in braces: `class:name={cond}`.", d4.items.items[0].body);
+}
+
+test "class: names of Tailwind: variants, `/` and brackets, each a whole string in the module" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Tailwind reads the classes of `class:` directives from the module (docs/RECIPES.md).
+    const src = "<script lang=\"roc\">\nModel : { on : Bool }\n</script>\n<main><p class:md:hover:bg-sky-500/10={on} class:w-[calc(100%/3)]={on}>x</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "\"md:hover:bg-sky-500/10\"", "\"w-[calc(100%/3)]\"" }) |class|
+        try std.testing.expect(std.mem.indexOf(u8, out.roc, class) != null);
 }
 
 test "bind:group (16.9): the general fields `when`, `prop`, `attr`, `refuse`; `{attr}` static or a hole, mapped" {

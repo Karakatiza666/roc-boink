@@ -1,0 +1,1 @@
+<h1 id="post">Post {params.id.to_str()}</h1>

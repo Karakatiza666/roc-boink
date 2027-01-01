@@ -139,18 +139,38 @@ pub fn addDev(a: std.mem.Allocator, src: []const u8, dev: []const u8, gen: bool,
     return o.toOwnedSlice(a);
 }
 
-/// A hash of the type definitions of a module (top-level lines that start with an
-/// upper-case letter, with their indented lines): `Model` and the types it names.
-/// The same hash, the same codec verdict, so roc is not asked twice.
-pub fn typesHash(h: *std.hash.Wyhash, src: []const u8) void {
-    var in_type = false;
+/// The routed web app (`Model : Routes.Model`, core `Router`): `text`, a copy with the lines
+/// of `addDev`, with a `load` that keeps the route of the browser's address. A kept page
+/// state stays only for the same route, as at a navigation.
+pub fn keepAddress(a: std.mem.Allocator, text: []const u8) ![]u8 {
+    // `text` ends with `body`: its `_fresh` gets a use, so it loses the `_`.
+    const underscore = text.len - comptime (body.len - std.mem.indexOf(u8, body, "_fresh").?);
+    const end = text.len - " }\n".len;
+    return std.mem.concat(a, u8, &.{ text[0..underscore], text[underscore + 1 .. end], at_address });
+}
+// The type of `boink_at` is written: with none, roc does not know the type to parse.
+const at_address = ".map_ok(|m| boink_at(m, fresh)) }\n" ++
+    "boink_at : Model, Model -> Model\n" ++
+    "boink_at = |m, fresh| { ..m, nav: fresh.nav, route: fresh.route, page: if (m.route == fresh.route) m.page else fresh.page }\n";
+
+/// A hash of the type declarations of a module (a line that starts with an upper-case
+/// letter and has a `:`, with the lines below it that are indented more or close it) and
+/// of its imports: `Model` and the types it names. The same hash for all files that roc
+/// reads, the same codec verdict, so roc is not asked twice.
+pub fn typesHash(h: anytype, src: []const u8) void {
+    var declared_at: ?usize = null; // the indent of the declaration being read
     var lines = std.mem.splitScalar(u8, src, '\n');
     while (lines.next()) |l| {
-        if (l.len > 0 and !std.ascii.isWhitespace(l[0])) in_type = std.ascii.isUpper(l[0]);
-        if (in_type) {
-            h.update(l);
-            h.update("\n");
+        const t = std.mem.trim(u8, l, " \t\r");
+        if (t.len == 0 or t[0] == '#') continue;
+        const indent = std.mem.indexOfNone(u8, l, " \t").?;
+        const inside = if (declared_at) |d| indent > d or (indent == d and std.mem.indexOfScalar(u8, "]})", t[0]) != null) else false;
+        if (!inside) {
+            declared_at = if (std.ascii.isUpper(t[0]) and std.mem.indexOfScalar(u8, t, ':') != null) indent else null;
+            if (declared_at == null and !std.mem.startsWith(u8, t, "import ")) continue;
         }
+        h.update(t);
+        h.update("\n");
     }
 }
 
@@ -159,7 +179,7 @@ const dash = "\u{2500}";
 pub const Verdict = union(enum) {
     /// No error in the added lines.
     none,
-    /// Errors in the added lines only: the reason (a type name, or roc's title).
+    /// Errors in the added lines only: why the model has no codec, for the terminal and the page.
     only: []const u8,
     /// Errors in the added lines and in the app.
     mixed,
@@ -176,6 +196,7 @@ pub fn verdict(a: std.mem.Allocator, report: []const u8, cwd: []const u8, app_ab
     var cur_keep = false;
     var lines = std.mem.splitScalar(u8, report, '\n');
     var want_type = false;
+    var method: []const u8 = "";
     while (lines.next()) |raw| {
         const line = std.mem.trimEnd(u8, raw, " \r");
         if (std.mem.startsWith(u8, line, dash ++ dash ++ " ")) {
@@ -209,16 +230,23 @@ pub fn verdict(a: std.mem.Allocator, report: []const u8, cwd: []const u8, app_ab
             if (t.len > 0) reason = t;
             continue;
         }
-        if (std.mem.indexOf(u8, line, "which does not have a method named") != null) want_type = true;
+        const named = "which does not have a method named ";
+        if (std.mem.indexOf(u8, line, named)) |at| {
+            const rest = line[at + named.len ..];
+            method = rest[0 .. std.mem.indexOfScalar(u8, rest, ',') orelse rest.len];
+            want_type = true;
+        }
     }
     if (in_keep == 0) return .none;
     if (other > 0) return .mixed;
-    return .{ .only = reason orelse title orelse "an error" };
+    const why = reason orelse title orelse "an error";
+    const tail = if (method.len == 0) "`" else try std.mem.concat(a, u8, &.{ "` (it has no `", method, "`)" });
+    return .{ .only = try std.mem.concat(a, u8, &.{ "no JSON codec for `", why, tail }) };
 }
 
 /// The one terminal line for a model with no codec (printed once per type text).
-pub fn noCodecLine(a: std.mem.Allocator, why: []const u8) ![]u8 {
-    return std.fmt.allocPrint(a, "boink dev: the model is not kept over a build: no JSON codec for `{s}`. Fix: `encoder_for : _` in its type, `to_str_try`, or a `keep` of the app\n", .{why});
+pub fn noCodecLine(a: std.mem.Allocator, reason: []const u8) ![]u8 {
+    return std.mem.concat(a, u8, &.{ "boink dev: the model is not kept over a build: ", reason, ". Fix: `encoder_for : _` and `parser_for : _` in the type, or a `keep` of the app\n" });
 }
 
 fn lineAt(text: []const u8, n: u32) []const u8 {
@@ -273,6 +301,14 @@ test "defines finds a top-level name only" {
     try std.testing.expect(!defines("keeper = 1\n  keep = 2\n", "keep"));
 }
 
+test "keepAddress: the load of the generated lines takes the address of the fresh model" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const got = try keepAddress(arena.allocator(), "x = 1\n" ++ body);
+    try std.testing.expect(std.mem.startsWith(u8, got, "x = 1\nkeep = { save: "));
+    try std.testing.expect(std.mem.indexOf(u8, got, "load: |text, fresh| Json.parse(text).map_err(Str.inspect).map_ok(|m| boink_at(m, fresh)) }\nboink_at : Model, Model -> Model\n") != null);
+}
+
 test "verdict: errors in the added lines name the type" {
     const a = std.testing.allocator;
     var arena = std.heap.ArenaAllocator.init(a);
@@ -289,8 +325,26 @@ test "verdict: errors in the added lines name the type" {
         \\── 1 error and 0 warnings ────── x/.boink/j/j.roc
     ;
     const v = try verdict(arena.allocator(), r, "/w", "/w/x/.boink/j/j.roc", 172);
-    try std.testing.expectEqualStrings("Random.Seed", v.only);
+    try std.testing.expectEqualStrings("no JSON codec for `Random.Seed` (it has no `encoder_for`)", v.only);
     try std.testing.expect(try verdict(arena.allocator(), r, "/w", "/w/x/.boink/j/j.roc", 174) == .none);
     const r2 = r ++ "\n── ✗ type mismatch ────── x/.boink/j/j.roc:12:1\n";
     try std.testing.expect(try verdict(arena.allocator(), r2, "/w", "/w/x/.boink/j/j.roc", 172) == .mixed);
+}
+
+test "typesHash: all of a type declaration, at any indent; not a value or a comment" {
+    const hash = struct {
+        fn f(src: []const u8) u64 {
+            var h = std.hash.Wyhash.init(0);
+            typesHash(&h, src);
+            return h.final();
+        }
+    }.f;
+    // The methods after a tag list over lines, and a type in an indented module.
+    for ([_][2][]const u8{
+        .{ "T := [\n\tA,\n].{\n\tis_eq : _\n}\n", "T := [\n\tA,\n].{\n\tis_eq : _\n\tparser_for : _\n}\n" },
+        .{ "M :: [].{\n\tT := [A].{\n\t}\n}\n", "M :: [].{\n\tT := [A].{\n\t\tparser_for : _\n\t}\n}\n" },
+        .{ "Model : {\n\tn : I64,\n}\n", "Model : {\n\tn : U64,\n}\n" },
+        .{ "import a.T\n", "import b.T\n" },
+    }) |x| try std.testing.expect(hash(x[0]) != hash(x[1]));
+    try std.testing.expectEqual(hash("T : U64\n# one\nf = |x| x\n"), hash("T : U64\n# two\nf = |x| x + 1\n"));
 }

@@ -67,7 +67,7 @@ A template has at most two script blocks. They differ in one thing: what other f
 | `<script lang="roc">` | Imports, types, constants, functions, loads | See only the names that boink knows (below) |
 | `<script public lang="roc">` | Definitions and types of your own that another file uses | See all of them, as `Card.empty` and `Card.Counted` |
 
-Most templates need only the `<script>`.
+Most templates need only the `<script>`. You can indent its body, with the same tabs or spaces before each definition.
 
 ### The names that boink knows
 
@@ -3232,6 +3232,18 @@ The port is 8788 unless you give `--port=N`.
 | Change a file in `www/` | The page loads again. No build runs |
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |
+
+The model is saved as JSON. Each type in it needs an `encoder_for` and a `parser_for` method. Records, tag unions, lists and numbers have them. A nominal type of yours declares both:
+
+```roc
+Theme := [Light, System, Dark].{
+	is_eq : _
+	encoder_for : _
+	parser_for : _
+}
+```
+
+With a type that has none, the app starts fresh after each build. boink names the type once, in the terminal and on the page. In a routed app, the page is the one of the browser's address, also when the kept model was on another page.
 
 An app with `.export` in `Build.roc` differs: [Static export](#boink-dev).
 

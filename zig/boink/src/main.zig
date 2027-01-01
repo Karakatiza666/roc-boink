@@ -1214,6 +1214,8 @@ const KeepPlan = struct {
     dev: bool = false,
     /// `main` is an `App.{ ... }` literal: the copy is edited.
     literal: bool = false,
+    /// A web app with `routes/`: its `load` keeps the address (keep.zig `keepAddress`).
+    routed: bool = false,
 };
 
 /// `Foo` of the line `view = Foo.view` in app.roc (a DVUI template app's root template).
@@ -1285,6 +1287,7 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8) !KeepPlan {
     } else if (!keepm.defines(src, "Model")) {
         p.off = "the app has no `Model` type";
     } else p.gen = true;
+    p.routed = !p.dev and ctx.routes != null and keepm.defines(src, "Model : Routes.Model");
     return p;
 }
 
@@ -2288,13 +2291,24 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, claimed, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);
     pass.items[app_at.?] = try std.fs.path.join(ctx.a, &.{ st.dir, std.fs.path.basename(app) });
+    const path_env = ctx.env.get("PATH") orelse "";
+    if (kp) |*p| if (p.gen and p.on) {
+        // The same types as when the generated lines last did not check: without them.
+        p.hash = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app), .types);
+        const old = Io.Dir.cwd().readFileAlloc(ctx.io, p.status, ctx.a, .limited(1 << 16)) catch "";
+        const want = try std.fmt.allocPrint(ctx.a, "off {x} ", .{p.hash});
+        if (std.mem.startsWith(u8, old, want)) {
+            try writeIfChanged(ctx, p.app_abs, p.plain);
+            p.on = false;
+            p.off = std.mem.trimEnd(u8, old[want.len..], "\n");
+        }
+    };
 
     // `run`: check first, so the errors are mapped; then roc runs the app with the terminal.
     const first = if (std.mem.eql(u8, sub, "run")) "check" else sub;
-    const path_env = ctx.env.get("PATH") orelse "";
     // Of what roc is about to read. A file saved while roc runs gives another key the next time, so at
     // worst roc runs once more; a key made after the run would name the new file for the old program.
-    var key: u64 = if (keyed) try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app)) else 0;
+    var key: u64 = if (keyed) try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app), .build) else 0;
     const known = if (keyed) try rebuild.stored(ctx.a, ctx.io, output, key) else null;
     if (keyed and known == null) try rebuild.forget(ctx.a, ctx.io, output);
     var res = known orelse try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
@@ -2317,11 +2331,11 @@ fn rocCmdRun(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             p.on = false;
             p.off = "the build has errors";
             if (v == .only) {
-                p.off = try std.fmt.allocPrint(ctx.a, "no JSON codec for `{s}`", .{v.only});
-                keep_line = try keepm.noCodecLine(ctx.a, v.only);
+                p.off = v.only;
+                keep_line = try keepm.noCodecLine(ctx.a, p.off);
             } else p.hash = 0;
             // The copy has lost its `keep`.
-            if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app));
+            if (keyed) key = try rebuild.key(ctx.a, ctx.io, path_env, roc, pass.items, st.dir, std.fs.path.basename(app), .build);
             res = try runRoc(ctx, roc, first, sub, pass.items) orelse return 2;
         }
     };
@@ -3010,8 +3024,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     var made: std.StringHashMapUnmanaged(void) = .empty;
     var failed = false;
     var unread: []const u8 = "";
-    // The type text of the copy (keep.zig `typesHash`), one sum over its modules.
-    var types: u64 = 0;
     // The static parts, before the templates compile. A plugin's `update` comes before its first
     // `transform`, so here too.
     var parts: statichtml.Parts = .{};
@@ -3049,7 +3061,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const mod = std.fs.path.stem(f);
         const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{mod});
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
-        types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
@@ -3069,7 +3080,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             };
             const roc_name = try std.fmt.allocPrint(ctx.a, "{s}.roc", .{f.module});
             const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{f.module});
-            types +%= hashTypes(r.roc);
             try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
             try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
             try keep.put(ctx.a, roc_name, {});
@@ -3077,7 +3087,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             try st.boink.put(ctx.a, roc_name, try routesm.shown(ctx.a, app_dir, f.rel));
         }
         const route_name = routesm.route_module ++ ".roc";
-        types +%= hashTypes(t.route_roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, route_name }), t.route_roc);
         try keep.put(ctx.a, route_name, {});
         const text_name = routesm.routes_module ++ ".boink";
@@ -3087,7 +3096,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         if (try compileRoutes(ctx, text_path, .none)) |r| {
             const roc_name = routesm.routes_module ++ ".roc";
             const map_name = routesm.routes_module ++ ".roc.map";
-            types +%= hashTypes(r.roc);
             try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
             try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
             try keep.put(ctx.a, roc_name, {});
@@ -3121,7 +3129,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         };
         try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = c.path, .src = ctx.claimed_boink, .up = try upstreamOf(ctx, c) });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
-        types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
@@ -3148,7 +3155,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         };
         try first.append(ctx.a, .{ .key = mod, .kind = .boink, .path = vpath, .src = ctx.claimed_boink });
         const map_name = try std.fmt.allocPrint(ctx.a, "{s}.roc.map", .{mod});
-        types +%= hashTypes(r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, roc_name }), r.roc);
         try writeIfChanged(ctx, try std.fs.path.join(ctx.a, &.{ dir, map_name }), r.map);
         try keep.put(ctx.a, roc_name, {});
@@ -3190,7 +3196,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
         const path = try std.fs.path.join(ctx.a, &.{ dir, c.name });
         try cwd.createDirPath(io, std.fs.path.dirname(path).?);
         try writeIfChanged(ctx, path, c.text);
-        if (std.mem.endsWith(u8, c.name, ".roc")) types +%= hashTypes(c.text);
     }
     if (try importsm.record(&tree, dir, followed, !failed)) try keep.put(ctx.a, importsm.record_name, {});
     // After an error too: `boink dev` waits for a file that is missing.
@@ -3259,19 +3264,8 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
             const to = try std.fmt.allocPrint(ctx.a, "\"" ++ pkg_dir ++ "/{s}/{s}\"", .{ pk.key, std.fs.path.basename(pk.path) });
             text = try std.mem.replaceOwned(u8, ctx.a, text, from, to);
         }
-        types +%= hashTypes(text);
         try copies.append(ctx.a, .{ .name = name_copy, .text = text });
     }
-    if (kp) |p| if (p.gen) {
-        p.hash = types;
-        // The same type text as when the generated lines last did not check: without them.
-        const old = cwd.readFileAlloc(io, p.status, ctx.a, .limited(1 << 16)) catch "";
-        const want = try std.fmt.allocPrint(ctx.a, "off {x} ", .{types});
-        if (std.mem.startsWith(u8, old, want)) {
-            p.gen = false;
-            p.off = std.mem.trimEnd(u8, old[want.len..], "\n");
-        }
-    };
     for (copies.items) |c| {
         var text = c.text;
         // Every DVUI build draws from the op list: the app's copy gets `ops` (`dvuiOps`).
@@ -3294,6 +3288,7 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
                 const fields: []const u8 = if (!p.dev) "" else if (ops.len > 0) try std.fmt.allocPrint(ctx.a, "dev: {{}}, {s}", .{ops}) else "dev: {}";
                 p.plain = if (p.dev) try keepm.addDev(ctx.a, text, fields, false, &p.first) else text;
                 text = if (p.gen) try keepm.addDev(ctx.a, text, fields, true, &p.first) else p.plain;
+                if (p.gen and p.routed) text = try keepm.keepAddress(ctx.a, text);
                 if (p.gen) p.on = true;
             }
         };
@@ -3313,12 +3308,6 @@ fn stageAt(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []c
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};
     st.pkgs = pkg_stages.items;
     return st;
-}
-
-fn hashTypes(text: []const u8) u64 {
-    var h = std.hash.Wyhash.init(0);
-    keepm.typesHash(&h, text);
-    return h.final();
 }
 
 /// The header record of an `app` or `package` module: the offsets of its `{` and `}`.

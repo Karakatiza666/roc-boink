@@ -53,13 +53,14 @@ Write this `app.css` beside the app:
 @import "tailwindcss" source(none);
 @import "<checkout>/packages/dvui/boink.css";
 @source "./";
+@source "./.boink/app";
 ```
 
 ```sh
 <checkout>/scripts/tailwind.sh -i app.css -o tw.css
 ```
 
-Then import the result in the script (`import "tw.css" as tw : Str`), write `<window stylesheet={tw}>`, and use the classes. Run Tailwind again after you change a class name. Write each class name in full: `"bg-${color}-500"` gets no CSS. See [Tailwind classes](/docs/web/tailwind).
+Then import the result in the script (`import "tw.css" as tw : Str`), write `<window stylesheet={tw}>`, and use the classes. The line for `.boink/app` is for `class:` directives: Tailwind takes their names from the modules that boink makes there (`app` is the name of `app.roc`). On a new checkout, run `boink check app.roc` before Tailwind. If `tw.css` is not there yet, this check reports the missing file, but it writes the modules. Run Tailwind again after you change a class name. Write each class name in full: `"bg-${color}-500"` gets no CSS. See [Tailwind classes](/docs/web/tailwind).
 
 ## What the engine cannot draw
 

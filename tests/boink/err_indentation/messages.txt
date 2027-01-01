@@ -1,0 +1,6 @@
+── ● INDENTATION ── Bad.boink:4:2
+
+4 | 	Binds : { count : I64 }
+    	^
+
+This line starts with 1 tab, but the first definition of the script (line 2) starts with no indentation. Give every definition of a script the same indentation: start this line with no indentation.

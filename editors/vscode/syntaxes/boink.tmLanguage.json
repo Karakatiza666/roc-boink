@@ -344,6 +344,21 @@
         },
         {
           "name": "meta.attribute.directive.boink",
+          "match": "(class)(:)((?:[^\\s=<>\"'{}/|]|/(?!>))+)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.directive.boink"
+            },
+            "2": {
+              "name": "punctuation.separator.namespace.boink"
+            },
+            "3": {
+              "name": "entity.other.attribute-name.html"
+            }
+          }
+        },
+        {
+          "name": "meta.attribute.directive.boink",
           "match": "([^\\s=<>\"'{}/:|]+)(:)([^\\s=<>\"'{}/:|]+)",
           "captures": {
             "1": {
