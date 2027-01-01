@@ -146,11 +146,38 @@ new_home() {
   done
 }
 
-# roc_in HOME ARG...: roc with that home and its Roc cache.
+# roc_again ARG...: `$roc` with these arguments (`check` or `build` first). After a crash of the compiler it
+# runs again: with no cache, then also with one job, because the jobs of one run can race
+# (roc-lang/roc#14541). An error that roc reports never runs again. stdout has the output of the last
+# run, and each crash goes to the stderr of the script (7), because the callers keep that of roc.
+roc_again() {
+  local out code more
+  for more in '' --no-cache '--no-cache --jobs=1'; do
+    code=0
+    # shellcheck disable=SC2086
+    out=$("$roc" "$1" $more "${@:2}" 2>&1) || code=$?
+    roc_crashed "$code" "$out" || break
+    printf '%s\n' "$out" "roc $1 ${more:-with its defaults}: the Roc compiler crashed (exit $code)" >&7
+  done
+  printf '%s\n' "$out"
+  return "$code"
+}
+exec 7>&2
+
+# roc_crashed CODE OUTPUT: whether a signal of a fault ended roc, or its handler of crashes wrote so.
+# A run that a limit of time or memory stopped (124, 137, 143) is no crash.
+roc_crashed() {
+  case $1 in 132 | 133 | 134 | 135 | 136 | 138 | 139) return 0 ;; esac
+  case $2 in *'in the Roc compiler'*) return 0 ;; esac
+  return 1
+}
+
+# roc_in HOME ARG...: roc with that home and its Roc cache; `check` and `build` with roc_again.
 roc_in() {
-  local home=$1
+  local home=$1 run=("$roc")
   shift
-  HOME="$home" XDG_CACHE_HOME="$home/.cache" "$roc" "$@"
+  case ${1:-} in check | build) run=(roc_again) ;; esac
+  HOME="$home" XDG_CACHE_HOME="$home/.cache" "${run[@]}" "$@"
 }
 
 # fetch HOME WORK FILE package|platform: download the bundle FILE of the served directory into

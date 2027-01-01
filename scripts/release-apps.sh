@@ -161,7 +161,7 @@ if [ $ssr = 1 ]; then
 fi
 
 # The browser test is a tool of this repository: it builds with the user's Roc cache.
-log=$("$roc" build $ROC_LOWER --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
+log=$(roc_again build $ROC_LOWER --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
 [ -x "$work/apps_test" ] || { printf '%s\n' "$log" >&2; die "tests/release/apps_test.roc did not build"; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 

@@ -96,7 +96,7 @@ spec_tools_stage() {
   for src in web emit; do
     exe=$dir/bin/$src
     # roc exits 2 on a warning (roc-playwright has one): the program decides.
-    log=$("$roc" build $ROC_LOWER --target="$target" --output="$exe" "tests/spec/$src.roc" 2>&1) || true
+    log=$(roc_again build $ROC_LOWER --target="$target" --output="$exe" "tests/spec/$src.roc" 2>&1) || true
     [ -s "$exe" ] || { printf '%s\n' "$log" >&2; die "tests/spec/$src.roc did not build for $target"; }
     chmod 0755 "$exe"
   done
