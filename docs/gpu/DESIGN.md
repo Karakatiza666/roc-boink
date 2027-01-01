@@ -884,9 +884,21 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 132 to 139 | GPU stage 2 (sampler, target surface, render) and kept free | | 3 in stage 1 | |
 | 140, 141, 142 | Worker submit, wait, cancel (`core.Worker`, design 7.1) | 140: `text` `NAME\tTIMEOUT_MS\tON_CANCEL\tMEMORY_MIB\tMARK` (`MEMORY_MIB` 0: no limit; the web and Blitz do not read it), `body` the input; 141, 142: `num` the job id | 140: 200 `num` the job id; 141: 200 `body` the output, 2 canceled, 7 timeout, 11 lost (`text`); 142: 200. The web never answers 12 (refused) | 140, 142 no; 141 yes |
 | 240 | platform `Worker.await!` (macOS, iOS, Android) | `num` the job id | 3 done (then `Host.work_take!`), 2 canceled, 7 timeout, 11 lost (`text`), 12 refused | yes |
+| 241 | the tape of a game (core `Tape`) | `num` 0: this game (`take!`); 1: the game before a crash (`take_crashed!`) | 200 `body` the tape; 7 no tape; 3 no recorder (every host but the web) | yes |
+| 143 | open an asset file (core `Asset.open!`, `of_bytes!`) | `num` 0: `text` `PATH\tMARK`; 1: `body` the bytes | 200 `num` the file, `text` its length; another status as in packages/core/Asset.roc | yes |
+| 144 | read a slice (`Asset.bytes!`, `pixels!`) | `num` the file, `text` the slice | 200 `body`, for `pixels!` also `num` WIDTH * 2^32 + HEIGHT | yes |
+| 145 | read a slice into the GPU (`Asset.upload!`) | `num` the file, `text` the slice and its target | 200 | yes |
+| 146 | the files that changed, in `boink dev` (`Asset.changed!`) | | 200 `text` a path on each line | yes |
+| 147 | close an asset file (`Asset.close!`) | `num` the file | 200 | no |
+| 149 | text as pixels (core `TextRaster`) | `num` 1: a font (`font!`); 0: a sheet (`raster!`), `text` the request, `body` the texts | 200 `body` the sheet | yes |
 | 150, 151 | Worker service open, close (`core.Worker.open!`, `close!`) | 150: `text` as 140 (the hosts read only `NAME` and `MEMORY_MIB`), `body` the start bytes; 151: `num` the port | 150: 200 `num` the port, 11 lost (`text`: the start failed or crashed, or no such name), 2 canceled; 151: 200 | 150 yes; 151 no |
 | 152 | one message to a service and its answer (the test path, `tests/spec/service`) | `num` the port, `body` the message | 200 `body` the answer; 11 lost (`text`, the service crashed); 12 refused (closed or lost) | yes |
-| 153 to 159 | kept for Worker services | | 3 | |
+| 153 | open the sounds (core `Audio.open!`) | `text` the mark `boink:core.Audio.open!.media`, `body` the buses | 200 `num` the port; 3 not on this host | yes |
+| 154 | load a clip (`Audio.load!`) | `num` the asset file, `text` the slice and the mode | 200 `num` the clip, `text` `NANOSECONDS\tCHANNELS`; another status as 143 | yes |
+| 155, 156 | free a clip (`Audio.free!`); send commands (`Audio.send!`, `body`) | `num` the clip; the port | 200 | no |
+| 157 | the names of the keys and buttons (`Controls.labels!`) | | 200 `text` a line for each; 3 | yes |
+| 158 | facts of the machine (core `Facts`) | `text` the mark `boink:core.Facts` | 200 `text` a line for each; 3 | yes |
+| 159 | saves (core `Saves`) | `num` 0 read, 1 write (`body`), 2 remove, 3 list; `text` `NAME\tMARK` | 200 `body` (read) or `text` (list); 3; 7 no such name; 8 no space | yes |
 | 160 | open a capture stream (core `Media.open!`) | `text` `AUDIO\tCAMERA\tDEVICE`: `1` or `0`; `none`, `front`, `back`, `any`; a device id or empty | 200 `num` the stream id, `text` `WIDTH\tHEIGHT` (0 for audio only); 2 canceled; 3 not on this host (`text`); 4 no device; 5 denied; 6 failed (`text`). The stream is owned by the innermost scope: it stops when the task ends | yes |
 | 161 | the next audio level | `num` the stream | 200 `text` the RMS level, 0 to 1, as a decimal (about every 50 ms); 2 canceled; 4 no such stream | yes |
 | 162 | start a recording | `num` the stream; `text` a MIME hint or empty | 200 `num` the recording; 3 the format is not here; 4 no such stream | no |
