@@ -10,7 +10,8 @@
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
 //! of the app directory's files (no inotify) and of the files below it or in a package that the
-//! last build read (`watch_file`, imports.zig `watchLines`), and on a change build
+//! last build read (`watch_file`, imports.zig `watchLines`) and of the modules of each local
+//! package and platform (`stampModules`), and on a change build
 //! again, or (level 2) send new markup with no build. What goes to the host is one message
 //! type (`Msg`), written two ways:
 //!
@@ -1104,6 +1105,10 @@ pub const Watch = struct {
     templates: []const []const u8 = &.{},
     /// Files that a build can write itself, when it installs packages: the lock files and the packages.
     npm: []const []const u8 = &.{},
+    /// The directories of the local packages and platforms of the app.
+    packages: []const []const u8 = &.{},
+    /// Of the app directory, which can be below a package.
+    app_inode: Io.File.INode = 0,
 };
 
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
@@ -1143,40 +1148,35 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     var w: Watch = .{};
     const cwd = Io.Dir.cwd();
     var code: std.ArrayList([]const u8) = .empty;
-    // The files of each local package with templates in the app header (GM1): boink copies
-    // it into the app's copy, so a change there is a new build.
+    // Each local package and platform of the app header, and of theirs (a worklist, each header
+    // file once). The loop watches the modules below each directory, and the files they import.
     const app_file = try std.fmt.allocPrint(a, "{s}.roc", .{std.fs.path.basename(stage_dir)});
-    // A package's own packages too (a worklist, each header file once).
     var todo: std.ArrayList([2][]const u8) = .empty; // directory, header file
     try todo.append(a, .{ app_dir, app_file });
     var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var packages: std.ArrayList([]const u8) = .empty;
+    var imported: std.ArrayList(runnerm.Source) = .empty;
     while (todo.pop()) |t| {
         const file = try std.fs.path.join(a, &.{ t[0], t[1] });
         if ((try seen.getOrPut(a, file)).found_existing) continue;
         const src = cwd.readFileAlloc(io, file, a, .limited(16 << 20)) catch continue;
-        // `package [...] { ... }` as `app [...] { ... }` for headerLocations.
-        const at_app = std.mem.indexOf(u8, src, "app") orelse src.len;
-        const at_pkg = std.mem.indexOf(u8, src, "package") orelse src.len;
-        const hsrc = if (at_pkg < at_app) try std.mem.concat(a, u8, &.{ "app", src[at_pkg + "package".len ..] }) else src;
-        for (try runnerm.headerLocations(a, hsrc)) |loc| {
+        for (try runnerm.headerLocations(a, src)) |loc| {
             if (runnerm.isUrl(loc) or !std.mem.endsWith(u8, loc, ".roc")) continue;
             const dir = std.fs.path.dirname(try std.fs.path.join(a, &.{ t[0], loc })) orelse ".";
-            var d = cwd.openDir(io, dir, .{ .iterate = true }) catch continue;
-            defer d.close(io);
-            var files: std.ArrayList([]const u8) = .empty;
-            var templates = false;
-            var it = d.iterate();
-            while (try it.next(io)) |e| {
-                if (e.kind != .file or e.name[0] == '.') continue;
-                if (std.mem.endsWith(u8, e.name, ".boink")) templates = true;
-                try files.append(a, try std.fs.path.join(a, &.{ dir, e.name }));
-            }
-            if (templates) {
-                try code.appendSlice(a, files.items);
-                try todo.append(a, .{ dir, std.fs.path.basename(loc) });
-            }
+            try todo.append(a, .{ dir, std.fs.path.basename(loc) });
+            if ((try seen.getOrPut(a, dir)).found_existing) continue;
+            try packages.append(a, dir);
+            var modules: std.ArrayList([]const u8) = .empty;
+            try runnerm.rocFiles(a, io, dir, "", &modules);
+            for (modules.items) |m| if (std.mem.endsWith(u8, m, ".roc")) {
+                const path = try std.fs.path.join(a, &.{ dir, m });
+                try runnerm.imports(a, io, path, cwd.readFileAlloc(io, path, a, .limited(16 << 20)) catch "", &imported, null);
+            };
         }
     }
+    for (imported.items) |f| try code.append(a, f.path);
+    w.packages = packages.items;
+    w.app_inode = if (cwd.statFile(io, app_dir, .{})) |st| st.inode else |_| 0;
     var templates: std.ArrayList([]const u8) = .empty;
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, watch_file }), a, .limited(16 << 20))) |text| {
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
@@ -1302,6 +1302,7 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, 0);
+    for (w.packages) |p| stampModules(io, Io.Dir.cwd(), p, w.app_inode, &sum.other, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink) catch {};
     return sum;
 }
@@ -1398,6 +1399,26 @@ fn stampTree(io: Io, dir: Io.Dir, rel: []const u8, sum: *u64, depth: u8) void {
             .directory => stampTree(io, sub, e.name, sum, depth + 1),
             .file, .sym_link => sum.* +%= stampFile(io, sub, e.name),
             else => {},
+        }
+    }
+}
+
+/// The modules and templates below the package directory `rel`, so that a new one and a removed
+/// one count too. Not in hidden directories, `node_modules`, a platform's `targets/` and the app
+/// directory (inode `app`), whose files the loop stamps itself.
+fn stampModules(io: Io, dir: Io.Dir, rel: []const u8, app: Io.File.INode, sum: *u64, depth: u8) void {
+    if (depth > 32) return;
+    var sub = dir.openDir(io, rel, .{ .iterate = true }) catch return;
+    defer sub.close(io);
+    if ((sub.stat(io) catch return).inode == app) return;
+    var it = sub.iterate();
+    while (it.next(io) catch null) |e| {
+        if (e.name.len == 0 or e.name[0] == '.') continue;
+        if (e.kind == .directory) {
+            if (std.mem.eql(u8, e.name, "node_modules") or std.mem.eql(u8, e.name, "targets")) continue;
+            stampModules(io, sub, e.name, app, sum, depth + 1);
+        } else if (std.mem.endsWith(u8, e.name, ".roc") or std.mem.endsWith(u8, e.name, ".boink")) {
+            sum.* +%= stampFile(io, sub, e.name);
         }
     }
 }
@@ -1691,6 +1712,66 @@ test "savedSince: a template and a file in a folder of a plugin" {
 test "isNamed" {
     for ([_][]const u8{ "import \"a.css\" as css", "\"x/a.css\"", "xa.css \"a.css\"" }) |t| try std.testing.expect(isNamed(t, "a.css"));
     for ([_][]const u8{ "", "a.css", "a.css\"", "\"a.css", "\"xa.css\"", "# a.css" }) |t| try std.testing.expect(!isNamed(t, "a.css"));
+}
+
+test "watchOf: a local package and a platform: an edit, a new module, a removed one, a file they import; no other file" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const put = struct {
+        fn f(t: std.testing.TmpDir, path: []const u8, data: []const u8) !void {
+            if (std.fs.path.dirname(path)) |d| try t.dir.createDirPath(std.testing.io, d);
+            try t.dir.writeFile(std.testing.io, .{ .sub_path = path, .data = data });
+        }
+    }.f;
+    // The app directory is below the package `all`.
+    try put(tmp, "app/app.roc", "app [main] { pf: platform \"../pf/main.roc\", t: \"../theme/main.roc\", all: \"../main.roc\" }\n");
+    try put(tmp, "main.roc", "package [] {}\n");
+    try put(tmp, "theme/main.roc", "package [Theme] { deep: \"../deep/main.roc\" }\n");
+    try put(tmp, "theme/Theme.roc", "import \"../data.txt\" as d : Str\n");
+    try put(tmp, "deep/main.roc", "package [] {}\n");
+    try put(tmp, "pf/main.roc", "platform \"\" packages { q: \"../q/main.roc\" }\n");
+    try put(tmp, "q/main.roc", "package [] {}\n");
+    try put(tmp, "data.txt", "1");
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    const w = try watchOf(a, io, app_dir, try std.fs.path.join(a, &.{ app_dir, ".boink/app" }));
+
+    var last = stamp(io, app_dir, &w);
+    for ([_][2][]const u8{
+        .{ "theme/Theme.roc", "x = 1\n" },
+        .{ "theme/New.roc", "x = 1\n" },
+        .{ "theme/Sub/Deeper.roc", "x = 1\n" },
+        .{ "theme/Sub/Card.boink", "<p></p>" },
+        .{ "deep/Deep.roc", "x = 1\n" },
+        .{ "pf/Host.roc", "x = 1\n" },
+        .{ "q/Q.roc", "x = 1\n" },
+        .{ "data.txt", "22" },
+    }) |x| {
+        errdefer std.debug.print("{s}\n", .{x[0]});
+        try put(tmp, x[0], x[1]);
+        const s = stamp(io, app_dir, &w);
+        try std.testing.expect(s.other != last.other);
+        try std.testing.expectEqual(last.boink, s.boink);
+        last = s;
+    }
+    try tmp.dir.deleteFile(io, "theme/New.roc");
+    try std.testing.expect(stamp(io, app_dir, &w).other != last.other);
+
+    // No input of a build: nothing changes.
+    last = stamp(io, app_dir, &w);
+    for ([_][]const u8{ "theme/build.log", "theme/.boink/x/X.roc", "theme/node_modules/x/X.roc", "pf/targets/wasm32/host.wasm", "app/sub/X.roc" }) |f| {
+        errdefer std.debug.print("{s}\n", .{f});
+        try put(tmp, f, "x");
+        try std.testing.expectEqual(last, stamp(io, app_dir, &w));
+    }
+    // A template of the app is still a template, also with a package around the app.
+    try put(tmp, "app/Page.boink", "<p></p>");
+    const s = stamp(io, app_dir, &w);
+    try std.testing.expect(s.boink != last.boink);
+    try std.testing.expectEqual(last.other, s.other);
 }
 
 test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app directory counts once" {

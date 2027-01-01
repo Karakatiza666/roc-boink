@@ -3229,6 +3229,7 @@ The port is 8788 unless you give `--port=N`.
 |---|---|
 | Change the markup | The page gets the new markup. No build runs, and the model stays |
 | Change the code | boink builds the app, and the page loads again. The model is kept when the new build can read the saved model |
+| Change, add or delete a `.roc` file or a template of a local package or platform | boink builds the app, also for a package of a package |
 | Change a file in `www/` | The page loads again. No build runs |
 | Make a compile error | A panel shows the report over the page, under the line "boink dev: the build failed. The page runs the last good build." The page runs on |
 | Fix the error | The panel goes away |

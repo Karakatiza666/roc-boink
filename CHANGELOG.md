@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- `boink dev` builds after an edit, a new file or a deleted file in each local package and platform that the app uses. Before, it did not see a package with no template, such as one with `Theme.roc` only, or a new template of a package.
 - The body of a `<script>` can be indented, with tabs or spaces, as in HTML. Before, boink did not find the definitions of an indented script, so `Binds`, `Props` or `Model` was missing with no clear message. A definition with another indentation than the first one is the new error INDENTATION.
 - `boink dev` keeps the model of a routed app: the generated `Route` type has `encoder_for` and `parser_for`. Before, each build said `no JSON codec for `Route``. A release build has the same size. A reload at another address keeps the model and shows the page of that address.
 - `boink dev` could not see that you added `encoder_for : _` or `parser_for : _` to a type: in a local package, in a `<script>` with indented lines, or after a tag list on more than one line. The "no JSON codec" verdict then stayed. The verdict now depends on each type declaration that roc reads, and on the roc program.
