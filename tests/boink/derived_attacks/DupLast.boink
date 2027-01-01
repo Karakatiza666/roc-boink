@@ -1,14 +1,14 @@
 <script lang="roc">
 import core.Ctx
 
-# An indented second definition of the name.
+# A second definition of the name after the first one.
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, filter : Str }
 
 left : Model -> Str
 left = |m| m.draft
-	left = |x| x.draft.concat(x.filter)
+left = |x| x.draft.concat(x.filter)
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }

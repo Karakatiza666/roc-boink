@@ -161,7 +161,7 @@ const LineKind = enum { blank, comment, head, body };
 const UnitKind = enum { import, value, annotation, alias, nominal, expect };
 const Head = struct { kind: UnitKind, name: []const u8 };
 
-/// A column-0 line that starts an item (the rule of gen.zig `col0`), else what the line is.
+/// A line at the indentation of its script that starts an item (the rule of gen.zig `col0`), else what the line is.
 fn classify(raw: []const u8) union(LineKind) { blank, comment, head: Head, body } {
     const line = std.mem.trimEnd(u8, raw, "\r\n");
     if (std.mem.trim(u8, line, " \t").len == 0) return .blank;
@@ -202,6 +202,8 @@ const Unit = struct {
 const Body = struct {
     /// The rest of the tag line, with its line end.
     first: []const u8,
+    /// The indentation of the script (`parse.indentOf`).
+    indent: []const u8,
     lines: []const []const u8,
     /// The text after the last line end, before `</script>`.
     tail: []const u8,
@@ -217,6 +219,15 @@ const Body = struct {
 
     fn unitText(b: Body, a: Allocator, u: Unit) ![]const u8 {
         return b.text(a, u.lead, u.trail_end);
+    }
+
+    /// `unitText` with the indentation of the script `to`, and a line end.
+    fn unitFor(b: Body, a: Allocator, u: Unit, to: Body, nl: []const u8) ![]const u8 {
+        const lines = try a.dupe([]const u8, b.lines[u.lead..u.trail_end]);
+        for (lines) |*l| if (classify(l.*) != .blank and std.mem.startsWith(u8, l.*, b.indent)) {
+            l.* = try std.mem.concat(a, u8, &.{ to.indent, l.*[b.indent.len..] });
+        };
+        return withNl(a, try std.mem.concat(a, u8, lines), nl);
     }
 };
 
@@ -234,9 +245,10 @@ fn splitBody(a: Allocator, body: []const u8) !Body {
         p = nl + 1;
     }
     const n = lines.items.len;
+    const indent = if (parse.indentOf(rest, .{ .start = 0, .end = @intCast(rest.len) })) |s| s.text(rest) else "";
     var kinds = try a.alloc(LineKind, n);
     var heads = try a.alloc(?Head, n);
-    for (lines.items, 0..) |l, k| switch (classify(l)) {
+    for (lines.items, 0..) |l, k| switch (classify(if (std.mem.startsWith(u8, l, indent)) l[indent.len..] else l)) {
         .head => |h| {
             kinds[k] = .head;
             heads[k] = h;
@@ -301,7 +313,7 @@ fn splitBody(a: Allocator, body: []const u8) !Body {
     for (kinds[0..prefix_end]) |kk| if (kk == .body) {
         code = true;
     };
-    return .{ .first = first, .lines = lines.items, .tail = rest[p..], .units = merged.items, .prefix_end = prefix_end, .prefix_code = code };
+    return .{ .first = first, .indent = indent, .lines = lines.items, .tail = rest[p..], .units = merged.items, .prefix_end = prefix_end, .prefix_code = code };
 }
 
 /// The body again: the units in `keep`, `imports` after the last kept import (or at the top),
@@ -805,7 +817,7 @@ fn planFile(a: Allocator, in: Input, loc: Loc, used: []const []const u8, notes: 
         @memset(alias_keep, true);
         for (nb.units, 0..) |u, k| if (u.kind == .alias and inList(used, u.name)) {
             alias_keep[k] = false;
-            try alias_chunks.append(a, try withNl(a, try nb.unitText(a, u), nl));
+            try alias_chunks.append(a, try nb.unitFor(a, u, if (loc.blocks.public != null) pbody.? else nb, nl));
             try alias_names.append(a, u.name);
         };
     }
@@ -845,10 +857,10 @@ fn planFile(a: Allocator, in: Input, loc: Loc, used: []const []const u8, notes: 
                         for (nb.units) |x| if (x.kind == .import and std.mem.eql(u8, std.mem.trim(u8, nb.lines[x.head], " \t\r\n"), line)) {
                             have = true;
                         };
-                        if (!have) try imports.appendSlice(a, try withNl(a, try pb.unitText(a, u), nl));
-                    } else try to_normal.append(a, try withNl(a, try pb.unitText(a, u), nl));
+                        if (!have) try imports.appendSlice(a, try pb.unitFor(a, u, nb, nl));
+                    } else try to_normal.append(a, try pb.unitFor(a, u, nb, nl));
                 }
-            } else for (pb.units, 0..) |u, k| if (move[k]) try to_normal.append(a, try withNl(a, try pb.unitText(a, u), nl));
+            } else for (pb.units, 0..) |u, k| if (move[k]) try to_normal.append(a, try pb.unitFor(a, u, nb, nl));
             const new_n = try rebuild(a, nb, alias_keep, imports.items, to_normal.items, nl);
             if (!std.mem.eql(u8, new_n, src[n.gt + 1 .. n.close])) try edits.append(a, .{ .start = n.gt + 1, .end = n.close, .text = new_n });
             if (moved_names.items.len > 0) try what.append(a, try std.fmt.allocPrint(a, "{s} to `<script>`", .{try listText(a, moved_names.items)}));
@@ -1647,4 +1659,46 @@ test "migrate: claims of a plugin's Roc source" {
     try std.testing.expectEqual(@as(usize, 2), out.items.len);
     try std.testing.expectEqualStrings(".md", out.items[0]);
     try std.testing.expectEqualStrings(".up", out.items[1]);
+}
+
+test "migrate: indented scripts keep their indentation, and a definition that moves gets that of its new script" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const in =
+        \\<script lang="roc">
+        \\    import core.Ctx
+        \\
+        \\    Model : { n : U64 }
+        \\</script>
+        \\<script module lang="roc">
+        \\  import core.Http
+        \\
+        \\  # The first model.
+        \\  init! : Str, Ctx(Model) => Model
+        \\  init! = |_, _| {
+        \\    { n: 1 }
+        \\  }
+        \\</script>
+        \\<p>{n}</p>
+        \\
+    ;
+    const out =
+        \\<script lang="roc">
+        \\    import core.Ctx
+        \\    import core.Http
+        \\
+        \\    Model : { n : U64 }
+        \\
+        \\    # The first model.
+        \\    init! : Str, Ctx(Model) => Model
+        \\    init! = |_, _| {
+        \\      { n: 1 }
+        \\    }
+        \\</script>
+        \\<p>{n}</p>
+        \\
+    ;
+    const r = try testRun(a, &.{ .{ .path = "c/Counter.boink", .text = in }, .{ .path = "c/app.roc", .text = "app [main] {}\n" } }, .{});
+    try expectText(r, "c/Counter.boink", out);
 }

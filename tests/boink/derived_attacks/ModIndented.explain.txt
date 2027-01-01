@@ -1,2 +1,3 @@
 ModIndented.boink:9:1  public  init!  known: app template
-ModIndented.boink:15:8  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+ModIndented.boink:15:2  function  ModIndented.left  m reads todos.done
+ModIndented.boink:18:8  hole  text  reads todos.done

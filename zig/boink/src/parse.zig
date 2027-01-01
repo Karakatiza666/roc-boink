@@ -5,6 +5,7 @@ const lex = @import("lex.zig");
 const diagm = @import("diag.zig");
 const Diag = diagm.Diag;
 const schemam = @import("schema.zig");
+const gen = @import("gen.zig");
 
 pub const Span = struct {
     start: u32,
@@ -203,6 +204,8 @@ pub const Parser = struct {
     schema: *const schemam.Schema = &schemam.html,
     p: usize = 0,
     scripts: std.ArrayList(Script) = .empty,
+    /// Report INDENTATION. The language server reads the names of a script while a line is typed.
+    check_indent: bool = true,
 
     fn fail(ps: *Parser, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) error{ Reported, OutOfMemory } {
         return ps.diag.report(pos, title, fmt, args);
@@ -337,10 +340,42 @@ pub const Parser = struct {
         // CB1: a component keeps no state; its bindable props are the record `Binds`.
         if (component) if (model) |m| return ps.fail(open, "COMPONENT", "`model=\"{s}\"` on a component script: a component has no model. Declare its bindable props in `Binds : {{ ... }}` and read and write them by name.", .{m});
         const end = std.mem.indexOfPos(u8, src, gt, "</script>") orelse return ps.fail(open, "UNCLOSED TAG", "`<script>` has no `</script>`.", .{});
+        if (ps.check_indent) try ps.checkIndent(.{ .start = @intCast(gt + 1), .end = @intCast(end) });
         for (ps.scripts.items) |s| if (s.module == module)
             return ps.fail(open, "SCRIPT", "A second `<script{s}{s}>`: one of each kind.", .{ if (module) " " else "", if (module) tag_word else "" });
         try ps.scripts.append(ps.gpa, .{ .body = .{ .start = @intCast(gt + 1), .end = @intCast(end) }, .module = module, .word = tag_word, .model = model orelse if (component) "Binds" else "Model", .component = component });
         ps.p = end + "</script>".len;
+    }
+
+    /// Each definition of a script has the indentation of the first one, and the other lines
+    /// outside brackets start with it. A script that does not lex is Roc's to report.
+    fn checkIndent(ps: *Parser, body: Span) !void {
+        const src = ps.src;
+        const first = indentOf(src, body) orelse return;
+        var ep: u32 = 0;
+        const toks = lex.lexAll(ps.gpa, src, body.start, body.end, &ep) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return,
+        };
+        var depth: usize = 0;
+        for (toks) |t| {
+            const at_depth = depth;
+            switch (t.kind) {
+                .lparen, .lbrack, .lbrace => depth += 1,
+                .rparen, .rbrack, .rbrace => depth -= 1,
+                else => {},
+            }
+            // A line of a multi-line string goes where the user likes.
+            if (at_depth > 0 or t.start < first.end or src[t.start] == '\\') continue;
+            const indent = src[lineStart(src, t.start)..t.start];
+            if (!isBlank(indent)) continue;
+            const base = first.text(src);
+            const fits = if (gen.Gen.col0(src, t.start, body.end) == .body) std.mem.startsWith(u8, indent, base) else std.mem.eql(u8, indent, base);
+            if (fits) continue;
+            const want = try indentName(ps.gpa, base);
+            const line = try countOf(ps.gpa, diagm.lineCol(src, first.end).line, "");
+            return ps.diag.report(t.start, "INDENTATION", "{s}", .{try std.mem.concat(ps.gpa, u8, &.{ "This line starts with ", try indentName(ps.gpa, indent), ", but the first definition of the script (line ", line, ") starts with ", want, ". Give every definition of a script the same indentation: start this line with ", want, "." })});
+        }
     }
 
     fn element(ps: *Parser) !Element {
@@ -1041,6 +1076,59 @@ pub fn trimSpan(src: []const u8, start: usize, end: usize) Span {
 
 // ---- P3: script scan ----
 
+fn isBlank(s: []const u8) bool {
+    return std.mem.trim(u8, s, " \t\r").len == 0;
+}
+
+fn lineStart(src: []const u8, at: usize) usize {
+    return if (std.mem.lastIndexOfScalar(u8, src[0..at], '\n')) |nl| nl + 1 else 0;
+}
+
+/// `1 tab`, `4 spaces`.
+fn indentName(gpa: std.mem.Allocator, indent: []const u8) ![]const u8 {
+    if (indent.len == 0) return "no indentation";
+    const tabs = std.mem.count(u8, indent, "\t");
+    if (tabs > 0 and tabs < indent.len) return "tabs and spaces";
+    const one = indent.len == 1;
+    return countOf(gpa, @intCast(indent.len), if (tabs > 0) (if (one) " tab" else " tabs") else if (one) " space" else " spaces");
+}
+
+fn countOf(gpa: std.mem.Allocator, n: u32, what: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(gpa, "{d}{s}", .{ n, what });
+}
+
+/// The indentation of a script: the white space before its first line of code, not on the line of
+/// its tag. `body` can be a part of a script, from the first character of a line. Null: no code.
+pub fn indentOf(src: []const u8, body: Span) ?Span {
+    var p = lineStart(src, body.start);
+    if (!isBlank(src[p..body.start])) p = (std.mem.indexOfScalarPos(u8, src[0..body.end], body.start, '\n') orelse return null) + 1;
+    while (p < body.end) {
+        const nl = std.mem.indexOfScalarPos(u8, src[0..body.end], p, '\n') orelse body.end;
+        const code = std.mem.trimStart(u8, src[p..nl], " \t");
+        if (!isBlank(code) and code[0] != '#') return .{ .start = @intCast(p), .end = @intCast(nl - code.len) };
+        p = nl + 1;
+    }
+    return null;
+}
+
+/// `src` for a scan of the lines of a script at column 0. The indentation of the script goes from
+/// the start of each line to the end of the line before (`\n\tx = 1` is `\t\nx = 1`), so every other
+/// character keeps its offset. With no indentation, it is `src`.
+pub fn outdent(gpa: std.mem.Allocator, src: []const u8, body: Span) ![]const u8 {
+    const span = indentOf(src, body) orelse return src;
+    const indent = span.text(src);
+    if (indent.len == 0) return src;
+    const out = try gpa.dupe(u8, src);
+    var at: usize = body.start;
+    while (std.mem.indexOfScalarPos(u8, src[0..body.end], at, '\n')) |nl| {
+        at = nl + 1;
+        if (!std.mem.startsWith(u8, src[at..body.end], indent)) continue;
+        @memcpy(out[nl..][0..indent.len], indent);
+        out[nl + indent.len] = '\n';
+    }
+    return out;
+}
+
 pub const Alias = struct {
     name: []const u8, // `Todo`, `Pair(a)`
     body: []const u8, // the type text after `:`
@@ -1092,8 +1180,9 @@ pub const ScriptInfo = struct {
     copy: Span, // the copied text (no imports at the start, no blank lines at the ends)
 };
 
-/// Scan the column-0 lines of a script. Imports must come first.
-pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptInfo {
+/// Scan the lines of a script that start at its indentation. Imports must come first.
+pub fn scanScript(gpa: std.mem.Allocator, user_src: []const u8, body: Span) !ScriptInfo {
+    const src = try outdent(gpa, user_src, body);
     var imports: std.ArrayList([]const u8) = .empty;
     var aliases: std.ArrayList(Alias) = .empty;
     var names: std.ArrayList(Span) = .empty;
@@ -1102,6 +1191,8 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
     if (std.mem.indexOfScalarPos(u8, src[0..body.end], p, '\n')) |nl| {
         if (std.mem.trim(u8, src[p..nl], " \t\r").len == 0) p = nl + 1;
     }
+    // A definition on the line of the tag.
+    while (p < body.end and p > 0 and src[p - 1] != '\n' and (src[p] == ' ' or src[p] == '\t')) p += 1;
     var copy_start: ?usize = null;
     var last_nonblank_end: usize = p;
     while (p < body.end) {
@@ -1110,7 +1201,7 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
         var skip_to = nl; // the end of the lines that this one takes (an alias body)
         const blank = std.mem.trim(u8, line, " \t\r").len == 0;
         if (copy_start == null and std.mem.startsWith(u8, line, "import ")) {
-            try imports.append(gpa, std.mem.trimEnd(u8, line, " \t\r"));
+            try imports.append(gpa, user_src[p..][0..std.mem.trimEnd(u8, line, " \t\r").len]);
         } else if (copy_start == null and blank) {
             // leading blank line
         } else {
@@ -1135,7 +1226,8 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
                         const e = @min(aliasEnd(src[0..body.end], start_body, nl), body.end);
                         skip_to = e;
                         last_nonblank_end = @max(last_nonblank_end, p + std.mem.trimEnd(u8, src[p..e], " \t\r\n").len);
-                        try aliases.append(gpa, .{ .name = head, .body = std.mem.trim(u8, src[start_body..@min(e, body.end)], " \t\r\n"), .at = @intCast(p) });
+                        // The texts are parts of the caller's source.
+                        try aliases.append(gpa, .{ .name = user_src[p..][0..head.len], .body = trimSpan(src, start_body, e).text(user_src), .at = @intCast(p) });
                     }
                 } else if (!std.mem.eql(u8, name, "expect") and !std.mem.eql(u8, name, "import")) {
                     const off = p;
@@ -1477,5 +1569,100 @@ test "render: `{@render e key={k}}` splits the option from `e`; a bad option is 
         var ps2: Parser = .{ .src = bad, .gpa = arena.allocator(), .diag = &d2 };
         try std.testing.expectError(error.Reported, ps2.parseFile());
         try std.testing.expect(std.mem.indexOf(u8, d2.out.items, "RENDER") != null);
+    }
+}
+
+/// A script with the body `body`, parsed; null when boink reports it (`d` has the message).
+fn parseBody(a: std.mem.Allocator, body: []const u8, d: *Diag) !?File {
+    const src = try std.fmt.allocPrint(a, "<script lang=\"roc\" component>{s}</script>\n<p></p>\n", .{body});
+    d.* = .{ .gpa = a, .file = "C.boink", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = a, .diag = d };
+    return ps.parseFile() catch |e| if (e == error.Reported) null else return e;
+}
+
+test "an indented script: the scan gives what it gives at column 0, at the places of the source" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "\t", "\t\t", "    ", " " }) |i| for ([_][]const u8{ "\n", "\r\n" }) |nl| {
+        const lines = [_][]const u8{ "import /lib/A", "", "# A note.", "Binds : {", "\tcount : I64,", "}", "f : I64 -> I64", "f = |n|", "\tn", "", "s =", "\t\\\\a", "\t\\\\Binds : b" };
+        var body: std.ArrayList(u8) = .empty;
+        try body.appendSlice(a, nl);
+        for (lines) |l| try body.print(a, "{s}{s}{s}", .{ if (l.len == 0) "" else i, l, nl });
+        var d: Diag = undefined;
+        const file = (try parseBody(a, body.items, &d)).?;
+        const info = try scanScript(a, d.src, file.scripts[0].body);
+        try std.testing.expectEqual(@as(usize, 1), info.imports.len);
+        try std.testing.expectEqualStrings("import /lib/A", info.imports[0]);
+        try std.testing.expectEqual(@as(usize, 1), info.aliases.len);
+        try std.testing.expectEqualStrings("Binds", info.aliases[0].name);
+        try std.testing.expectEqualStrings("count", (try recordFields(a, info.aliases[0].body)).?[0].name);
+        try std.testing.expect(std.mem.startsWith(u8, d.src[info.aliases[0].at..], "Binds : {"));
+        // The text is a part of the source, so a tool finds its place.
+        try std.testing.expect(info.aliases[0].name.ptr == d.src[info.aliases[0].at..].ptr);
+        try std.testing.expectEqual(@as(usize, 2), info.names.len);
+        try std.testing.expectEqualStrings("f", info.names[0].text(d.src));
+        try std.testing.expectEqualStrings("s", info.names[1].text(d.src));
+        const flat = try outdent(a, d.src, file.scripts[0].body);
+        try std.testing.expectEqual(d.src.len, flat.len);
+        for (d.src, flat) |x, y| if (!std.ascii.isWhitespace(x)) try std.testing.expectEqual(x, y);
+        try std.testing.expect((try outdent(a, flat, file.scripts[0].body)).ptr == flat.ptr);
+    };
+}
+
+test "a definition on the line of the tag, after a space" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ " Binds : { n : I64 } ", " Binds : { n : I64 }\n", " Binds : { n : I64 }\n\tx = 1\n" }) |body| {
+        var d: Diag = undefined;
+        const file = (try parseBody(a, body, &d)).?;
+        const info = try scanScript(a, d.src, file.scripts[0].body);
+        try std.testing.expectEqualStrings("Binds", info.aliases[0].name);
+        try std.testing.expectEqualStrings("{ n : I64 }", info.aliases[0].body);
+        try std.testing.expectEqual(std.mem.count(u8, body, "x"), info.names.len);
+    }
+}
+
+test "INDENTATION: a definition that does not start where the first one does" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Bad = struct { body: []const u8, line: u32, col: u32, this: []const u8, base: []const u8 };
+    for ([_]Bad{
+        .{ .body = "\nx = 1\n\tBinds : { n : I64 }\n", .line = 3, .col = 2, .this = "1 tab", .base = "no indentation" },
+        .{ .body = "\n\tx = 1\nBinds : { n : I64 }\n", .line = 3, .col = 1, .this = "no indentation", .base = "1 tab" },
+        .{ .body = "\n\tx = 1\n    y = 2\n", .line = 3, .col = 5, .this = "4 spaces", .base = "1 tab" },
+        .{ .body = "\n  x = 1\n \ty = 2\n", .line = 3, .col = 3, .this = "tabs and spaces", .base = "2 spaces" },
+        .{ .body = "\n  x = 1\n\n  # A note.\n    expect x == 1\n", .line = 5, .col = 5, .this = "4 spaces", .base = "2 spaces" },
+        .{ .body = "\n\timport /lib/A\nimport /lib/B\n", .line = 3, .col = 1, .this = "no indentation", .base = "1 tab" },
+        // A line that goes on with a definition.
+        .{ .body = "\n\tBinds :\n    { n : I64 }\n", .line = 3, .col = 5, .this = "4 spaces", .base = "1 tab" },
+    }) |c| {
+        var d: Diag = undefined;
+        try std.testing.expect((try parseBody(a, c.body, &d)) == null);
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("INDENTATION", m.title);
+        try std.testing.expectEqual([2]u32{ c.line, c.col }, [2]u32{ m.line, m.col });
+        try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "This line starts with {s}, but the first definition of the script (line 2) starts with {s}. Give every definition of a script the same indentation: start this line with {s}.", .{ c.this, c.base, c.base }), m.body);
+    }
+    for ([_][]const u8{
+        "",
+        "\n",
+        "\n\t\n",
+        // Comments, blank lines and the lines of a multi-line string.
+        "\n# A note.\n\tx =\n\\\\y = 1\n  \n    # z = 1\n\t\t\\\\z = 1\n\tw = 1\n",
+        // Lines in brackets, also at column 0 and with other white space.
+        "\n\tBinds : {\nn : I64,\n    m : I64,\n}\n\tf = |a| {\n        b = a\n        b\n    }\n",
+        "\n\tT := [A, B].{\n\t\tis_eq : _\n\t\tname = |t| match t {\n\t\t\tA => \"${if x { \"}\" } else { \"{\" }}\"\n\t\t\tB => \"b\"\n\t\t}\n\t}\n\tx = 1\n",
+        "\n\tx = 1\n\t\t+ 2\n\ty = 1\n\t-1\n",
+        // It does not lex: Roc reports it.
+        "\n\tx = \"\n  y = 1\n",
+    }) |body| {
+        var d: Diag = undefined;
+        if ((try parseBody(a, body, &d)) == null) {
+            std.debug.print("{s}\n{s}", .{ body, d.out.items });
+            return error.TestUnexpectedResult;
+        }
     }
 }
