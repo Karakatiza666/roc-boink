@@ -370,7 +370,7 @@ if [ "$target" = arm64mac ]; then
 		bad rosetta "not a runner of x64mac"
 	elif ! arch -x86_64 /usr/bin/true 2> /dev/null; then
 		say "ok rosetta (x64mac links; no Rosetta, so it did not run)"
-	elif printf '{"op":"configure","boink":"smoke","schema":""}\n' | limit 60 arch -x86_64 "$r/runner" > "$out/rosetta.log" 2>&1 && grep -qF '"ok":true' "$out/rosetta.log"; then
+	elif printf '{"op":"configure","boink":"smoke","schema":"","host":"","dev":false}\n' | limit 60 arch -x86_64 "$r/runner" > "$out/rosetta.log" 2>&1 && grep -qF '"ok":true' "$out/rosetta.log"; then
 		say "ok rosetta"
 	else
 		bad rosetta "the x64mac runner did not answer configure"
