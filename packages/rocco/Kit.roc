@@ -1440,8 +1440,8 @@ stream! = |io, spec|
 				cells = Cells.new(opened.cells) ? |Refused(why)| "the cells: ${Str.join_with(why, ", ")}"
 				io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, cells: cells.restart(seed_of(spec, k.game.user)) }) })
 				(opened.load!)(io, land_desk({}))
-				match DevMode.only(|{}| {}) {
-					On({}) => tell_land!(io, spec)
+				match DevMode.only(|{}| io) {
+					On(host) => tell_land!(host, spec)
 					Off => {}
 				}
 			} else {
