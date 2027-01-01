@@ -7,7 +7,7 @@
 # | quick         | PyYAML, the tree-sitter CLI                                    |
 # | phone         | NDK 27.2, SDK 36, JDK 21, swiftc                               |
 # | macos-tools   | nothing (the macOS apps on the Linux test host)                |
-# | boink         | the esbuild of site/ (js_package)                              |
+# | boink, -more  | the esbuild of site/ (js_package)                              |
 # | web, web-*    | the headless shell with its sandbox; web-more: the esbuild     |
 # |               | of site/ (js-bundle)                                           |
 # | dvui          | Xvfb, the Vulkan loader                                        |
@@ -47,7 +47,9 @@ jobs:
           - group: macos-tools
             steps: boink-lsp-1,boink-lsp-2,boink-lsp-3,tutorial,tutorial-macos,macos-linux,macos-linux-spec,macos-gpu-test
           - group: boink
-            steps: boink-test-1,boink-test-2,boink-test-3,boink-test-4,boink-test-5,boink-test-6
+            steps: boink-test-1,boink-test-2,boink-test-3,boink-test-4,boink-test-5
+          - group: boink-more
+            steps: boink-test-6,boink-test-7,boink-test-8,boink-test-9
           - group: web
             steps: apps-1,apps-2,apps-3,e2e-web-1,e2e-web-2,e2e-web-3,e2e-web-4,e2e-web-5,e2e-web-6,e2e-web-7,spec-web-build,spec-web,spec-web-apps,sizes
           - group: web-more
@@ -112,7 +114,7 @@ jobs:
         run: tools/playwright/node_modules/.bin/playwright install-deps chromium
       # tests/boink/js_package/run.sh fails without it, and scripts/js-bundle.sh skips a part and passes.
       - name: esbuild, for a component file that imports a package
-        if: ${{ matrix.group == 'boink' || matrix.group == 'web-more' }}
+        if: ${{ startsWith(matrix.group, 'boink') || matrix.group == 'web-more' }}
         run: cd site && npm ci --ignore-scripts --no-audit --no-fund
       # editors/tree-sitter-boink/test/run.sh: 0.27.2 makes the committed src/, 0.27.3 does not.
       - name: tree-sitter CLI

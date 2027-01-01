@@ -45,7 +45,7 @@ BUILD = {
     "install": "no test: installs files",
     "uninstall": "no test: removes files",
     **{f"boink-tool-host-{t}": PART + "boink-tool-host" for t in ("x64musl", "arm64musl", "x64mac", "arm64mac", "x64win")},
-    "boink-test": "all of boink-test-1 to -6",
+    "boink-test": "all of boink-test-1 to -9",
     "boink-lsp-test": "all of boink-lsp-test-1 to -3",
     "web-apps": "all of web-apps-1 to -3",
     "web-apps-1": "ci.sh apps-1",

@@ -363,14 +363,14 @@ pub fn build(b: *std.Build) void {
         no_node_mutants.has_side_effects = true;
         no_node_mutants.step.dependOn(&golden.step);
         b.step("boink-test", "boink unit tests, tests/boink/ goldens and messages, roc check of the .boink examples").dependOn(&no_node_mutants.step);
-        // The same in six parts for scripts/ci.sh, because boink-test takes longer than one job may.
+        // The same in nine parts for scripts/ci.sh, because boink-test takes longer than one job may.
         const units = b.step("boink-test-1", "Part 1 of boink-test: the unit tests of boink and all mutants");
         for ([_]*std.Build.Step.Run{ devserve_mutants, app_path_mutants, plugin_path_mutants, roc_target_mutants }) |run| units.dependOn(&run.step);
         const no_node_alone = b.addSystemCommand(&.{ "python3", "-I", "tests/boink/no_node_mutants.py", b.graph.zig_exe, roc });
         no_node_alone.has_side_effects = true;
         for ([_]*std.Build.Step{ &boink_install.step, host_step, plugin_host_step, export_host_step }) |s| no_node_alone.step.dependOn(s);
         units.dependOn(&no_node_alone.step);
-        const shares = 5;
+        const shares = 8;
         for (1..shares + 1) |share| {
             const run = b.addSystemCommand(&.{ "scripts/boink-test.sh", boink_path, roc, b.fmt("{d}/{d}", .{ share, shares }) });
             run.has_side_effects = true;
