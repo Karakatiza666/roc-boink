@@ -1,7 +1,8 @@
 # Mutants of the labeled refresh and of `Frame.tell!` in the frame loop of the macOS engine (platforms/macos/engine/
 # frame_loop.zig; Android stages the same file): each edit must fail
 # tests/macos/frame-write.out or frame-tell.out.
-# Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC
+# Run by scripts/ci.sh step macos-linux: python3 -I tests/macos/frame_write_mutants.py ZIG ROC [K/N]
+# K/N: every Nth mutant, from the Kth. All six take more than the 600 s of one job.
 # A copy of the tree's layout (as scripts/macos-misplaced-mutant.sh: the Roc sources copied, the
 # rest linked) keeps one cache for all mutants. Exits 1 when a mutant survives, does not apply or
 # does not compile.
@@ -43,8 +44,10 @@ def main():
     copy_tree(root, work)
     path = os.path.join(work, F)
     text = open(path, encoding="utf-8").read()
+    k, n = (int(x) for x in sys.argv[3].split("/")) if len(sys.argv) > 3 else (1, 1)
+    mine = muts[k - 1 :: n] if 1 <= k <= n else []
     killed = 0
-    for name, old, new, *app in muts:
+    for name, old, new, *app in mine:
         app = app[0] if app else "frame-write"
         if text.count(old) != 1:
             print("NOT APPLIED:", name)
@@ -60,8 +63,8 @@ def main():
         if not failed and r.returncode != 0:
             print(log[-2000:])
     shutil.rmtree(work, ignore_errors=True)
-    print(f"frame write mutants: {killed} of {len(muts)} killed")
-    return 0 if killed == len(muts) else 1
+    print(f"frame write mutants: {killed} of {len(mine)} killed")
+    return 0 if mine and killed == len(mine) else 1
 
 
 if __name__ == "__main__":
