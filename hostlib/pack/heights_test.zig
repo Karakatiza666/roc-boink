@@ -157,3 +157,37 @@ test "a gentle hill has no steps in its slopes" {
         try testing.expect(@abs(c.slope(i, k, true, false) - 2 * gentle) < 0.012);
     };
 }
+
+test "a table has the bits of the heights of each cell of its block" {
+    var state = arenaOf();
+    defer state.deinit();
+    const arena = state.allocator();
+    const land = try samples.land(arena);
+    const block = try heights.encode(arena, &land, 0, -4, -4);
+    const table = try arena.create([heights.table_bytes]u8);
+    try samples.decode(arena, block, table);
+    const word = struct {
+        fn f(all: *const [heights.table_bytes]u8, n: usize) u32 {
+            return std.mem.readInt(u32, all[4 * n ..][0..4], .little);
+        }
+    }.f;
+    const step: f32 = @bitCast(word(table, 1));
+    var end: usize = 2 + 2 * 64;
+    for (0..64) |part| {
+        const head = word(table, 2 + 2 * part);
+        const low: i32 = @bitCast(word(table, 3 + 2 * part));
+        const bits = head >> 26;
+        try testing.expectEqual(end, head & 0x3ffffff);
+        end += (289 * bits + 31) / 32;
+        var c: Cell = undefined;
+        const at = [2]usize{ part % 8 * 16, part / 8 * 16 };
+        try samples.decode(arena, block[2 * (at[1] / 32 * 4 + at[0] / 32) ..], &c.bytes);
+        for (0..17) |k| for (0..17) |i| {
+            const bit = (k * 17 + i) * bits;
+            const pair = @as(u64, word(table, (head & 0x3ffffff) + bit / 32)) | @as(u64, word(table, (head & 0x3ffffff) + bit / 32 + 1)) << 32;
+            const over: i32 = @intCast(pair >> @intCast(bit % 32) & (@as(u64, 1) << @intCast(bits)) - 1);
+            try testing.expectEqual(c.height(at[0] % 32 + i, at[1] % 32 + k), @as(f32, @floatFromInt(low + over)) * step);
+        };
+    }
+    try testing.expectEqual(end, word(table, 0));
+}

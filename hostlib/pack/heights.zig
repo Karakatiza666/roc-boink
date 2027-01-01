@@ -30,6 +30,13 @@ const samples = squares + 1;
 /// The bytes of a cell: the head of an answer, the heights with the lowest and the highest one, and the vertices.
 pub const cell_bytes = head_bytes + data_bytes + mesh_bytes;
 const head_bytes = 40;
+/// The bytes of a table: the heights of a whole block for the steps of a game, which needs no vertices.
+pub const table_bytes = 4 * (2 + 2 * table_parts * table_parts + table_parts * table_parts * part_words);
+/// A part of a table has `part_squares` squares on a side and its own lowest height.
+const part_squares = 16;
+const table_parts = block_squares / part_squares;
+/// Of a part with 24 bits for each height.
+const part_words = ((part_squares + 1) * (part_squares + 1) * 24 + 31) / 32;
 const data_bytes = 4 * samples * samples + 8;
 const mesh_bytes = 16 * (samples * samples + 4 * samples);
 
@@ -211,12 +218,12 @@ fn codeMaterials(c: anytype, w: *Work) error{Damaged}!void {
 // ---------------------------------------------------------------- the decoder
 
 pub fn scratch(_: []const u8, size: usize) error{Damaged}!usize {
-    return if (size == cell_bytes) @sizeOf(Work) else error.Damaged;
+    return if (size == cell_bytes or size == table_bytes) @sizeOf(Work) else error.Damaged;
 }
 
-/// `in`: the slice after its first head.
+/// `in`: the slice after its first head. `out` takes the cell of the slice, or the table of its block.
 pub fn decode(memory: []align(16) u8, in: []const u8, out: []u8) error{Damaged}!void {
-    if (out.len != cell_bytes) return error.Damaged;
+    if (out.len != cell_bytes and out.len != table_bytes) return error.Damaged;
     const after, const body = try afterHeads(in);
     const cell = slices - 1 - after;
     const w: *Work = @ptrCast(memory.ptr);
@@ -225,7 +232,46 @@ pub fn decode(memory: []align(16) u8, in: []const u8, out: []u8) error{Damaged}!
     var r: nib.Reader = .init(body[at..]);
     try code(&r, w, @intCast(h.level), null);
     if (!r.atEnd()) return error.Damaged;
+    if (out.len == table_bytes) return writeTable(w, h, out);
     writeCell(w, h, cell % block_cells, cell / block_cells, out);
+}
+
+/// The words in use and the metres of a step (f32). Then for each part, row by row: where its first word is,
+/// with the bits of a height from bit 26 on, and its lowest height in steps. Then the heights of each part above
+/// that, row by row from the lowest bit on. A part starts at a new word.
+fn writeTable(w: *const Work, h: Head, out: []u8) void {
+    var head: Words = .{ .out = out, .at = 8 };
+    var words: Words = .{ .out = out, .at = 8 + 8 * table_parts * table_parts };
+    for (0..table_parts) |pz| for (0..table_parts) |px| {
+        var low: i32 = max_height;
+        var high: i32 = -max_height;
+        for (0..part_squares + 1) |k| for (partRow(w, px, pz, k)) |v| {
+            low = @min(low, v);
+            high = @max(high, v);
+        };
+        const bits = 32 - @as(u32, @clz(high - low));
+        head.put(@as(u32, @intCast(words.at / 4)) | bits << 26);
+        head.put(@bitCast(low));
+        var held: u64 = 0;
+        var count: u32 = 0;
+        for (0..part_squares + 1) |k| for (partRow(w, px, pz, k)) |v| {
+            held |= @as(u64, @intCast(v - low)) << @intCast(count);
+            count += bits;
+            if (count >= 32) {
+                words.put(@truncate(held));
+                held >>= 32;
+                count -= 32;
+            }
+        };
+        if (count > 0) words.put(@truncate(held));
+    };
+    @memset(out[words.at..], 0);
+    std.mem.writeInt(u32, out[0..4], @intCast(words.at / 4), .little);
+    std.mem.writeInt(u32, out[4..8], metres(1, h.step), .little);
+}
+
+fn partRow(w: *const Work, px: usize, pz: usize, k: usize) *const [part_squares + 1]i32 {
+    return w.heights[index(@intCast(px * part_squares), @intCast(pz * part_squares + k))..][0 .. part_squares + 1];
 }
 
 /// The heads of the slices after this one, and the body. The body starts with a byte that no head has.

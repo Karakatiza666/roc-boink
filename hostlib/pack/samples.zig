@@ -355,5 +355,6 @@ fn addHeights(arena: Allocator, all: *std.ArrayList(Sample)) !void {
     for ([_]struct { u5, i32, i32, usize }{ .{ 0, -4, -4, 0 }, .{ 0, 0, 0, 6 }, .{ 1, -4, -4, 15 }, .{ 3, 0, 0, 0 } }) |b| {
         const slice = try heights.encode(arena, &source, b[0], b[1], b[2]);
         try all.append(arena, .{ .name = "heights", .slice = slice[2 * b[3] ..], .size = heights.cell_bytes });
+        if (b[0] == 0) try all.append(arena, .{ .name = "table of heights", .slice = slice, .size = heights.table_bytes });
     }
 }
