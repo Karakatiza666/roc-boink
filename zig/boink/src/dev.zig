@@ -483,7 +483,7 @@ const Session = struct {
         const dev = n.dev;
         const io = dev.io;
         dev.lookApp();
-        var s = stamp(io, dev.app_dir, &dev.watch);
+        var s = stampOf(io, dev.app_dir, &dev.watch, .poll);
         if (!std.meta.eql(s, n.app_stamp)) {
             // Wait until the files stay the same for one poll (an editor may write in steps).
             var since = now(io);
@@ -701,11 +701,11 @@ fn projectDev(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, o: Op
             root_www_stamp = w;
             for (sessions) |n| if (n.dev.good > 0 and !n.dev.failed) try n.dev.post(.{ .reload = .{ .build = n.dev.good, .nokeep = n.dev.nokeep() } });
         }
-        var seen = project.serverStamp();
+        var seen = project.serverStamp(.poll);
         if (seen == project.server_stamp) continue;
         while (true) {
             try io.sleep(.fromMilliseconds(o.poll_ms), .awake);
-            const again = project.serverStamp();
+            const again = project.serverStamp(.all);
             if (again == seen) break;
             seen = again;
         }
@@ -1318,18 +1318,18 @@ const Dev = struct {
             const stage_dir = std.fs.path.join(a, &.{ dir, ".boink", std.fs.path.stem(file) }) catch return;
             d.watch = watchOf(a, d.io, dir, stage_dir) catch .{};
         }
-        d.server_stamp = d.serverStamp();
+        d.server_stamp = d.serverStamp(.all);
     }
 
     /// One number for the sources of the project's server (`watchServer`) and its `Build.roc`.
-    fn serverStamp(d: *Dev) u64 {
+    fn serverStamp(d: *Dev, files: enum { all, poll }) u64 {
         var buf: [4096]u8 = undefined;
         var fixed: std.heap.FixedBufferAllocator = .init(&buf);
         const build_file = std.fs.path.join(fixed.allocator(), &.{ d.app_dir, runnerm.build_file }) catch return 0;
         var sum = stampFile(d.io, Io.Dir.cwd(), build_file);
         const srv = d.app_server orelse return sum;
         const file = std.fs.path.join(fixed.allocator(), &.{ d.app_dir, srv.file }) catch return sum;
-        const s = stamp(d.io, std.fs.path.dirname(file) orelse ".", &d.watch);
+        const s = stampOf(d.io, std.fs.path.dirname(file) orelse ".", &d.watch, if (files == .all) .all else .poll);
         sum +%= s.boink +% s.other +% s.css;
         return sum;
     }
@@ -2021,9 +2021,18 @@ pub const Watch = struct {
     npm: []const []const u8 = &.{},
     /// The directories of the local packages and platforms of the app.
     packages: []const []const u8 = &.{},
+    /// The last stamp of the modules below `packages`; null: there are none.
+    modules: ?*ModuleStamp = null,
     /// Of the app directory, which can be below a package.
     app_inode: Io.File.INode = 0,
 };
+
+/// How often an idle loop stamps the modules of the local packages. A game has hundreds of them:
+/// with a stamp in each poll, an idle loop takes a fifth of a core or more.
+const modules_ms = 250;
+
+/// The stamp of the modules below the packages of a `Watch`, and when it was made (`now`).
+const ModuleStamp = struct { sum: u64 = 0, empty: u64 = 0, at_ms: ?i64 = null };
 
 /// The files in the bundle of the component files (bundle.zig), a line for each: `<stage>/js-files`.
 const sources_file = "js-files";
@@ -2101,6 +2110,10 @@ pub fn watchOf(a: std.mem.Allocator, io: Io, app_dir: []const u8, stage_dir: []c
     }
     for (imported.items) |f| try code.append(a, f.path);
     w.packages = packages.items;
+    if (w.packages.len > 0) {
+        w.modules = try a.create(ModuleStamp);
+        w.modules.?.* = .{};
+    }
     w.app_inode = if (cwd.statFile(io, app_dir, .{})) |st| st.inode else |_| 0;
     var templates: std.ArrayList([]const u8) = .empty;
     if (cwd.readFileAlloc(io, try std.fs.path.join(a, &.{ stage_dir, watch_file }), a, .limited(16 << 20))) |text| {
@@ -2230,7 +2243,9 @@ fn stamp(io: Io, dir_path: []const u8, w: *const Watch) Stamp {
 /// `.sources`: not the files of `w.npm`, and of the other files in the app directory only the `.roc`, `.css` and `.js` files, and
 /// those that a source there names in quotes, as an import does. A build can write a log there, and
 /// then a build for each change in a build would never end.
-fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sources }) Stamp {
+/// `.poll`: all files, but the modules of packages can be as old as `modules_ms`. It is for the look
+/// that finds a change; what follows a change needs a stamp of this moment.
+fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, poll, sources }) Stamp {
     var sum: Stamp = .{};
     for (w.deps) |p| sum.boink +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
     var app = Io.Dir.cwd().openDir(io, dir_path, .{}) catch return sum;
@@ -2243,7 +2258,7 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
         sum.css +%= h;
         if (h != 0) sum.other +%= std.hash.Wyhash.hash(0, x.source);
     }
-    if (files == .all) for (w.npm) |p| {
+    if (files != .sources) for (w.npm) |p| {
         sum.other +%= stampEmpty(io, Io.Dir.cwd(), p, &sum.empty);
     };
     var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return sum;
@@ -2270,7 +2285,15 @@ fn stampOf(io: Io, dir_path: []const u8, w: *const Watch, files: enum { all, sou
     // The route tree (RT3): a file added, removed or edited there is a build (level 1). Its
     // files are components of the router, and level 2 swaps no component module.
     stampTree(io, dir, "routes", &sum.other, &sum.empty, 0);
-    for (w.packages) |p| stampModules(io, Io.Dir.cwd(), p, w.app_inode, &sum.other, &sum.empty, 0);
+    if (w.modules) |m| {
+        const age_ms = if (m.at_ms) |at| now(io) - at else modules_ms;
+        if (files != .poll or age_ms >= modules_ms) {
+            m.* = .{ .at_ms = now(io) };
+            for (w.packages) |p| stampModules(io, Io.Dir.cwd(), p, w.app_inode, &m.sum, &m.empty, 0);
+        }
+        sum.other +%= m.sum;
+        sum.empty +%= m.empty;
+    }
     for (w.sources) |f| stampTree(io, dir, f, &sum.sources, &sum.empty, 0);
     stampTree(io, dir, sitem.assets_dir, &sum.assets, &sum.empty, 0);
     stampFolders(io, dir, dir_path, w, &sum.boink, &sum.empty) catch {};
@@ -2874,6 +2897,40 @@ test "watchOf: a local package and a platform: an edit, a new module, a removed 
     const s = stamp(io, app_dir, &w);
     try std.testing.expect(s.boink != last.boink);
     try std.testing.expectEqual(last.other, s.other);
+}
+
+test "a poll: the modules of a package wait for their time; an edit beside the app and each other stamp do not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "app");
+    try tmp.dir.createDirPath(io, "theme");
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/app.roc", .data = "app [main] { t: \"../theme/main.roc\" }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "theme/main.roc", .data = "package [] {}\n" });
+    const app_dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/app", .{tmp.sub_path});
+    const w = try watchOf(a, io, app_dir, try std.fs.path.join(a, &.{ app_dir, ".boink/app" }));
+    const first = stampOf(io, app_dir, &w, .poll);
+    try std.testing.expectEqual(first, stamp(io, app_dir, &w));
+
+    // The last stamp of the modules is not old in this test.
+    w.modules.?.at_ms = now(io) + std.time.ms_per_hour;
+    try tmp.dir.writeFile(io, .{ .sub_path = "theme/New.roc", .data = "" });
+    try std.testing.expectEqual(first, stampOf(io, app_dir, &w, .poll));
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/B.roc", .data = "x = 1\n" });
+    const edited = stampOf(io, app_dir, &w, .poll);
+    try std.testing.expect(edited.other != first.other);
+
+    const all = stamp(io, app_dir, &w);
+    try std.testing.expect(all.other != edited.other and all.empty != edited.empty);
+    // A poll never gives an older stamp than the one before it.
+    try std.testing.expectEqual(all, stampOf(io, app_dir, &w, .poll));
+
+    try tmp.dir.deleteFile(io, "theme/New.roc");
+    w.modules.?.at_ms = now(io) - modules_ms;
+    try std.testing.expectEqual(edited, stampOf(io, app_dir, &w, .poll));
 }
 
 test "watchOf (PL1b): virtual modules from the claims, deps; a dep in the app directory counts once" {
