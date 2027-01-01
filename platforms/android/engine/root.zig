@@ -21,6 +21,9 @@ comptime {
     _ = shared;
 }
 
+/// The services of a Mac (svc_io.zig) are off in this library on glibc too: a JVM test has no host for them.
+pub const boink_android = true;
+
 /// The router history is the mobile one: a pop drops the entries after it (nav.zig).
 pub const boink_nav_mobile = true;
 

@@ -15,7 +15,7 @@ const engine = @import("root.zig");
 const Store = @import("store");
 const sched_mod = @import("sched");
 
-pub const on = !builtin.abi.isAndroid() and (builtin.os.tag == .macos or builtin.os.tag == .linux);
+pub const on = !builtin.abi.isAndroid() and !@hasDecl(@import("root"), "boink_android") and (builtin.os.tag == .macos or builtin.os.tag == .linux);
 const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 
 const Pool = hostio.pool.Pool;
