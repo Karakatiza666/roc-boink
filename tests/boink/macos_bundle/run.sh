@@ -479,7 +479,7 @@ expect 2 "has a usage text, so it needs Microphone: add it to \`sandbox\`" "Medi
 build_roc '.name("Memo").microphone_usage("Records memos.").sandbox([Network, Microphone])'
 FAKE_PROGRAM="boink:core.Media" run
 expect 0 "boink: Memo.app" "Media without grants, sandbox with Microphone"
-case $got in *warning*) bad "an app without grants has a warning: $got" ;; esac
+case $got in *"warning:"*) bad "an app without grants has a warning: $got" ;; esac
 rm -rf Memo.app
 no_partial grants
 

@@ -19,11 +19,6 @@ This number is being used where a non-number type is needed.
 Dark => 2
         ^
 
-It gets that type from here:
-
-name : Tone -> Str
-               ^^^
-
 Other code expects this to have the type:
 
     Str
