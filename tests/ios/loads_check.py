@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`Loaded` and `View.load` in the live iOS app in the booted simulator (docs/LOAD_DESIGN.md 3, LD4), for the job `live` of ios.yml.
+"""`Loaded` and `View.load` in the live iOS app in the booted simulator (docs/LOAD_DESIGN.md 3, LD4), for the section ios-live of the Mac job (macos.yml).
 
     python3 -I tests/ios/loads_check.py APP_ID OUT_DIR
 

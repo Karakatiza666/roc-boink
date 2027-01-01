@@ -3,7 +3,7 @@
 # Talon runs `roc build --opt=speed` of the app bundle on the user's Mac; roc links the app with
 # its own lld and libSystem.tbd (no SDK) into the boink executable.
 #
-#   scripts/boink-tool-mac.sh ci         (on a Mac: the job boinktool of .github/workflows/macos.yml)
+#   scripts/boink-tool-mac.sh ci         (on a Mac: the section boinktool of the Mac job of .github/workflows/macos.yml)
 #   scripts/boink-tool-mac.sh self-test  (on Linux: the signature check and its mutants)
 #
 # ci, on an arm64 Mac, with no Apple tool in the build's environment (env -i, DEVELOPER_DIR=/nonexistent):

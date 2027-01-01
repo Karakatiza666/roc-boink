@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RB1: is the macOS platform bundle reproducible? (the macos.yml job `macrepro`)
+"""RB1: is the macOS platform bundle reproducible? (the section `macrepro` of the Mac job of macos.yml)
 
   scripts/macos-repro.py compare ROOT_A ROOT_B VERSION
   scripts/macos-repro.py --self-test

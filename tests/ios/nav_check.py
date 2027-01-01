@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The native stack of the live iOS app in the simulator (docs/MOBILE_NAVIGATION_DESIGN.md, NV12), for the job `live` of ios.yml.
+"""The native stack of the live iOS app in the simulator (docs/MOBILE_NAVIGATION_DESIGN.md, NV12), for the section ios-live of the Mac job (macos.yml).
 
     python3 -I tests/ios/nav_check.py script APP         prints BOINK_IOS_PROBE for APP (sheets, tabs, dialog)
     python3 -I tests/ios/nav_check.py check APP CONSOLE  checks the console of that run; exit 1 when a line is missing or wrong

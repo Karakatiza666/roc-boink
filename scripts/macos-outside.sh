@@ -2,7 +2,7 @@
 # An outside user's build of a macOS app (platforms/macos/README.md, "Runner checks"): only what a
 # user would get is copied to a directory outside the checkout, and the app is built there with the
 # Command Line Tools (no Xcode). `stage` copies a stand-in from the checkout, not the platform bundle of
-# scripts/release-macos.sh (the release-bundle job builds an app from that). `stubs`, `build` and
+# scripts/release-macos.sh (the release-bundle section builds an app from that). `stubs`, `build` and
 # `launch` read only STAGE_DIR.
 #
 #   scripts/macos-outside.sh stage DIR        copy the stand-in of a release into DIR (outside the checkout)
@@ -107,7 +107,7 @@ launch() { # dir app
 gaps() {
 	note "### This job against the macOS platform bundle of a release (checked against this checkout)"
 	if grep -q '^macos_release()' "$ROOT/scripts/release-macos.sh"; then
-		note "- \`scripts/release-macos.sh bundle\` makes the platform bundle roc-boink-macos: the prebuilt libhost.a and .tbd stubs generated from its undefined symbols, so a user's link needs no Apple tool. The release-bundle job builds an app from it with no SDK; this job does not read it, its stage is a stand-in from the checkout"
+		note "- \`scripts/release-macos.sh bundle\` makes the platform bundle roc-boink-macos: the prebuilt libhost.a and .tbd stubs generated from its undefined symbols, so a user's link needs no Apple tool. The release-bundle section builds an app from it with no SDK; this section does not read it, its stage is a stand-in from the checkout"
 	else
 		note "- **no macOS platform bundle: scripts/release-macos.sh has no macos_release**"
 	fi

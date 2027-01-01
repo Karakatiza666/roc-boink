@@ -10,7 +10,7 @@
 #   x64win      windows-latest (Git Bash): the pinned roc, and the files of `hosts`.
 #   npm         scripts/npm-field.sh: `npm` of Build.roc with npm, pnpm, Yarn and bun (ci/npm-tools) against a
 #               registry of the test. On Windows it takes the files of `hosts`.
-# The macOS job is `plugin` of macos.yml (ci/macos-jobs).
+# The macOS run is the section `plugin` of the Mac job of macos.yml (ci/macos-jobs).
 name: plugin-targets
 on:
   workflow_dispatch:

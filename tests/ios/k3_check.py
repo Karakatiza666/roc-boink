@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loads in a template app in the booted simulator (K3, docs/LOAD_DESIGN.md 10), for the job `live` of ios.yml.
+"""Loads in a template app in the booted simulator (K3, docs/LOAD_DESIGN.md 10), for the section ios-live of the Mac job (macos.yml).
 
     python3 -I tests/ios/k3_check.py APP_ID OUT_DIR
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The hydrate and await specs in real Safari (docs/BOINK_CONSOLIDATE.md row BR1, the Safari half),
 # through SafariDriver and scripts/safari-spec.py. For the macOS runner (.github/workflows/macos.yml,
-# job safari); it needs sudo (safaridriver --enable) and a logged-in GUI session.
+# the section safari of the Mac job); it needs sudo (safaridriver --enable) and a logged-in GUI session.
 #
 #   scripts/safari-spec.sh
 #

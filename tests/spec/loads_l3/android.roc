@@ -10,7 +10,7 @@ import core.Template
 import core.View
 import Loads
 
-# Loads.roc on the Android platform (tests/android/loads.steps; built for iOS by the job live of ios.yml).
+# Loads.roc on the Android platform (tests/android/loads.steps; built for iOS by the section ios-live of the Mac job, macos.yml).
 Model : Loads.Model
 
 main = App.{ init!, view, ops }

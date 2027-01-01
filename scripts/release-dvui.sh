@@ -38,8 +38,8 @@
 #       the sizes (download, expanded, each executable). Counter also links for arm64glibc,
 #       x64mingw and arm64mac (the targets the platform has; nothing here can run them).
 #   scripts/release-dvui.sh mac-targets OUT_DIR
-#       (on an Apple silicon Mac; the job release-bundle) the arm64mac half of the platform
-#       bundle, which Linux cannot make (SDL3 needs the SDK frameworks): zig builds both hosts
+#       (on an Apple silicon Mac; the release-bundle section of the Mac job) the arm64mac half of the
+#       platform bundle, which Linux cannot make (SDL3 needs the SDK frameworks): zig builds both hosts
 #       for macOS 15, and OUT_DIR gets window/ (libhost.a, libSDL3.a, libaccesskit.a and the
 #       .tbd stubs, scripts/macos-stub-gen.py) and headless/ (libhost.a and its stubs, none
 #       when it needs libSystem only), gpu/ (wgpu-native and wgpu-native.md), window.inputs and headless.inputs (the link line of the

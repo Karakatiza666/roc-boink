@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The devices, files, sounds, saves, texts, GPU and frame loop of a live iOS app in the booted simulator (job `game` of ios.yml).
+"""The devices, files, sounds, saves, texts, GPU and frame loop of a live iOS app in the booted simulator (the section ios-game of the Mac job, macos.yml).
 
     python3 -I tests/ios/game_check.py APP OUT_DIR [FINGERS]
 

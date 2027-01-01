@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The iOS half of a release: the platform `roc-boink-ios` as one Roc URL bundle, made on the Mac (the workflow job
-# `release-bundle`), with the two package bundles it names. Nothing is signed: no Apple account.
+# The iOS half of a release: the platform `roc-boink-ios` as one Roc URL bundle, made on the Mac (the section
+# `release-bundle` of the Mac job), with the two package bundles it names. Nothing is signed: no Apple account.
 #
 #   scripts/release-ios.sh build
 #       (Mac) the libraries of the bundle: `zig build -Dgpu ios-engine ios-wgpu anim-test boink` (the GPU downloads wgpu-native, and its

@@ -41,8 +41,8 @@
 #   scripts/release-tools.sh archive-one TARGET VERSION OUT_DIR
 #       after `build-one TARGET`: that target's archive alone into OUT_DIR, with
 #       ARCHIVE.sha256 (`sha256sum` format) beside it; no manifest row. The macOS workflow's
-#       job boink-macos-archive makes the aarch64-macos one on Linux, and release-bundle tests it
-#       on the Mac (scripts/release-macos.sh boink-archive).
+#       Linux job boink-macos-archive makes the aarch64-macos one, and the release-bundle section of the
+#       Mac job tests it on the Mac (scripts/release-macos.sh boink-archive).
 #   scripts/release-tools.sh check OUT_DIR
 #       the checks of the archives that the manifest names: one row per target, its sha256 and
 #       bytes; the archive's file list; the binary's format (file(1)); no build-machine path in

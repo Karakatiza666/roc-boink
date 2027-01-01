@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The macOS half of a release: the platform `roc-boink-macos` as one Roc URL bundle, made on
-# the Mac (the workflow job `release-bundle`), with the two package bundles it names.
+# the Mac (the section `release-bundle` of the Mac job), with the two package bundles it names.
 #
 #   scripts/release-macos.sh bundle VERSION [OUT_DIR]
 #       (Mac, after `scripts/macos.sh host` and `host-check`) OUT_DIR (default

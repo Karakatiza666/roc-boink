@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`pf.WebSocket` in the booted simulator, for the job `live` of ios.yml.
+"""`pf.WebSocket` in the booted simulator, for the section ios-live of the Mac job (macos.yml).
 
     python3 -I tests/ios/websocket_check.py APP_ID OUT_DIR
 

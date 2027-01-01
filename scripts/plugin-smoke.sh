@@ -2,7 +2,7 @@
 # Real plugin builds and static exports on the machine it runs on
 # (docs/design/plugin-hosts-design.md 7.2, 11):
 # Linux (x64, arm64), macOS (arm64, x64) or Windows x64 in Git Bash. The workflow
-# plugin-targets and the job `plugin` of macos.yml run it.
+# plugin-targets and the section `plugin` of the Mac job of macos.yml run it.
 #
 #   scripts/plugin-smoke.sh          from any directory; output in build/plugin-smoke/
 #

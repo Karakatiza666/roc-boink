@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The check of the static wgpu-native for iOS, on a Mac (.github/workflows/ios-wgpu.yml). First run
+# The check of the static wgpu-native for iOS, on a Mac (the section ios-wgpu of .github/workflows/macos.yml). First run
 # `zig build -Dgpu ios-wgpu`.
 #   run.sh link TARGET SDK LIB_DIR OUT.app   triangle.m linked with LIB_DIR/libwgpu_native.a
 #   run.sh sim OUT.app                       the app in the booted simulator: its pixel checks must pass

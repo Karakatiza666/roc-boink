@@ -104,4 +104,4 @@ All are killed in both forms on the three runtimes (`check.py mutants`). No muta
 
 ## Run it
 
-The workflow `.github/workflows/ios-nav-probe.yml` runs on each push to the branch `ios-ci-nav-probe`. On a Mac: `experiments/ios-nav-probe/run.sh newest uikit out`. The second word is `uikit`, `swiftui` or `mutants`. A UIKit answer that is not "yes", or a mutant that lives, fails the job; a SwiftUI "no" is only printed. For a new iOS version, add its image to the workflow.
+The Mac job of `.github/workflows/macos.yml` runs the probe for each line `ios-nav-probe RUNTIME PART` of `ci/macos-jobs` (RUNTIME `oldest` or `newest`, PART `uikit`, `swiftui` or `mutants`), with Xcode 26.3 on the job's image. On a Mac: `experiments/ios-nav-probe/run.sh newest uikit out`. A UIKit answer that is not "yes", or a mutant that lives, fails the run; a SwiftUI "no" is only printed. The job selects Xcode 26.3, so it does not run the iOS 27.2 part of the final run above (the image `xcode-27` with Xcode 27.2). For a new iOS version, run the probe on a Mac with that Xcode.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Remote images of the live iOS app in the booted simulator: images_check.py APP_ID OUT_DIR (the app of tests/android/images,
-built for iOS with the base http://127.0.0.1:8766, installed; job live of .github/workflows/ios.yml).
+built for iOS with the base http://127.0.0.1:8766, installed; the section ios-live of the Mac job, .github/workflows/macos.yml).
 
 It serves the files of tests/android/images.py and starts the app twice. First start: each URL is asked for once (three images
 have one of them), the large image is decoded small, the missing one fails with 404. Second start, a new process: only the
