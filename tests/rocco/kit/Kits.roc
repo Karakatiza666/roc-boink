@@ -21,6 +21,8 @@ import rocco.Show
 import sound.Speakers
 import stage.Stage
 import stream.Cells
+import stream.Land
+import terrain.HeightTable
 import terrain.Terrain
 import Cove
 import CovePacks
@@ -186,6 +188,39 @@ expect {
 		Err(Broken) => (0, 0)
 	}
 	Kit.world(Kit.play(k0, owner, Dots.start(10))).score == 77 and read == (77, 10) and Kit.world(Kit.play(k0, Dots.spec, Dots.start(10))).score == 0
+}
+
+# A new world and a save have the heights of the land of the old world. Here the table of the land is the score.
+expect {
+	owner : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
+	owner = {
+		canvas: "board",
+		picture: Dots.spec.picture,
+		keys: Dots.spec.keys,
+		game: Dots.spec.game,
+		start: Dots.spec.start,
+		show: Dots.spec.show,
+		heights: { ..Kit.heights({ path: "a.land", edge: 32, levels: 1 }, { of: |_| HeightTable.none, put: |w, _| w }), keep: |old, next| { ..next, score: old.score } },
+	}
+	ready = Fake.ready(owner, Dots.start(64))
+	k0 = { ..ready, game: { ..ready.game, user: { ..ready.game.user, score: 77 } } }
+	read = Kit.reload(k0, owner, |game| if (game.user.score < 1000) Ok({ ..game, user: Dots.start(10) }) else Err(Broken)).map_ok(|k| Kit.world(k).score)
+	Kit.world(Kit.play(k0, owner, Dots.start(10))).score == 77 and read == Ok(77)
+}
+
+# While the heights load, the status has their part. This land has two blocks, and the game has no pack.
+expect {
+	bytes = [0x444E_414C, 1, F32.to_bits(32), 1, 0, 0, 8, 4, 1, 0, 60, 60, 0, 0].fold([], |out, n| n.to_u64().append_le_bytes_to(out, 4) ?? [])
+	table = HeightTable.new(Land.read("a.land", bytes) ?? crash "the index of the test").with_block(1, [1])
+	part = Kit.heights({ path: "a.land", edge: 32, levels: 1 }, { of: |_| table, put: |w, _| w })
+	ready = Fake.ready(Dots.spec, Dots.start(64))
+	after = |status| {
+		k = (part.idle)({ ..ready, status }, input(0))
+		(k.status, k.told)
+	}
+	packs = ready.library.progress(0)
+	part_done = (packs.done + 6000).to_f32() / (packs.total + 12000).to_f32()
+	after(Loading(0)) == (Loading(part_done), View) and after(Loading(part_done)).1 == Nothing and after(Ready) == (Ready, Nothing)
 }
 
 # `passes` gets the cues of all steps of a frame, each one once: a hit gives 1 point and one cue, and

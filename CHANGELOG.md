@@ -22,6 +22,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 - A web page of a game preloads the add-ons of its load and the index of its asset packs.
 - `rocco`: `stream` of `Kit.Spec` has `looks` in place of `seed` for a number that changes only how the cells look, such as snow. Each cell stays in the picture until its new one is here.
 - `rocco`, `live`: in `boink dev` a changed height picture of `Kit.land` is in the running game with no build. `Live.land` gives the new heights to the colliders, the bodies on them and the ways of the game.
+- `rocco`: `heights` of `Kit.Spec` loads the heights of a whole land into the world of a game (`Kit.heights`, `HeightTable` of rocconstein), for steps far from the loaded cells.
 - `rocco`: `RoccoAssets.To` has an optional `open!`, for a tool that loads the packs of another app.
 - Android and iOS: the element `<overlay>` lays controls over a picture, each at its `anchor`, and `fill` and `radius` give a `column`, `row`, `form` or `scroll` a background that can be translucent. A finger beside the controls is on the game. On macOS an `<overlay>` takes many children with an `anchor`, a click between the controls is on the picture, and `Mac.Color` has `Rgba`.
 - Android: a `<text>` with no `color` has the `on_surface` of the nearest `palette`, as on iOS.
