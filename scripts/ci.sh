@@ -202,7 +202,7 @@
 #                      static export and `boink dev`; skipped without Playwright)
 #   npm-field          scripts/npm-field.sh  (`npm` of Build.roc: the npm of tools/node installs from a registry of
 #                      the test, with no network; skipped without Playwright, as the tools come together)
-#   gpu-web, spec-web-gpu-1..14, worker-web, web-addons-NAME, tape   zig build with the same name: the browser
+#   gpu-web, spec-web-gpu-1..15, worker-web, web-addons-NAME, tape   zig build with the same name: the browser
 #                      tests of gpu.js and game.js, jobs.js, the add-ons (device, asset, audio, text, saves) and
 #                      a tape, with their mutants
 #   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
@@ -490,7 +490,8 @@
 # slot (16G) also with JOB_TIER=medium. Use medium only for steps measured as medium
 # (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
 # memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
-# one job may take on this machine: a larger value is clamped to 600 with a note; a step
+# one job may take on this machine: a larger value is clamped to 600 with a note; LONG_CAPS
+# has the steps with a longer cap on a runner; any other step
 # that needs longer is split into parts, as e2e-web-1 to e2e-web-7),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
@@ -519,9 +520,9 @@ SKIP=""
 OUT=$ROOT/.tmp/ci
 RESULTS=""
 LIST=0
-STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
+STEPS="pins fmt boink-build package-toml tutorial tutorial-desktop tutorial-dvui tutorial-macos tutorial-phone glue roc-repros plugin-e2e plugin-cross apps-1 apps-2 apps-3 test-roc test-roc-host test-native test-node core-marks sound-pins-check tailwind-check e2e-native boink-lsp-1 boink-lsp-2 boink-lsp-3 boink-test-1 boink-test-2 boink-test-3 macos-upstream macos-artifacts macos-engine macos-linux macos-linux-spec macos-gpu-test grammar vscode e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web-build spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 e2e-templates-3 e2e-templates-4 l3-sets browser-env wgsl-gpu-test dev-web js-component js-bundle npm-files npm-field gpu-web spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 worker-web web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape release release-tools release-boink-tool release-dvui release-apps sizes jfb mobile-check anim-test gpu-zig-test gpu-present-x11 gpu-packages-test rocco mandelbrot-kernels ios-core-test ios-engine ios-archive ios-release-test mobile-mutants android-archive android-engine-test android-linux-test android-gpu-test dev-android dev-ios dev-android-assets dev-ios-assets android-runtime-test mobile-parity android-batch-replay android-apk dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui-1 spec-dvui-2 spec-dvui-3 spec-dvui-mutants spec-dvui-gpu dvui-gpu-window dvui-gpu-window-mutants dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-3 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-window-wayland blitz-windows-wayland blitz-dev-window-wayland blitz-gpu-surface blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke game-tapes games-release"
 # The web steps that open a port of their own and that only this list names.
-WEB_PORT_STEPS="spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape"
+WEB_PORT_STEPS="spec-web-gpu-1 spec-web-gpu-2 spec-web-gpu-3 spec-web-gpu-4 spec-web-gpu-5 spec-web-gpu-6 spec-web-gpu-7 spec-web-gpu-8 spec-web-gpu-9 spec-web-gpu-10 spec-web-gpu-11 spec-web-gpu-12 spec-web-gpu-13 spec-web-gpu-14 spec-web-gpu-15 web-addons-device web-addons-asset web-addons-audio web-addons-text web-addons-saves tape"
 # blitz-cross in --only or --skip: the group of the four cross steps; boink-lsp the group of
 # its three parts; spec-dvui the group of its four parts; apps the group of its three parts.
 APPS_STEPS=apps-1,apps-2,apps-3
@@ -658,6 +659,19 @@ capped() {
 # heavy slot; every other step keeps the tier of the run.
 HEAVY_STEPS=" blitz-host tutorial tutorial-desktop test-roc test-roc-host dvui-test-engine release-boink-tool macos-linux-spec "
 
+# LONG_CAPS: NAME:SECONDS, the steps of GPU specs with a cap of three times their measured time. The cap
+# ends a step that hangs; it is no budget of a product. They took 463 to 862 s here under load, and a
+# runner of GitHub with 4 cores and no GPU can need more than 600 s. Not with JOB_TIER or CI_TIMEOUT:
+# the 600 s protect the shared machine.
+LONG_CAPS=" spec-web-gpu-1:1620 spec-web-gpu-7:1390 spec-web-gpu-9:2590 spec-web-gpu-11:1710 spec-web-gpu-12:1440 spec-web-gpu-13:1660 spec-web-gpu-15:2090 "
+# cap_of NAME: the seconds that a job of step NAME may take.
+cap_of() {
+	case $LONG_CAPS in
+	*" $1:"*) [ -n "$TIER${CI_TIMEOUT:-}" ] || { set -- "${LONG_CAPS#*" $1:"}"; echo "${1%% *}"; return; } ;;
+	esac
+	echo "$TIMEOUT"
+}
+
 # run_capped NAME CMD...: capped, also when NAME is not wanted (a step that a wanted step needs).
 # A step of HEAVY_STEPS runs in a heavy slot (16G) when the run has a JOB_TIER (the assignments
 # before a function call hold for that call only); without JOB_TIER, as every other step.
@@ -666,6 +680,7 @@ run_capped() {
 		TIER=heavy MEM=16G run_capped "$@"
 		return
 	fi
+	local TIMEOUT=$(cap_of "$1")
 	name=$1
 	shift
 	t0=$(now)

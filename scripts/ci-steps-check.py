@@ -67,7 +67,7 @@ BUILD = {
     "lazy-release-check": "scripts/spec-web.sh (ci.sh spec-web) runs its script",
     "sound-pins": "no test: writes a file",
     "e2e-web": "all of e2e-web-1 to -7",
-    "spec-web-gpu": "all of spec-web-gpu-1 to -14",
+    "spec-web-gpu": "all of spec-web-gpu-1 to -15",
     "web-addons": "all of web-addons-device to -saves",
     "e2e-templates": "all of e2e-templates-1 to -4",
     "spec-web-mutants": "all of spec-web-mutants-1 to -7",

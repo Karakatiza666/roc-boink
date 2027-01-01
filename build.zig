@@ -24,7 +24,7 @@
 //!   zig build e2e-templates  the template browser tests (scripts/boink-e2e.sh)
 //!   zig build e2e-templates-1 to -4  its four parts, one CI step each
 //!   zig build spec-web-gpu  the shared GPU specs and examples/mandelbrot on the web with WebGPU, and mutants (scripts/spec-web-gpu.sh)
-//!   zig build spec-web-gpu-1 to -14  its parts: the specs and examples/mandelbrot, the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, the frame loop mutants 1 to 8, 9 to 16, 17 to 23, the cube spike and the render mutants, the render mutants, the cube mutants, and four with the mutants of examples/mandelbrot
+//!   zig build spec-web-gpu-1 to -15  its parts: the specs and examples/mandelbrot, the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, the frame loop mutants 1 to 8, 9 to 16, 17 to 23, the cube spike and the render mutants, the render mutants, the cube mutants, four with the mutants of examples/mandelbrot, and the last render mutants
 //!   zig build gpu-packages-test, mandelbrot-kernels  the numeric and Mandelbrot packages; the generated kernels
 //!   zig build gpu-web  core GpuDevice and Gpu on the web: www, a built site, a single file, mutants (scripts/gpu-web.sh)
 //!   zig build worker-web  core Worker on the web (scripts/worker-web.sh)
@@ -761,20 +761,21 @@ pub fn build(b: *std.Build) void {
     }
     {
         // The shared GPU specs (docs/design/gpu-worker-design.md 9.1: tests/spec/specs/gpu_*.scm) on
-        // the web runner with WebGPU, and its mutants (scripts/spec-web-gpu.sh). In fourteen
+        // the web runner with WebGPU, and its mutants (scripts/spec-web-gpu.sh). In fifteen
         // parts, one CI step each, well under 300 s each: -1 the specs and examples/mandelbrot,
         // -2 to -4 the gpu.js mutants 1 to 5, 6 to 10, 11 to 14, -5 to -7 the frame loop mutants,
         // -8 the cube spike (tests/e2e/cube_web.mjs) and render mutants 1 to 9, -9 the other render
-        // mutants, -10 the mutants of the cube spike, -11 to -14 the mutants of examples/mandelbrot.
+        // mutants to 37, -10 the mutants of the cube spike, -11 to -14 the mutants of examples/mandelbrot,
+        // -15 the render mutants from 38 on.
         // One step took 573 s under load. The parts hold one lock, so they never run at once.
         // spec-web-gpu runs all of them.
         const all = b.step("spec-web-gpu", "The shared GPU specs (tests/spec/specs/gpu_*.scm) and examples/mandelbrot on the web runner with WebGPU, and their mutants (scripts/spec-web-gpu.sh)");
-        for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14" }) |part| {
+        for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15" }) |part| {
             const run = b.addSystemCommand(&.{ "scripts/spec-web-gpu.sh", roc, opt, e2e_web_port, part });
             run.has_side_effects = true;
             run.step.dependOn(host_step);
             if (boink_step) |boink| run.step.dependOn(boink);
-            b.step(b.fmt("spec-web-gpu-{s}", .{part}), b.fmt("Run part {s} of the GPU web specs (scripts/spec-web-gpu.sh {s}): 1 the specs and examples/mandelbrot, 2 to 4 the gpu.js mutants, 5 to 7 the mutants of the frame loop and the command list, 8 the cube spike and render mutants, 9 the render mutants, 10 the cube mutants, 11 to 14 the mutants of examples/mandelbrot", .{ part, part })).dependOn(&run.step);
+            b.step(b.fmt("spec-web-gpu-{s}", .{part}), b.fmt("Run part {s} of the GPU web specs (scripts/spec-web-gpu.sh {s}): 1 the specs and examples/mandelbrot, 2 to 4 the gpu.js mutants, 5 to 7 the mutants of the frame loop and the command list, 8 the cube spike and render mutants, 9 the render mutants, 10 the cube mutants, 11 to 14 the mutants of examples/mandelbrot, 15 the last render mutants", .{ part, part })).dependOn(&run.step);
             all.dependOn(&run.step);
         }
     }
