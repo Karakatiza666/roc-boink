@@ -227,6 +227,7 @@ Games of [rocconstein](https://github.com/Karakatiza666/rocconstein) on Boink.
 
 ### Breaking
 
+- `rocco`: a game of 0.0.9 moves to `Kit.loop`, which does the load, the input and the draws. Gone are `RoccoGpu.sprites!`, `solid!`, `depth!`, `size_of`, `follow!` and `follow_solid!`, `RoccoFrame.game_labels`, `loop_labels` and `commands`, and `RoccoInput.eval` (now `actions`, with a `Bindings`). `RoccoFrame.spec` takes the `Game.Spec`, and `RoccoFrame.out` the `Game.State`. The changes of the engine packages are in the CHANGELOG of rocconstein.
 - Web: on a tag with a hyphen, `name={expr}` sets the property of the element if its class has one, and then writes no attribute. CSS that selects on such an attribute needs another selector. A call that gives a type with `to_str` and no JSON form needs `.to_str()`: `color={pick(user).to_str()}`. The handlers of such an element run after its own listeners, and not at all for an event that a listener stops before it comes to the element.
 - DVUI templates: a `pad` text that is not 1 or 4 numbers is a boink error. Before, `boink check` accepted `pad="0 16"` and the app failed when it started. The order of 4 numbers is left, top, right, bottom, which is not the order of CSS, so the CSS short forms stay refused.
 - DVUI templates: `title` on an element other than `<window>`, `<expander>` and `<menu>` is UNKNOWN ATTRIBUTE. It drew nothing there. In a `<dialog>`, write the title as a `<label>`.
