@@ -13,6 +13,7 @@ app [Model, main] {
 	rb: "../../../.tmp/rocconstein/packages/core/main.roc",
 	rocco: "../../../packages/rocco/main.roc",
 	sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
+	samples: "../../../.tmp/rocconstein/tests/samples/main.roc",
 	stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
 	stream: "../../../.tmp/rocconstein/packages/stream/main.roc",
 	terrain: "../../../.tmp/rocconstein/packages/terrain/main.roc",
@@ -122,7 +123,6 @@ full_loop = Kit.loop(full_spec, "dots", Lens.new(|m| m.dots, |m, f| { ..m, dots:
 full_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 full_spec = {
 	canvas: "board",
-	picture: Dots.spec.picture,
 	keys: Dots.spec.keys,
 	game: Dots.spec.game,
 	start: Dots.spec.start,
@@ -156,7 +156,6 @@ cove_kept = |m, fixed, now| {
 panel_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 panel_spec = {
 	canvas: "board",
-	picture: Dots.spec.picture,
 	keys: Dots.spec.keys,
 	game: Dots.spec.game,
 	start: Dots.spec.start,

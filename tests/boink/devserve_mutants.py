@@ -57,7 +57,7 @@ def main():
         names = [l for l in h if l.startswith(("pub const Reply ", "pub const max_answer "))]
     with open(os.path.join(d, "ask.zig"), "w", encoding="utf-8") as h:
         h.writelines(names)
-    for name in ("live.zig", "text.zig"):
+    for name in ("live.zig", "srcmap.zig", "text.zig"):
         shutil.copy(os.path.join("zig/boink/src", name), d)
 
     def test(m, _):

@@ -94,7 +94,7 @@ RoccoAssets :: [].{
 	run! : RoccoAssets.To(s), Io(s), Library.Job => Try(RoccoAssets.Done, Str)
 	run! = |to, io, job| {
 		device = to.screen.device
-		free_clips!(to.sound, job.free.clips)
+		RoccoAssets.free_clips!(to.sound, job.free.clips)
 		RoccoAssets.free!(device, job.free.textures)
 		var $sheets = []
 		var $problem = Ok({})
@@ -147,6 +147,17 @@ RoccoAssets :: [].{
 			device.free!(id)
 		}
 	}
+
+	free_clips! : [NoSound, Sound(Audio(s))], List(U32) => {}
+	free_clips! = |sound, clips|
+		match sound {
+			NoSound => {}
+			Sound(audio) => {
+				for id in clips {
+					audio.free!({ id, ns: 0, channels: 0 })
+				}
+			}
+		}
 }
 
 # The one write of the branches: the compiler makes a copy of a write for each function that it gets.
@@ -210,7 +221,7 @@ with_groups! = |to, sheets, filled| {
 	match RoccoAssets.groups!(to, sheets, 1) {
 		Ok(groups) => Ok({ loaded: { clips, data, textures: sheets.map(|s| s.texture) }, groups })
 		Err(text) => {
-			free_clips!(to.sound, clips)
+			RoccoAssets.free_clips!(to.sound, clips)
 			Err(text)
 		}
 	}
@@ -337,23 +348,12 @@ clips! = |sound, sounds, paths, files|
 						$clips = $clips.append(clip.id)
 					}
 					Err(e) => {
-						free_clips!(sound, $clips)
+						RoccoAssets.free_clips!(sound, $clips)
 						return Err(at_slice(paths, s.from, e))
 					}
 				}
 			}
 			Ok($clips)
-		}
-	}
-
-free_clips! : [NoSound, Sound(Audio(s))], List(U32) => {}
-free_clips! = |sound, clips|
-	match sound {
-		NoSound => {}
-		Sound(audio) => {
-			for id in clips {
-				audio.free!({ id, ns: 0, channels: 0 })
-			}
 		}
 	}
 

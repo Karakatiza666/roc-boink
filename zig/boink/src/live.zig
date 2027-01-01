@@ -59,6 +59,8 @@ pub const Uses = struct {
     module: []const u8,
     name: []const u8,
     file: []const u8,
+    /// `plugin.Value`: another text that says the same as the name of the file.
+    taken: []const u8 = "",
     /// `plugin.Value`: its key has all other names of the module, so a use of them is no problem.
     others_in_key: bool = false,
     /// The places of the value.
@@ -69,6 +71,7 @@ pub const Uses = struct {
 
     pub fn read(u: *Uses, a: std.mem.Allocator, text: Text) !void {
         if (std.mem.indexOf(u8, text.code, try textm.print(a, "\"{s}\"", .{u.file})) != null) u.takes = true;
+        if (u.taken.len > 0 and std.mem.indexOf(u8, text.code, u.taken) != null) u.takes = true;
         var lines = std.mem.splitScalar(u8, text.code, '\n');
         while (lines.next()) |raw| {
             const line = std.mem.trim(u8, raw, " \t\r");
@@ -232,6 +235,11 @@ test "Uses: the key of a `plugin.Value` has the other names" {
     try std.testing.expectEqual(null, try u.problem(a));
     try u.read(a, try .of(a, "Page.roc", "\n\ny = Sky.rows\n", try srcmap.parse(a, "# source Page.boink\n3 1 12 5 12\n")));
     try std.testing.expectEqualStrings("the app has `Sky.rows` at 2 places: app.roc:2, Page.boink:12", (try u.problem(a)).?);
+    for ([_][]const u8{ "spec = { sky: Sky.game }\n", "x = f(Sky.game)\n" }, [_]bool{ true, false }) |src, takes| {
+        var other: Uses = .{ .module = "Sky", .name = "game", .file = "Sky.rows", .taken = "sky: Sky.game", .others_in_key = true };
+        try other.read(a, try .of(a, "app.roc", src, null));
+        try std.testing.expectEqual(takes, try other.problem(a) == null);
+    }
 }
 
 test "imports, withPackages and bytesOf" {

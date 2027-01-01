@@ -1,5 +1,6 @@
 import Field
 import Land
+import Scenery
 import areas.Areas
 import areas.Heights
 import debug.Survey
@@ -19,7 +20,6 @@ import rocco.RoccoFrame
 import rocco.Show
 import scene.Ref
 import save.Save
-import stage.Stage
 import terrain.Water
 import text.Book
 
@@ -59,7 +59,7 @@ Walk :: [].{
 	spec : Kit.Spec(Walk.W, Walk.Act, {}, [Nothing])
 	spec = {
 		canvas: "field",
-		picture: { ..Stage.solid, clear: { r: 0.5, g: 0.7, b: 0.9, a: 1 } },
+		scenery: Scenery.game,
 		keys: Bindings.new([], []),
 		game,
 		start: |_| start,
@@ -74,7 +74,7 @@ Walk :: [].{
 			height: |x, z| start.heights.at(flat, x, z),
 			material: |_, _| 0,
 			materials: [{ colour: 0xFF30_6050, rough: 0.9 }],
-			ground: Kit.painted_ground(start.picture),
+			ground: Kit.painted_ground(|_, _| start.picture),
 			water: Kit.water,
 		}),
 		live: Live.tables({
@@ -293,8 +293,7 @@ looked = |w, { frame, .. }| {
 show : Walk.W, Show -> Show
 show = |w, s| {
 	seen = s.eye(Deep(over.camera()))
-		.light(Sun({ toward: { x: 0.3, y: 0.9, z: -0.2 }, colour: { x: 2.4, y: 2.4, z: 2.4 }, casts: False }))
-		.light(Ambient({ up: { x: 0.5, y: 0.5, z: 0.5 }, down: { x: 0.2, y: 0.2, z: 0.2 } }))
+		.scenery(Scenery.day)
 	written = seen.repaint_ground_in(w.version, w.boxes, 0, w.picture.data)
 	drawn = written.remake_ground(w.rises, w.risen, |x, z| w.heights.at(flat, x, z)).painted_terrain().water(w.waters, 0)
 	match DevMode.only(|{}| author(drawn, w)) {

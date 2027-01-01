@@ -17,7 +17,7 @@ for above, kind, text in blocks:
     if kind == "sh":
         print(text, end="")
         continue
-    name = re.search(r"`(\w+\.\w+)`", above)
+    name = re.search(r"`([\w/]+\.\w+)`", above)
     if not name:
         sys.exit(f"{path}: no file name above the block {text.splitlines()[0]!r}")
     print(f"cat >{'>' if above.startswith('Add') else ''} {name.group(1)} <<'BLOCK'\n{text}BLOCK")

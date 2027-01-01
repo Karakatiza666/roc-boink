@@ -26,8 +26,10 @@ import rocco.RoccoFrame
 import rocco.RoccoInput
 import rocco.RoccoSound
 import rocco.Show
+import samples.Samples
 import sound.Sound
 import sound.Speakers
+import stage.Quality
 import stage.Stage
 import text.Book
 
@@ -62,7 +64,7 @@ Cove :: [].{
 	In : Actions(Cove.Act)
 
 	spec : Kit.Spec(Cove.W, Cove.Act, Cove.Ev, Cove.Cue)
-	spec = { canvas: "board", picture, keys, game, start: |_| Cove.start(500), show, models: Kit.draw_models, packs: Kit.packs([Cove.cove_pack]), sounds: Speakers.take, rumble: Rumble.take, room: { models: 12000, voices: 64 } }
+	spec = { canvas: "board", scenery, keys, game, start: |_| Cove.start(500), show, models: Kit.draw_models, packs: Kit.packs([Cove.cove_pack]), sounds: Speakers.take, rumble: Rumble.take, room: { models: 12000, voices: 64 } }
 
 	## The pack `cove` of CovePacks.roc.
 	cove_pack : Handle.Pack
@@ -93,7 +95,7 @@ Cove :: [].{
 			mapper: Mapper.new({}),
 			speakers: Speakers.new({ voices: 64 }).on_port(port),
 			rumble: Rumble.none,
-			stage: Stage.new(picture).install(parts),
+			stage: Stage.new((scenery.quality)(0).config()).install(parts),
 			models: Models.new(12000),
 			enc: Encoder.new({}),
 			devices: List.with_capacity(256),
@@ -184,8 +186,8 @@ show = |w, s|
 		.music(wind)
 		.hud(w.loot, loot)
 
-picture : Stage.Config
-picture = { ..Stage.solid, frame_bytes: 2097152 }
+scenery : Quality.Game
+scenery = Samples.game([("frame_bytes", 2097152)])
 
 coin_model : Handle.Model
 coin_model = { id: 0x1_0000 }

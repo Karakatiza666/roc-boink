@@ -9,6 +9,7 @@ import draw.Draw
 import draw.Models
 import input.Rebind
 import math.Camera
+import samples.Samples
 import text.Book
 import rb.Game
 import rocco.Extra
@@ -116,7 +117,6 @@ expect {
 held_spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 held_spec = {
 	canvas: "board",
-	picture: Dots.spec.picture,
 	keys: Dots.spec.keys,
 	game: { ..Dots.spec.game, phases: Dots.spec.game.phases.append(Game.custom({ name: "waits", turn: |w, x| (w, x), ready: |w, x, _| (w, x, False), run: |g, x, _| (g, x) })) },
 	start: Dots.spec.start,
@@ -174,7 +174,6 @@ expect {
 	owner : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	owner = {
 		canvas: "board",
-		picture: Dots.spec.picture,
 		keys: Dots.spec.keys,
 		game: Dots.spec.game,
 		start: Dots.spec.start,
@@ -195,7 +194,6 @@ expect {
 	owner : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	owner = {
 		canvas: "board",
-		picture: Dots.spec.picture,
 		keys: Dots.spec.keys,
 		game: Dots.spec.game,
 		start: Dots.spec.start,
@@ -229,7 +227,6 @@ expect {
 	burning : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	burning = {
 		canvas: "board",
-		picture: Dots.spec.picture,
 		keys: Dots.spec.keys,
 		game: Dots.spec.game,
 		start: Dots.spec.start,
@@ -301,7 +298,7 @@ expect {
 # A text of the page is told, so that the view reads the game again, also in a pause.
 expect {
 	heard : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-	heard = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, told: |k, _| k }
+	heard = { canvas: "board", keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show, told: |k, _| k }
 	mail = Frame.Arrivals.empty({}).answer({ tag: 0x8000_0003, stamp: 0, bytes: "ar".to_utf8() }).bytes()
 	text = Frame.decode({ fixed: Fake.fixed({ now_ns: Kits.begin_ns + 16666667, held: False, arrival: 0 }), events: [], readbacks: [], mail })
 	quiet = Kit.turn(heard, Kit.mode(Fake.ready(heard, Dots.start(64)), Paused), input(0))
@@ -311,7 +308,7 @@ expect {
 # The game hears its hits: with no `sounds`, the lists of commands are other ones.
 expect {
 	silent : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-	silent = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
+	silent = { canvas: "board", keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
 	hit : U64, DotsKit, DotsKit -> Bool
 	hit = |n, a, b| n > 0 and (Kit.out(a).commands != Kit.out(b).commands or hit(n - 1, Kit.turn(Dots.spec, a, fire(100 - n)), Kit.turn(silent, b, fire(100 - n))))
 	hit(90, Fake.ready(Dots.spec, Dots.start(640)), Fake.ready(silent, Dots.start(640)))
@@ -336,7 +333,7 @@ expect {
 expect {
 	k = Fake.ready(Dots.spec, Dots.start(1))
 	{ models, cells, speakers, .. } = k.parts.get()
-	stage = Stage.new({ ..Stage.light_solid, shine: Stage.sky_map }).install({ ..Fake.parts, map: { texture: 40, numbers: 41 } }).turn()
+	stage = Stage.new({ ..Samples.direct, shine: Stage.sky_map }).install({ ..Fake.parts, map: { texture: 40, numbers: 41 } }).turn()
 	entry = { name: "sky", ids: 7, needs: [], files: [{ variant: Any, path: "sky.pack", size: 174224 }], blocks: [], sheets: [], models: [], images: [], sounds: [], fonts: [], clips: [], data: [{ file: 0, at: 0, len: 174224, size: 174224, codec: Raw }] }
 	pack = { id: 1, ids: 7 }
 	panorama = List.repeat(7.U8, 174224)
@@ -387,7 +384,6 @@ expect {
 	base : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	base = {
 		canvas: "board",
-		picture: Dots.spec.picture,
 		keys: Dots.spec.keys,
 		game: Dots.spec.game,
 		start: Dots.spec.start,
@@ -397,7 +393,6 @@ expect {
 	panel : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	panel = {
 		canvas: base.canvas,
-		picture: base.picture,
 		keys: base.keys,
 		game: base.game,
 		start: base.start,
@@ -429,7 +424,6 @@ expect {
 	spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 	spec = {
 		canvas: "board",
-		picture: Dots.spec.picture,
 		keys: Dots.spec.keys,
 		game: Dots.spec.game,
 		start: Dots.spec.start,
@@ -448,6 +442,19 @@ expect {
 	[before, pressed, waiting, again, after] == [(1, False, 0), (1, True, 1), (1, True, 0), (2, False, 1), (3, False, 0)]
 }
 
+# The kit keeps the row of the quality of `drawn`.
+expect {
+	files = Samples.game([])
+	k = Kit.new({ ..Dots.spec, scenery: files })
+	(k.art.quality(), k.drawn((files.quality)(0)).art.quality()) == (0, 1)
+}
+
+# A picture and a lamp get the numbers of the build, until `boink dev` has others.
+expect {
+	k = Kit.new(Dots.spec)
+	k.art.now() == Built and k.art.with_rows({ numbers: [1], sets: [2] }).with_models(k.art.models()).with_sprites(k.art.sprites()).now() == Changed({ numbers: [1], sets: [2] })
+}
+
 # A spec that lacks the code of a part names the line to add, before the load asks for the GPU.
 expect {
 	lacks : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue) -> Str
@@ -457,14 +464,15 @@ expect {
 			Err(why) => why
 		}
 	flat : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-	flat = { canvas: "board", picture: Dots.spec.picture, keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
-	deep = { ..flat, picture: Stage.light_solid }
+	flat = { canvas: "board", keys: Dots.spec.keys, game: Dots.spec.game, start: Dots.spec.start, show: Dots.spec.show }
+	deep = { ..flat, scenery: Samples.game([]) }
 	lacks(flat) == ""
 		and lacks(deep).contains("`models: Kit.draw_models`")
 		and lacks({ ..deep, models: Kit.draw_models }) == ""
 		and lacks({ ..deep, models: Kit.no_models }) == ""
 		and lacks({ ..flat, models: Kit.no_models }) == ""
-		and lacks({ ..flat, models: Kit.draw_models }).contains("remove `models`")
+		and lacks({ ..flat, models: Kit.draw_models }).starts_with("a picture in 2D draws no models")
+		and lacks({ ..flat, scenery: Samples.game([("flat", 1)]), models: Kit.draw_models }) == "a picture in 2D draws no models"
 		and lacks({ ..flat, library: Library.defaults }).contains("`packs: Kit.packs([])`")
 		and lacks({ ..flat, library: Library.defaults, packs: Kit.packs([]) }) == ""
 }
@@ -503,27 +511,27 @@ expect {
 	lit(256) == 0 and lit(258) == 2
 }
 
-# `boink dev` looks at each turn: a picture that leaves lamps out, a spot too wide for its shadow, a loop whose picture lacks
-# the shadows, and a box, for which only the task wakes. The view learns of a new fault, and a fault stays.
+# `boink dev` looks at each turn: a picture that leaves lamps out, a spot too wide for its shadow, a picture
+# in 3D of a game with no `scenery`, and a box, for which only the task wakes. The view learns of a new fault, and a fault stays.
 expect {
-	with_shadows = { ..Stage.solid, spots: Stage.spot_shadows({ size: 64 }) }
+	with_shadows = { ..Samples.hdr, spots: Stage.spot_shadows({ size: 64 }) }
 	ready = Fake.ready(Cove.spec, Cove.start(500))
 	eye = Deep(Camera.look_at({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }))
 	point = Point({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 } })
 	spot = |outer| Spot({ at: { x: 0, y: 0, z: 5 }, range: 1, colour: { x: 1, y: 1, z: 1 }, toward: { x: 0, y: -1, z: 0 }, inner: 0.3, outer, casts: Bool.True })
 	lit = |k, picture, lamps| { ..k, parts: k.parts.edit(|p| { ..p, stage: lamps.fold(Stage.new(picture).install(Stage.no_parts).turn().begin(eye, { width: 640, height: 480, scale: 1 }), |s, l| s.light(l)).finish() }) }
 	seen = |k| {
-		told = Kit.checked(with_shadows, k)
+		told = Kit.checked(True, k)
 		(told.fault.split_on(" ").take_first(4), told.told)
 	}
 	right = lit(ready, with_shadows, [spot(1.3)])
 	wide = lit(ready, with_shadows, [spot(1.5)])
-	drawn = |library| Kit.checked(Cove.spec.picture, Kit.turn(Cove.spec, { ..ready, library }, input(1))).told
+	drawn = |library| Kit.checked(True, Kit.turn(Cove.spec, { ..ready, library }, input(1))).told
 	bare = Library.new({ ..Library.defaults, packs: [Cove.cove_pack] }).builtin(Models.built_in({}))
 	seen(right) == ([""], Nothing)
 		and seen(lit(ready, with_shadows, List.repeat(point, 257))) == (["a", "picture", "left", "out"], View)
 		and seen(wide) == (["a", "`Spot`", "with", "`casts`"], View)
-		and Kit.checked(Stage.solid, right).fault.starts_with("the picture lacks `spots`:")
+		and Kit.checked(False, right).told == View and Kit.checked(False, Kit.turn(Dots.spec, Fake.ready(Dots.spec, Dots.start(64)), input(1))).told == Nothing
 		and seen({ ..wide, fault: "old" }) == (["old"], Nothing) and seen({ ..wide, status: Loading(0) }) == ([""], Nothing)
 		and drawn(Fake.library({})) == Nothing and drawn(bare) == Net
 }

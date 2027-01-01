@@ -12,6 +12,7 @@ app [Model, main] {
 	rb: "../../../.tmp/rocconstein/packages/core/main.roc",
 	rocco: "../../../packages/rocco/main.roc",
 	sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
+	samples: "../../../.tmp/rocconstein/tests/samples/main.roc",
 	stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
 	text: "../../../.tmp/rocconstein/packages/text/main.roc",
 }

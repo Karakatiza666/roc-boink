@@ -1,3 +1,4 @@
+import Scenery
 import Yard
 import input.Actions
 import input.Bindings
@@ -6,7 +7,6 @@ import rb.Game
 import rocco.Kit
 import rocco.RoccoFrame
 import rocco.Show
-import stage.Stage
 
 ## The level Yard.rocl with a camera that stands still.
 Place :: [].{
@@ -25,7 +25,7 @@ Place :: [].{
 	W : { steps : U64 }
 
 	spec : Kit.Spec(Place.W, Place.Act, Place.Ev, Place.Cue)
-	spec = { canvas: "yard", picture: { ..Stage.solid, clear: { r: 0.5, g: 0.7, b: 0.9, a: 1 } }, keys: Bindings.new([], []), game, start: |_| { steps: 0 }, show, models: Kit.draw_models }
+	spec = { canvas: "yard", scenery: Scenery.game, keys: Bindings.new([], []), game, start: |_| { steps: 0 }, show, models: Kit.draw_models }
 
 	status : Kit(w, a, ev, c) -> Str
 	status = |k|
@@ -51,6 +51,5 @@ game = {
 show : Place.W, Show -> Show
 show = |_, s|
 	s.eye(Deep(Camera.look_at({ x: -6, y: 11, z: -20 }, { x: 0, y: 0, z: 0 })))
-		.light(Sun({ toward: { x: 0.5, y: 0.8, z: -0.45 }, colour: { x: 2.6, y: 2.4, z: 2.1 }, casts: True }))
-		.light(Ambient({ up: { x: 0.45, y: 0.55, z: 0.7 }, down: { x: 0.2, y: 0.18, z: 0.15 } }))
+		.scenery(Scenery.day)
 		.level(Yard.built)

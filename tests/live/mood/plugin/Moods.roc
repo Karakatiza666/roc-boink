@@ -70,6 +70,7 @@ with_value = |pictures, name, value|
 		[] => []
 	}
 
+module_of : List(Picture) -> { module : { name : Str, text : Str }, value : BoinkPlugin.Value }
 module_of = |pictures| {
 	number = |p, field| p.values.find_last(|(name, _)| name == field.name).map_ok(|(_, value)| value) ?? "0"
 	rows = Str.join_with(pictures.map(|p| Str.join_with(fields.map(|f| number(p, f)), " ")), ";")

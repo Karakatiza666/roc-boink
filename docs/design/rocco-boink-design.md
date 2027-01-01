@@ -311,8 +311,7 @@ The frame of a picture: one frame buffer, one command list, and the phases `Cast
 s = stage
 	.turn()
 	.begin(Deep(camera), { width, height, scale: 1 })
-	.light(Sun({ toward: { x: 0.3, y: 1, z: 0.2 }, colour: { x: 1, y: 0.95, z: 0.9 }, casts: Bool.True }))
-	.light(Ambient({ up: { x: 0.3, y: 0.35, z: 0.4 }, down: { x: 0.15, y: 0.12, z: 0.1 } }))
+	.mood(Scenery.day)
 # the drawing packages add their draws to `s`
 commands = s.finish().commands()
 ```
@@ -651,7 +650,7 @@ The README of `lint` lists the rules. A comment `# lint: ok, <why>` removes a fi
 untold : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
 untold = {
 	canvas: "dots",
-	picture: { ..Stage.flat, clear: { r: 0.063, g: 0.055, b: 0.11, a: 1 } },
+	scenery: Scenery.game,
 	keys,
 	game,
 	start: |_| Dots.start(Title, 1, English),

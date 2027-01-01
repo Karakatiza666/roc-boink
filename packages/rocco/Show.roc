@@ -2,6 +2,7 @@ import anim.Anim
 import assets.Handle
 import assets.Library
 import assets.Look
+import devmode.DevMode
 import draw.Draw
 import draw.Models
 import draw.Pen
@@ -10,6 +11,7 @@ import rb.Store
 import scene.Level
 import sound.Sound
 import sound.Speakers
+import stage.Mood
 import stage.Stage
 import stream.Cells
 import terrain.Terrain
@@ -70,7 +72,7 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 		{ stage: a2, models: b2, speakers: d2, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
 	}
 
-	## The light of a sky: a `.hdr` panorama of a pack, with `shine: Stage.sky_map` in the `Stage.Config`.
+	## The light of a sky: a `.hdr` panorama of a pack, with `sky_map = true` in `[quality.desktop]`.
 	## Call it in each `show`. The light is black until the pack is loaded.
 	sky : Show, Handle.Data -> Show
 	sky = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, panorama| {
@@ -80,6 +82,32 @@ Show :: { stage : Stage, models : Models, speakers : Speakers, library : Library
 		}
 		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
 	}
+
+	## The sun, the sky and the air of the picture: a `Picture` of the text files or a blend, such as
+	## `Scenery.day.over(Scenery.night, w.dusk)`. Call it after `eye`. A later `light` replaces the sun or the sky.
+	scenery : Show, m -> Show where [m.mood : m -> Mood, m.frame : m -> Mood.Frame]
+	scenery = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, mood| {
+		a2 = match DevMode.only(|{}| art.now()) {
+			On(Changed(rows)) => a.mood(mood.mood().with_rows(rows))
+			_ => a.mood(mood)
+		}
+		{ stage: a2, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }
+	}
+
+	## A lamp of the text files: `s.lamp(Scenery.street, { at, toward })`. `toward`: where a spot shines.
+	lamp : Show, l, { at : { x : F32, y : F32, z : F32 }, toward : { x : F32, y : F32, z : F32 } } -> Show where [l.light : l, Mood.Now, { at : { x : F32, y : F32, z : F32 }, toward : { x : F32, y : F32, z : F32 } } -> Stage.Light]
+	lamp = |s, kind, place| {
+		one = kind.light(s.now(), place)
+		s.light(one)
+	}
+
+	## For the look of water, which then changes in `boink dev`: `Scenery.pond.look(s.now())`.
+	now : Show -> Mood.Now
+	now = |s|
+		match DevMode.only(|{}| s.art.now()) {
+			On(changed) => changed
+			Off => Built
+		}
 
 	light : Show, Stage.Light -> Show
 	light = |{ stage: a, models: b, speakers: d, library, art, cells, alpha: e, size: f, device: h, groups: i, extra }, l| {

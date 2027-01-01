@@ -18,6 +18,7 @@ package
 		roc: "nightly-2026-12-28-23ebd0a",
 		rocco: "../../../packages/rocco/main.roc",
 		sound: "../../../.tmp/rocconstein/packages/sound/main.roc",
+		samples: "../../../.tmp/rocconstein/tests/samples/main.roc",
 		stage: "../../../.tmp/rocconstein/packages/stage/main.roc",
 		stream: "../../../.tmp/rocconstein/packages/stream/main.roc",
 		terrain: "../../../.tmp/rocconstein/packages/terrain/main.roc",

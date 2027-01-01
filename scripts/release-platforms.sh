@@ -478,7 +478,7 @@ release() { # VERSION [RELEASE_DIR]
 	release_android "$version" "$rel"
 	[ -z "$engine" ] || game_headers "$rel" "$engine"
 	sums "$rel"
-	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api plugin-markdown plugin-rocl ${engine:+plugin-assets plugin-lint }roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
+	echo "[release-platforms] $rel: $(echo $PLATFORMS | sed 's/[^ ]*/roc-boink-&/g') roc-boink-plugin roc-boink-plugin-api plugin-markdown plugin-rocl ${engine:+plugin-assets plugin-lint plugin-scenery }roc-boink-dvui-platform roc-boink-dvui roc-boink-tool roc-boink-android roc-boink-mobile in manifest.json, urls.txt and SHA256SUMS; the boink archives and the boink app bundle in manifest.json and SHA256SUMS" >&2
 }
 TAB=$'\t'
 one_core_header() { # HEADER CORE_URL

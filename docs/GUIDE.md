@@ -3620,6 +3620,7 @@ An app with no checkout of roc-boink names these packages by their release URLs.
 | `rocl` | `plugin-rocl` | `Rocl.plugin`: `.rocl` files, the levels of a game |
 | `packs` | `plugin-assets` | `Assets.plugin`: the models, pictures and sounds of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/assets) |
 | `lint` | `plugin-lint` | `Lint.plugin`: warnings about code that copies the lists of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/lint) |
+| `scenes` | `plugin-scenery` | `Scenes.plugin`: the light, the air and the quality of the picture of a game, from [rocconstein](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/scenery) |
 
 A plugin works with the `roc-boink-plugin-api` that its header names. So the plugins, the plugin platform and `boink` are of one release. A plugin of another author names the same `roc-boink-plugin-api` URL.
 

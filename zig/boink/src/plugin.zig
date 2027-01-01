@@ -335,6 +335,8 @@ pub const Value = struct {
     file: []const u8 = "",
     schema: u64 = 0,
     key: []const u8 = "",
+    /// A text of the app that says that it takes `file`, or empty.
+    taken: []const u8 = "",
     /// The file for the running app: `schema`, then the bytes of the plugin. Not in a reply, whose blobs have them.
     contents: []const u8 = "",
 };

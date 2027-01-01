@@ -6,7 +6,7 @@ The adapter from the [rocconstein](https://github.com/Karakatiza666/rocconstein)
 
 ```roc
 spec : Kit.Spec(W, Act, Ev, Cue)
-spec = { canvas: "board", picture: Stage.flat, keys, game, start, show }
+spec = { canvas: "board", scenery: Scenery.game, keys, game, start, show }
 
 show : W, Show -> Show
 show = |w, s|
@@ -28,7 +28,7 @@ main = App.{ init!, view, game: loop }
 init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit) }
 ```
 
-`game` is the `Game.Spec` of the engine: the stores, the phases of a step and the events. The page has the canvas `<canvas data-gpu="board">`. [tests/rocco/kit](../../tests/rocco/kit) has a whole 2D game (`Dots.roc`, `app.roc`) and a 3D game with physics, models and sounds (`Cove.roc`, `cove_app.roc`).
+`game` is the `Game.Spec` of the engine: the stores, the phases of a step and the events. The page has the canvas `<canvas data-gpu="board">`. `Scenery` is the module that the plugin [scenery](https://github.com/Karakatiza666/rocconstein/tree/main/plugins/scenery) makes of the files `scenery/*.toml`, with the light, the air and the quality of the picture. A game in 2D has `flat = true` in its quality, or no `scenery` and a black picture. [tests/rocco/kit](../../tests/rocco/kit) has a whole 2D game (`Dots.roc`, `app.roc`) and a 3D game with physics, models and sounds (`Cove.roc`, `cove_app.roc`).
 
 To lay a HUD over the picture, put controls on the canvas in the page: an `<overlay>` on Android, iOS and macOS, `Dvui.stack` on DVUI, and CSS on the web and Blitz ([the table](../../docs/GUIDE.md#phone-elements-overlay-controls-over-a-picture)). Their buttons send texts with `Frame.tell!`, or hold a virtual button with `data-control`.
 
@@ -42,14 +42,25 @@ A phase of the game has the cells of a streamed world (`RoccoFrame.here`) and th
 
 A model whose pack is not loaded is a box, and a figure of `troops` is missing. In `boink dev`, `fault` names the model and its pack when nothing in the game asks for the pack. `Kit.unasked` gives the same to a test.
 
-A picture has 256 lamps, and `frame_bytes` of the `Stage.Config` is the room for its draws and lamps. The picture leaves out what comes after that. In `boink dev`, `fault` tells it once, with the count. `Kit.dropped` gives the count of the last picture.
+A picture has 256 lamps, and `frame_bytes` of the quality is the room for its draws and lamps. The picture leaves out what comes after that. In `boink dev`, `fault` tells it once, with the count. `Kit.dropped` gives the count of the last picture.
 
-Two more mistakes with shadows are in `fault` in `boink dev`:
+`fault` tells one more mistake in `boink dev`:
 
 | `fault` | Reason | Way out |
 | --- | --- | --- |
 | a `Spot` with `casts` has no shadow | `outer` is more than 80 degrees (1.396), and the texels of its map would be too large | a narrower spot, or two spots side by side |
-| the picture lacks `spots` or `hero` | `Kit.start!` has a picture with it, and that of `Kit.loop`, which runs its code, has none | give both the same spec. The picture of `Kit.loop` may have more than that of `Kit.start!` |
+
+## Qualities
+
+The game starts with `[quality.desktop]`. The program of a phone names its own quality, and a menu changes it while the game runs:
+
+```roc
+init! = |_, ctx| { kit: Kit.start!(ctx, spec, kit).drawn(Scenery.phone) }
+
+on_low! = |io| Kit.redraw!(io, spec, kit, Scenery.low)
+```
+
+`redraw!` makes the GPU objects again, so the game stands still until it is `Ready`. The world stays. In `boink dev`, `Kit` does the same after a changed number of the quality in use. After a changed number of a `[ground.*]` it paints the ground again. Other numbers are in the next picture. None of this needs a build.
 
 ## Optional parts
 
@@ -57,6 +68,8 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 
 | Field | The game | Without the field |
 | --- | --- | --- |
+| `scenery: Scenery.game` | has the light, the air and the quality of its files. `show` calls `s.scenery(Scenery.day)` after `s.eye`, and `s.lamp(Scenery.street, { at, toward })`. With `sky_map = true` in the quality, `s.sky(Art.evening)` lights the world with a `.hdr` panorama of a pack | a picture in 2D on black. A 3D game gives the line to add in `fault` in `boink dev` |
+| `veil: Stage.veil_over(cells)` | darkens the ground in cells. `show` gives the cells to `Stage.veil` of `s.parts().stage` | no veil |
 | `sounds: Speakers.take` | plays sounds for its cues | its cues are silent |
 | `rumble: Rumble.take` | shakes the gamepad | no shaking |
 | `models: Kit.draw_models` | draws models | a 3D picture gives `Failed` with the line to add. A 3D game without models writes `Kit.no_models` |
@@ -65,11 +78,10 @@ A part of `Kit` that a game can do without is a field of the spec, and the field
 | `told: \|k, text\| ..` | gets the texts that the page sends with `Frame.tell!`, for a button that starts the game | the texts are dropped |
 | `contexts: \|m, c\| ..` | turns contexts of the keys on and off from the controls of the frame, such as the pointer lock | the contexts are on as the keys declare them, or as `Kit.input` last set them |
 | `stream: { cells, zone, from, .. }` | has a world in cells (`stream` of rocconstein): the cells near the camera are loaded, and a step waits for those that the simulation needs. `from: Kit.workers(\|io\| RoccoWorker.open_cells!(io, hills, 2))` starts two workers that make the cells from the `seed`, where `hills = RoccoWorker.cells(..)` is also in `services` of the app. `from: Kit.land(Vale.land)` loads the cells from the files of a land that the plugin `assets` baked, and a load that fails is tried again. `s.trouble()` says for how long a cell fails to load | the game has no cells |
-| `stream: Kit.made_land({ width, depth, height, material, materials })` | has the ground of a map of a fixed size, from two functions of (x, z). It needs no worker and no `Zone`, and `s.terrain()` draws it. With `ground: Kit.painted_ground(layer)`, `s.painted_terrain()` draws it with the exact edges of `areas`, and `Show.repaint_ground` writes a part of the paint again. `ground: Kit.textured_ground(layer)` adds textures, and then `s.textured_terrain(Soils.soils)` draws it. | the same |
+| `stream: Kit.made_land({ width, depth, height, material, materials })` | has the ground of a map of a fixed size, from two functions of (x, z). It needs no worker and no `Zone`, and `s.terrain()` draws it. With `ground: Kit.painted_ground(paint)`, `s.painted_terrain()` draws it with the exact edges of `areas`, and `Show.repaint_ground` writes a part of the paint again. `ground: Kit.textured_ground(paint)` adds textures, and then `s.textured_terrain(Soils.soils)` draws it. | the same |
 | `ground: Kit.ground(conf)` in `stream` | draws the cells as land (`terrain`), with `s.terrain()` in `show`. `s.height_at(x, z)` gives the height of the ground, `Pending` where it is not loaded, and `Empty` outside the world | `s.terrain()` stops the game with a message |
 | `water: Kit.water` in `stream` or in `Kit.made_land` | draws lakes, rivers and the sea (`Water` of `terrain`), with `s.water(bodies, now_ns)` after `s.terrain()` in `show` | `s.water(..)` stops the game with a message |
 | `heights: Kit.heights(Vale.land, { of, put })` | has the heights of a whole land in its world, for steps far from the loaded cells (`HeightTable` of `terrain`, whose README has the memory for each size of land). The game is `Ready` when all of them are there | the world keeps `HeightTable.none`, where each point is `Outside` |
-| `shine: Stage.sky_map` in the `Stage.Config` | lights the world with a `.hdr` panorama of a pack, with `s.sky(Art.evening)` in each `show`. `Ambient` scales its light | the light of the two colours of `Ambient` |
 | `troops: Kit.troops({ figures, fallen })` | draws crowds of animated figures (`troops` of rocconstein), with `s.troops(w.men)` and `s.fallen(w.fallen)` in `show`. It needs `models: Kit.draw_models` and the pack of the figures in `packs` | `s.troops(..)` stops the game with a message |
 | `objects: Kit.objects({ of, put, make! })` | makes the GPU objects of its own draws, such as marks, a small map or particles, see below | it draws what `Show` has |
 | `passes: \|w, pen, eye, cues\| ..` | does GPU work in each frame before the picture, such as smoke. `cues` has the cues of all steps of the frame | no such work |

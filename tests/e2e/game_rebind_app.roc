@@ -26,7 +26,6 @@ import input.Rebind
 import rb.Game
 import rocco.Kit
 import rocco.Show
-import stage.Stage
 
 # The game of game_rebind_web.mjs: a `Kit` game with a form that changes its one key, whose saved
 # text is a save. #show copies the numbers into the page.
@@ -53,7 +52,6 @@ kit = Lens.new(|m| m.kit, |m, f| { ..m, kit: f(m.kit) })
 spec : Kit.Spec(World, Act, Ev, Cue)
 spec = {
 	canvas: "board",
-	picture: Stage.flat,
 	keys: Bindings.new([("jump", Jump)], [{ name: "play", modal: False, bindings: [Binding.on(Jump, Key(Space)).pressed()] }]),
 	game,
 	start: |_| { jumps: 0, asked: False },

@@ -418,7 +418,7 @@ emitted = |got|
 				ok: Bool.True,
 				files: out.files.map(|f| f.path),
 				modules: out.modules,
-				values: (out.?values ?? []).map(|v| { module: v.module, name: v.name, file: v.file, schema: v.schema, key: v.key }),
+				values: (out.?values ?? []).map(|v| { module: v.module, name: v.name, file: v.file, schema: v.schema, key: v.key, taken: v.?taken ?? "" }),
 				facts: out.?facts ?? "",
 				diags: diag_infos(out.?diags ?? []),
 				blobs: blobs_of(out).map(|b| b.len()),
@@ -432,9 +432,9 @@ blobs_of : Emitted -> List(List(U8))
 blobs_of = |out| out.files.map(|f| f.bytes).concat((out.?values ?? []).map(|v| v.bytes))
 
 expect {
-	value = { module: "A", name: "rows", file: "A.rows", schema: 18446744073709551615, bytes: [8, 9], key: "k" }
+	value = { module: "A", name: "rows", file: "A.rows", schema: 18446744073709551615, bytes: [8, 9], key: "k", taken: "a: A.rows" }
 	got = emitted(Ok({ files: [{ path: "a.bin", bytes: [7] }], modules: [{ name: "A", text: "x" }], values: [value] }))
-	info = "{\"file\":\"A.rows\",\"key\":\"k\",\"module\":\"A\",\"name\":\"rows\",\"schema\":18446744073709551615}"
+	info = "{\"file\":\"A.rows\",\"key\":\"k\",\"module\":\"A\",\"name\":\"rows\",\"schema\":18446744073709551615,\"taken\":\"a: A.rows\"}"
 	got.line == "{\"blobs\":[1,2],\"diags\":[],\"facts\":\"\",\"files\":[\"a.bin\"],\"modules\":[{\"name\":\"A\",\"text\":\"x\"}],\"ok\":true,\"values\":[${info}]}" and got.blobs == [[7], [8, 9]]
 }
 

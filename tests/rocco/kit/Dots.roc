@@ -9,7 +9,6 @@ import rocco.Kit
 import rocco.Show
 import sound.Sound
 import sound.Speakers
-import stage.Stage
 import text.Book
 
 ## A small 2D game on `Kit`: a ship fires at rocks, and the page and the canvas show the score.
@@ -38,7 +37,7 @@ Dots :: [].{
 	In : Actions(Dots.Act)
 
 	spec : Kit.Spec(Dots.W, Dots.Act, Dots.Ev, Dots.Cue)
-	spec = { canvas: "board", picture: Stage.flat, keys, game, start: |_| Dots.start(640), show, sounds: Speakers.take }
+	spec = { canvas: "board", keys, game, start: |_| Dots.start(640), show, sounds: Speakers.take }
 
 	## A world with `n` rocks.
 	start : U64 -> Dots.W

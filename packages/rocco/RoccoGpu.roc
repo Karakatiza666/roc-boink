@@ -12,8 +12,8 @@ import stage.Stage
 ##
 ## ```roc
 ## screen = RoccoGpu.open!(io, "board")?
-## config = Stage.fit(Stage.solid, screen.render.caps!()?)
-## parts = Stage.parts(config, screen.surface.id, RoccoGpu.make!(screen, Stage.kit(config))?)
+## { config, parts } = RoccoGpu.stage!(screen, Scenery.desktop.config())?
+## stage = Stage.new(config).install(parts)
 ## ```
 RoccoGpu :: [].{
 
@@ -28,7 +28,7 @@ RoccoGpu :: [].{
 		Ok({ device, render: Render.on(device), surface })
 	}
 
-	## Make all objects of a kit. The app owns them.
+	## Make all objects of a kit. The surface owns the buffers and the textures.
 	make! : RoccoGpu.Screen(s), Gfx.Kit => Try(Gfx.Made, GpuDevice.Error)
 	make! = |screen, kit| {
 		pipelines = if (kit.shapes.is_empty()) [] else screen.render.pipelines!(kit.shapes)?
@@ -40,14 +40,14 @@ RoccoGpu :: [].{
 	make_with! = |{ device, render, surface }, kit, pipelines| {
 		var $buffers = []
 		for b in kit.buffers {
-			made = if (b.data.is_empty()) device.buffer!({ size: b.size, usage: b.usage, owner: App })? else device.upload!({ usage: b.usage, owner: App }, b.data)?
+			made = if (b.data.is_empty()) device.buffer!({ size: b.size, usage: b.usage, owner: Surface(surface) })? else device.upload!({ usage: b.usage, owner: Surface(surface) }, b.data)?
 			$buffers = $buffers.append(made.id)
 		}
 		var $textures = []
 		for t in kit.textures {
 			made = match t.size {
 				Follow(scale) => device.follow!(surface, { scale, format: t.format, usage: t.usage, samples: t.samples, mips: t.mips })?
-				Fixed({ width, height }) => device.texture!({ width, height, format: t.format, usage: t.usage, dimension: if (t.layers > 0) D2Array else D2, layers: t.layers.max(1), mips: t.mips, samples: t.samples, owner: App }, t.data)?
+				Fixed({ width, height }) => device.texture!({ width, height, format: t.format, usage: t.usage, dimension: if (t.layers > 0) D2Array else D2, layers: t.layers.max(1), mips: t.mips, samples: t.samples, owner: Surface(surface) }, t.data)?
 			}
 			$textures = $textures.append(made.id)
 		}

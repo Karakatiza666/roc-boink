@@ -27,6 +27,8 @@ import rb.Cues
 import rb.Game
 import sound.Mix
 import sound.Speakers
+import stage.Mood
+import stage.Quality
 import stage.Stage
 import stream.Cells
 import stream.Zone
@@ -57,7 +59,7 @@ import ShowArt
 ##
 ## ```roc
 ## spec : Kit.Spec(W, Act, Ev, Cue)
-## spec = { canvas: "board", picture: Stage.flat, keys, game, start, show }
+## spec = { canvas: "board", scenery: Scenery.game, keys, game, start, show }
 ##
 ## Model : { kit : Kit(W, Act, Ev, Cue) }
 ##
@@ -156,10 +158,11 @@ Kit(w, a, ev, c) := {
 	## | Field | Content |
 	## | --- | --- |
 	## | `canvas` | the name of the canvas: `<canvas data-gpu="NAME">` |
-	## | `picture` | `Stage.flat`, `Stage.solid` or `Stage.above`, or one with other fields. The app of a phone gives `Stage.for_phone(picture)` |
+	## | `scenery` | write `Scenery.game`, the module that the plugin `scenery` makes of the files `scenery/*.toml`. `show` calls `s.scenery(Scenery.day)` after `eye`. The game starts with `[quality.desktop]`: the app of a phone calls `drawn(Scenery.phone)` on the kit. Without the field the picture is 2D on black |
+	## | `veil` | write `Stage.veil_over(cells)`: a veil over the ground, in cells |
 	## | `start` | the world at the start, with room in its stores |
 	## | `open!` | the world, when it needs a task, such as a physics service. `start` then gives an empty one |
-	## | `models` | write `Kit.draw_models`. A picture other than `Stage.flat` needs this field: a 3D game without models writes `Kit.no_models` |
+	## | `models` | write `Kit.draw_models`. A quality without `flat = true` needs this field: a 3D game without models writes `Kit.no_models` |
 	## | `packs` | `Kit.packs` with the packs that the first scene needs, `Kit.packs([])` when packs only load later |
 	## | `library` | the room for all packs, and the list of the packs that load later. The default takes 16 MB of the GPU: a game for phones gives what its packs need |
 	## | `words`, `text_of` | the images and texts, and the text of a key. The default is `Book.tiny`, with keys as texts |
@@ -183,7 +186,8 @@ Kit(w, a, ev, c) := {
 	## | `net` | `RoccoNet.part` with the room of a match with other players. `Kit.online!` in `init!` then keeps its line to the relay |
 	Spec(w, a, ev, c) : {
 		canvas : Str,
-		picture : Stage.Config,
+		scenery ?: Quality.Game,
+		veil ?: [NoVeil, Veil({} -> Stage.VeilPart)],
 		keys : Bindings(a),
 		game : Game.Spec(w, Actions(a), ev, c, RoccoFrame.Lent),
 		start : {} -> w,
@@ -363,7 +367,7 @@ Kit(w, a, ev, c) := {
 	## tiles, four in each and the coarse ones first, so there is no service in `App`. `Kit.workers` is for a world
 	## with no border, or for a function that takes milliseconds for a tile. `water: Kit.water` is for lakes,
 	## rivers or a sea (`Show.water`). `ground` is for another kind of
-	## ground than `Kit.ground`, such as `Kit.painted_ground(map.picture({ look: look }))` for a map of `areas`.
+	## ground than `Kit.ground`, such as `Kit.painted_ground(|_, { level, .. }| map.picture({ look, level }))` for a map of `areas`.
 	made_land : { width : F32, depth : F32, height : (F32, F32 -> F32), material : (F32, F32 -> U8), materials : List(Terrain.Material), ground ?: (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c))), water ?: Kit.WaterPart(Kit(w, a, ev, c)) } -> Kit.CellStream(w, Kit(w, a, ev, c))
 	made_land = |fixed| {
 		{ width, depth, height, material, materials, .. } = fixed
@@ -391,8 +395,10 @@ Kit(w, a, ev, c) := {
 		conf : Terrain.Config,
 		# With no GPU objects it draws nothing: the ground before the load, and with no GPU.
 		new : Terrain.Config -> Terrain,
-		shapes : Stage.Config, Terrain.Config -> List(Gfx.Shape),
-		make! : RoccoGpu.Screen(s), Stage.Config, Stage.Parts, Terrain.Config => Try({}, Str),
+		# The bytes of the paint, for `boink dev`.
+		data : Stage.Config, Mood.Now -> List(U8),
+		shapes : Stage.Config, Mood.Now, Terrain.Config -> List(Gfx.Shape),
+		make! : RoccoGpu.Screen(s), Stage.Config, Mood.Now, Stage.Parts, Terrain.Config => Try({}, Str),
 		take : Extra, Cells, Frame.Arrivals, Stage -> (Cells, Stage),
 	}
 
@@ -402,47 +408,62 @@ Kit(w, a, ev, c) := {
 	ground = |conf| {
 		conf,
 		new: Terrain.new,
-		shapes: |config, of| Terrain.kit(config, of).shapes,
-		make!: make_ground!,
+		data: |_, _| [],
+		shapes: |config, _, of| Terrain.kit(config, of).shapes,
+		make!: |screen, config, _, parts, of| make_ground!(screen, config, parts, of),
 		take: take_ground,
 	}
 
+	## The texels of a painted ground in the quality of the picture (`[quality.phone]`), for `Areas.Built.textured`.
+	Detail : { level : U32, relief : U32, finest : F32 }
+
 	## `ground` with colours from a paint function on the GPU (`Terrain.painted`): for the field
-	## `ground` of `made_land`, or `Kit.painted_ground(layer)(config)` for a streamed world.
+	## `ground` of `made_land`, or `Kit.painted_ground(paint)(config)` for a streamed world:
+	## `Kit.painted_ground(|now, { level, .. }| map.picture({ look: |k| Scenery.ground(k).look(now), level }))`.
 	## The picture calls `Show.painted_terrain` in place of `Show.terrain`, or it has no paint.
 	## `Show.repaint_ground` writes a part of the data again. In `boink dev` there is room for a map that gets
 	## three times as many points (`Live.areas`).
-	painted_ground : { data : List(U8), source : Str, level : U32, rough : F32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
-	painted_ground = |{ data, source, level, rough, .. }|
+	## Let the function name a constant of a module, such as `Map.picture`. A release has several copies of a value that
+	## the function captures: 2.5 MB for the map of 512 m of `examples/banners`.
+	painted_ground : (Mood.Now, Kit.Detail -> { data : List(U8), source : Str, level : U32, rough : F32, ..o }) -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	painted_ground = |paint|
 		|conf| {
-			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
-				On(bytes) => data.concat(bytes)
-				Off => data
+			layer = |config, now| {
+				{ data, source, level, rough, .. } = paint(now, config.ground)
+				{ data, source, level, rough }
 			}
 			{
 				conf,
 				new: Terrain.new,
-				shapes: |config, of| Terrain.painted(Terrain.kit(config, of), { data, source, level, rough }).shapes,
-				make!: |screen, config, parts, of| make_painted!(screen, config, parts, of, { data: room, source, level, rough }),
+				data: |config, now| layer(config, now).data,
+				shapes: |config, now, of| Terrain.painted(Terrain.kit(config, of), layer(config, now)).shapes,
+				make!: |screen, config, now, parts, of| {
+					made = layer(config, now)
+					make_painted!(screen, config, parts, of, { ..made, data: with_dev_room(made.data) })
+				},
 				take: take_ground,
 			}
 		}
 
-	## `painted_ground` for areas with textures (`Areas.Built.textured`). The picture calls
-	## `Show.textured_terrain` with the model of the ground in place of `Show.terrain`. The spec needs
+	## `painted_ground` for areas with textures (`Areas.Built.textured`), with `look` and `soil` of `Scenery.ground`. The
+	## picture calls `Show.textured_terrain` with the model of the ground in place of `Show.terrain`. The spec needs
 	## `models: Kit.draw_models` and the pack of the model.
-	textured_ground : { data : List(U8), source : Str, level : U32, relief : U32, .. } -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
-	textured_ground = |{ data, source, level, relief, .. }|
+	textured_ground : (Mood.Now, Kit.Detail -> { data : List(U8), source : Str, level : U32, relief : U32, ..o }) -> (Terrain.Config -> Kit.GroundPart(Kit(w, a, ev, c)))
+	textured_ground = |paint|
 		|conf| {
-			room = match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
-				On(bytes) => data.concat(bytes)
-				Off => data
+			layer = |config, now| {
+				{ data, source, level, relief, .. } = paint(now, config.ground)
+				{ data, source, level, relief }
 			}
 			{
 				conf,
 				new: Terrain.new,
-				shapes: |config, of| Terrain.textured(Terrain.kit(config, of), { data, source, level, relief }, Models.sheet_slots).shapes,
-				make!: |screen, config, parts, of| make_textured!(screen, config, parts, of, { data: room, source, level, relief }),
+				data: |config, now| layer(config, now).data,
+				shapes: |config, now, of| Terrain.textured(Terrain.kit(config, of), layer(config, now), Models.sheet_slots).shapes,
+				make!: |screen, config, now, parts, of| {
+					made = layer(config, now)
+					make_textured!(screen, config, parts, of, { ..made, data: with_dev_room(made.data) })
+				},
 				take: take_ground,
 			}
 		}
@@ -524,13 +545,12 @@ Kit(w, a, ev, c) := {
 	## The loop for the field `game` of `App`. `at` is the path of the `Kit` in the model.
 	## Give the loop a name of its own with a type, as above: the compiler makes such a constant
 	## once. A call inside `App.{ .. }` runs in each turn, with 7 more allocations.
-	## Give it the spec of `start!`. If `start!` gets another picture, that of `loop` needs its `spots` and `hero` too:
-	## their code runs from here. In `boink dev`, `fault` names a missing one.
+	## Give it the spec of `start!`.
 	loop : Kit.Spec(w, a, ev, c), Str, Lens(m, Kit(w, a, ev, c)) -> Frame.Loop(m)
 	loop = |spec, at, lens| {
 		# A constant that holds lists makes them again in each call, so the turn holds none.
 		rest = without_lists(spec)
-		turned = match DevMode.only(|{}| |k| Kit.checked(rest.picture, k)) {
+		turned = match DevMode.only(|{}| |k| Kit.checked(rest.?scenery.is_ok(), k)) {
 			On(check) => |k, i| check(Kit.turn(rest, Kit.relanded(rest, k), i))
 			Off => |k, i| Kit.turn(rest, k, i)
 		}
@@ -546,11 +566,23 @@ Kit(w, a, ev, c) := {
 		Kit.new(spec)
 	}
 
+	## The kit with another quality than `[quality.desktop]`, such as `Kit.start!(ctx, spec, kit).drawn(Scenery.phone)`.
+	drawn : Kit(w, a, ev, c), Quality -> Kit(w, a, ev, c)
+	drawn = |k, quality| { ..k, art: k.art.with_quality(quality.index() + 1) }
+
+	## Another quality while the game runs, for a menu of the player. The GPU objects are made again, so the game
+	## stands still until `Ready`. The world stays.
+	redraw! : Io(m), Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)), Quality => {}
+	redraw! = |io, spec, lens, quality| {
+		io.write!(|m| lens.modify(m, |k| k.drawn(quality)))
+		Kit.restart!(io, spec, lens)
+	}
+
 	## Load again, after `Failed` or a lost device. The world stays.
 	restart! : Io(m), Kit.Spec(w, a, ev, c), Lens(m, Kit(w, a, ev, c)) => {}
 	restart! = |io, spec, lens| {
 		rest = without_lists(spec)
-		io.latest!(task_key, |io2| Kit.load!(io2.focus(lens), rest))
+		io.latest!(task_key, |io2| again!(io2.focus(lens), rest))
 	}
 
 	## Keep the line of the room in `net` of the spec to a relay. Call it once in `init!`, after `start!`.
@@ -645,7 +677,7 @@ Kit(w, a, ev, c) := {
 	words! = |io, spec, text_of| {
 		(screen, config, parts) = open_stage!(io, spec)?
 		sprites = book!(io, screen, config, parts, spec, text_of)?
-		io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: p.stage.install(parts) }), art: ShowArt.make(k.art.models(), sprites) })
+		io.write!(|k| { ..k, parts: k.parts.edit(|p| { ..p, stage: p.stage.install(parts) }), art: k.art.with_sprites(sprites) })
 		Ok({})
 	}
 
@@ -660,7 +692,7 @@ Kit(w, a, ev, c) := {
 				mapper: Mapper.new({}),
 				speakers: Speakers.new({ voices: room.voices }),
 				rumble: Rumble.none,
-				stage: Stage.new(spec.picture),
+				stage: Stage.new(config_of(spec, 0, Built)),
 				models: Models.new(room.models),
 				cells: RoccoFrame.no_cells({}),
 				land_files: RoccoLand.none,
@@ -702,7 +734,8 @@ Kit(w, a, ev, c) := {
 	## The load task: the GPU objects, the packs, the texts and the audio, then the packs that
 	## the game loads while it runs. An error is in `status` or, for a later pack, in `fault`.
 	load! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, [Canceled])
-	load! = |io, spec|
+	load! = |io, spec| {
+		numbers = now_of!(io)
 		match first_load!(io, spec) {
 			Ok({}) => {
 				# The first step sees the newest level.
@@ -719,22 +752,32 @@ Kit(w, a, ev, c) := {
 					Ok(On(part)) => watch_level!(io, spec, part)
 					_ => {}
 				}
-				Ok({})
+				# The task calls itself. A load in the function of another task is a second copy of its code in a release.
+				match DevMode.only(|{}| io) {
+					On(host) => {
+						watch_rows!(host, spec)
+						other_quality!(host, spec, numbers)?
+						again!(host, spec)
+					}
+					Off => Ok({})
+				}
 			}
 			Err(text) => {
 				change!(io, |l| { ..l, status: Failed(text) })
 				Ok({})
 			}
 		}
+	}
 
 	## Whether the spec has the code of each part that the game uses. The error names the line to
 	## add, and `Failed` has it.
 	complete : Kit.Spec(w, a, ev, c) -> Try({}, Str)
 	complete = |spec| {
-		if spec.picture.picture != Flat and !spec.?models.is_ok() {
+		is_flat = config_of(spec, 0, Built).picture == Flat
+		if !is_flat and !spec.?models.is_ok() {
 			Err("the picture is 3D: add `models: Kit.draw_models` to the spec, or `models: Kit.no_models` for a game that draws no models")
-		} else if spec.picture.picture == Flat and has_models(spec) {
-			Err("`Stage.flat` draws no models: remove `models` from the spec, or use `Stage.solid` or `Stage.light_solid`")
+		} else if is_flat and has_models(spec) {
+			Err(if (spec.?scenery.is_ok()) flat_text else with_reason(flat_text))
 		} else if spec.?library.is_ok() and !spec.?packs.is_ok() {
 			Err(no_packs)
 		} else {
@@ -801,17 +844,18 @@ Kit(w, a, ev, c) := {
 		{ game, parts, library, art, enc, devices, events, status, fault, paused, told, branches, kept, loads, extra, rules } = k
 		({ bindings, mapper, speakers, rumble, stage, models, cells, land_files }, place) = parts.take()
 		alpha = Game.alpha(game)
+		hero = hero_of(spec)
 		sounding = cued(spec, speakers.begin(RoccoSound.clock(i, game, Box.unbox(rules).step_ns)), library, game.cues)
 		seen = (spec.show)(game.user, Show.make({ stage, models, speakers: sounding, library, art, cells, alpha, size: RoccoFrame.size(i), device: mapper.device(), groups: panel_groups(spec, extra), extra: timed(spec, extra, game, alpha, Box.unbox(rules).step_ns) })).parts()
 		(extra1, stage0) = trooped(spec, seen.extra, seen.stage, seen.library, art)
 		(models1, stage1) = modelled(spec, seen.models, panelled(spec, extra1, stage0, art, game), art.models())
-		stage2 = models1.heads(shaded(spec, stage1, models1, extra1, seen.library, seen.cells), spec.picture.hero, seen.library, art.models())
+		stage2 = models1.heads(shaded(spec, stage1, models1, extra1, seen.library, seen.cells), hero, seen.library, art.models())
 		(speakers1, enc1) = seen.speakers.finish(enc)
 		(rumble1, devices1) = shaken(spec, rumble, devices, game.cues, i.gap_ns)
 		enc2 = posted(enc1, devices1, Game.tick(game))
 		{
 			game: Game.sent(game),
-			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage2.records(enc2.bytes()).finish().heads(spec.picture.hero), models: models1, cells: seen.cells, land_files }),
+			parts: place.put({ bindings, mapper, speakers: speakers1, rumble: rumble1, stage: stage2.records(enc2.bytes()).finish().heads(hero), models: models1, cells: seen.cells, land_files }),
 			library: seen.library,
 			art,
 			enc: enc2,
@@ -858,27 +902,25 @@ Kit(w, a, ev, c) := {
 	dropped : Kit(w, a, ev, c) -> U32
 	dropped = |k| k.parts.get().stage.stats().dropped
 
-	## In `boink dev`, after each turn: a mistake that the last picture shows goes to `fault`, if that is empty. `picture` is
-	## that of `Kit.loop`. A turn does not wake the tasks, so for a model that is a box this wakes `tell_boxes!`.
-	checked : Stage.Config, Kit(w, a, ev, c) -> Kit(w, a, ev, c)
-	checked = |picture, k|
+	## In `boink dev`, after each turn: a mistake that the last picture shows goes to `fault`, if that is empty. `is_lit`: the
+	## spec has `scenery`. A turn does not wake the tasks, so for a model that is a box this wakes `tell_boxes!`.
+	checked : Bool, Kit(w, a, ev, c) -> Kit(w, a, ev, c)
+	checked = |is_lit, k|
 		if k.status != Ready or k.fault != "" or k.told == Net {
 			k
 		} else {
 			stage = k.parts.get().stage
 			told = |fault| { ..k, fault, told: View }
-			match stage.unmatched(picture) {
-				[] =>
-					if Kit.dropped(k) > 0 {
-						told(lost_text(Kit.dropped(k)))
-					} else if stage.wide_spots() > 0 {
-						told(wide_text)
-					} else if Kit.unasked(k).is_ok() {
-						{ ..k, told: Net }
-					} else {
-						k
-					}
-				names => told(picture_text(names))
+			if !is_lit and stage.eye_of().deep {
+				told(with_reason(""))
+			} else if Kit.dropped(k) > 0 {
+				told(lost_text(Kit.dropped(k)))
+			} else if stage.wide_spots() > 0 {
+				told(wide_text)
+			} else if Kit.unasked(k).is_ok() {
+				{ ..k, told: Net }
+			} else {
+				k
 			}
 		}
 
@@ -914,6 +956,161 @@ Kit(w, a, ev, c) := {
 # world can share a list with what `start` captures.
 without_lists : Kit.Spec(w, a, ev, c) -> Kit.Spec(w, a, ev, c)
 without_lists = |spec| { ..spec, start: |_| crash "the world is there before the load", game: { ..spec.game, stores: [], phases: [], huds: [] } }
+
+# The picture of `drawn`, or of the start with `chosen` 0. A game with no `scenery` has a black picture in 2D.
+config_of : Kit.Spec(w, a, ev, c), U64, Mood.Now -> Stage.Config
+config_of = |spec, chosen, now|
+	match spec.?scenery {
+		Ok({ quality, parts, .. }) => {
+			built = quality(row_of(chosen))
+			drawn = match DevMode.only(|{}| now) {
+				On(Changed(rows)) => built.with_rows(rows, parts)
+				_ => built
+			}
+			config = drawn.config()
+			match spec.?veil {
+				Ok(veil) => { ..config, veil }
+				Err(MissingField) => config
+			}
+		}
+		Err(MissingField) => Stage.flat
+	}
+
+# No row has the number of 0, so `Quality.Game.quality` gives the first quality.
+row_of : U64 -> U64
+row_of = |chosen| chosen.minus_wrap(1)
+
+config_now! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Stage.Config
+config_now! = |io, spec| config_of(spec, io.read!(|k| k.art.quality()), now_of!(io))
+
+# The numbers that `boink dev` has now.
+now_of! : Io(Kit(w, a, ev, c)) => Mood.Now
+now_of! = |io|
+	match DevMode.only(|{}| io) {
+		On(host) => host.read!(|k| k.art.now())
+		Off => Built
+	}
+
+flat_text : Str
+flat_text = "a picture in 2D draws no models"
+
+# In `boink dev` the reason goes behind `fault`. A release has no byte of it.
+with_reason : Str -> Str
+with_reason = |fault|
+	match DevMode.only(|{}| (if (fault == "") "" else "${fault}: ").concat("this game draws in 3D and has no scenery: add `scenery: Scenery.game` to the spec, and the plugin `scenery` to Build.roc")) {
+		On(text) => text
+		Off => fault
+	}
+
+hero_of : Kit.Spec(w, a, ev, c) -> [NoHero, Hero({} -> Stage.HeroPart)]
+hero_of = |spec|
+	match spec.?scenery {
+		Ok({ parts, .. }) => (parts.hero)({ from: 1 })
+		Err(MissingField) => NoHero
+	}
+
+# In `boink dev`: the running game gets the numbers of a changed file.
+watch_rows! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => {}
+watch_rows! = |io, spec|
+	match spec.?scenery {
+		Ok({ live, .. }) => {
+			{ rows, file, schema } = live({})
+			DevMode.watch_value!(
+				io,
+				{ file, schema },
+				|own, bytes| {
+					old = rows_in(own.read!(|k| k.art.now()), rows)
+					match Mood.taken(rows, bytes) {
+						Ok(new) => {
+							change!(own, |l| { ..l, art: l.art.with_rows(new) })
+							renewed!(own, spec, old, new)
+						}
+						Err(why) => change!(own, |l| { ..l, fault: why })
+					}
+				},
+			)
+		}
+		Err(MissingField) => {}
+	}
+
+# In `boink dev`: wait for numbers that change the quality of a game that was loaded with `old`.
+other_quality! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Mood.Now => Try({}, [Canceled])
+other_quality! = |io, spec, old|
+	match spec.?scenery {
+		Ok({ quality, live, .. }) => {
+			{ rows, .. } = live({})
+			chosen = quality(row_of(io.read!(|k| k.art.quality())))
+			io.when!(
+				|k|
+					match k.art.now() {
+						Changed(new) => if (chosen.is_same(rows_in(old, rows), new)) Err(Same) else Ok({})
+						Built => Err(Same)
+					},
+			)
+		}
+		Err(MissingField) => Err(Canceled)
+	}
+
+rows_in : Mood.Now, Mood.Rows -> Mood.Rows
+rows_in = |now, rows|
+	match now {
+		Built => rows
+		Changed(changed) => changed
+	}
+
+# Load after an earlier load, whose surface goes with all that it owns. Its tasks end first. `picture!` makes the new
+# library. When the load fails before that, the next `again!` frees the same handles, which does nothing.
+again! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try({}, [Canceled])
+again! = |io, spec| {
+	io.cancel!(jobs_key)
+	DevMode.run!(|{}| io.cancel!(reload_key))
+	{ library, parts, .. } = loaded!(io)
+	{ clips, textures } = library.held()
+	match GpuDevice.open!(io) {
+		Ok(device) => {
+			surface = parts.get().stage.surface()
+			RoccoAssets.free!(device, if (surface == 0) textures else textures.append(surface))
+		}
+		Err(_) => {}
+	}
+	match audio!(io, spec) {
+		Ok(sound) => RoccoAssets.free_clips!(sound, clips)
+		Err(_) => {}
+	}
+	Kit.load!(io, spec)
+}
+
+# Paint the ground again when these numbers give it another look.
+renewed! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c), Mood.Rows, Mood.Rows => {}
+renewed! = |io, spec, old, rows|
+	match spec.?stream {
+		Ok(s) =>
+			match s.?ground {
+				Ok(part) => {
+					config = config_now!(io, spec)
+					bytes = (part.data)(config, Changed(rows))
+					if bytes != (part.data)(config, Changed(old)) {
+						write! = |{}| {
+							device = GpuDevice.open!(io)?
+							{ stage, .. } = loaded!(io).parts.get()
+							ground = io.read!(|k| k.extra.get().grounds.first()).map_err(|_| Canceled)?
+							# After another version, `Show.repaint_ground_in` of the game writes all again.
+							(other, s1) = ground.repaint_in(stage.turn(), 0xFFFF_FFFF_FFFF_FFFF, [], 0, [])
+							(painted, s2) = other.repaint(s1, 0, bytes)
+							_ = device.op!(136, 0, "", s2.finish().commands())?
+							io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [painted] }) })
+							Ok({})
+						}
+						match write!({}) {
+							Ok({}) | Err(Canceled) => {}
+							Err(e) => change!(io, |l| { ..l, fault: GpuDevice.message(e) })
+						}
+					}
+				}
+				Err(MissingField) => {}
+			}
+		Err(MissingField) => {}
+	}
 
 task_key : Str
 task_key = "rocco.Kit"
@@ -1227,10 +1424,10 @@ load_of = |k| { library: k.library, art: k.art, status: k.status, fault: k.fault
 open_stage! : Io(Kit(w, a, ev, c)), Kit.Spec(w, a, ev, c) => Try((RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts), Str)
 open_stage! = |io, spec| {
 	device = GpuDevice.open!(io) ? GpuDevice.message
-	config = Stage.fit(spec.picture, Render.on(device).caps!() ? GpuDevice.message)
+	config = Stage.fit(config_now!(io, spec), Render.on(device).caps!() ? GpuDevice.message)
 	# On Android `target!` waits for the window, so the pipelines and the sound start before that call.
 	stage = Stage.kit(config)
-	shapes = shapes_of(spec, config, stage)
+	shapes = shapes_of(spec, config, now_of!(io), stage)
 	for part in [EarlyPipelines, EarlyAudio] {
 		io.latest!(
 			if (part == EarlyAudio) "rocco.Kit.audio" else "rocco.Kit.pipelines",
@@ -1257,8 +1454,8 @@ open_stage! = |io, spec| {
 
 # The render pipelines of the picture, the book and the parts that the spec has. The pipelines of `objects`
 # are missing here, because its `make!` asks for them.
-shapes_of : Kit.Spec(w, a, ev, c), Stage.Config, Gfx.Kit -> List(Gfx.Shape)
-shapes_of = |spec, config, stage| {
+shapes_of : Kit.Spec(w, a, ev, c), Stage.Config, Mood.Now, Gfx.Kit -> List(Gfx.Shape)
+shapes_of = |spec, config, now, stage| {
 	var $all = stage.shapes.concat([Draw.shape(config, Blend(0)), Draw.shape(config, Over)])
 	match spec.?models {
 		Ok(part) => {
@@ -1276,7 +1473,7 @@ shapes_of = |spec, config, stage| {
 		Ok(s) => {
 			match s.?ground {
 				Ok(part) => {
-					$all = $all.concat((part.shapes)(config, part.conf))
+					$all = $all.concat((part.shapes)(config, now, part.conf))
 				}
 				Err(MissingField) => {}
 			}
@@ -1315,7 +1512,7 @@ first_load! = |io, spec| {
 		Ok(opened) => picture!(io, spec, opened)?
 		Err(why) =>
 			match spec.?no_gpu {
-				Ok(part) => (part.enter!)(io, spec.picture, why)
+				Ok(part) => (part.enter!)(io, config_now!(io, spec), why)
 				Err(MissingField) => return Err(why)
 			}
 	}
@@ -1361,7 +1558,7 @@ picture! = |io, spec, opened| {
 				match part {
 					OfModels => {
 						made = (models.make!)(screen, config, parts, room_of(spec))?
-						change!(own, |l| { ..l, art: ShowArt.make(made, l.art.sprites()) })
+						change!(own, |l| { ..l, art: l.art.with_models(made) })
 						Ok({})
 					}
 					OfIndex =>
@@ -1374,7 +1571,7 @@ picture! = |io, spec, opened| {
 					}
 					OfBook => {
 						sprites = book!(own, screen, config, parts, spec, spec.?text_of ?? |text| text)?
-						change!(own, |l| { ..l, art: ShowArt.make(l.art.models(), sprites) })
+						change!(own, |l| { ..l, art: l.art.with_sprites(sprites) })
 						Ok({})
 					}
 				},
@@ -1409,7 +1606,7 @@ made_rest! = |(screen, config, parts), spec| {
 	match spec.?stream {
 		Ok(s) => {
 			match s.?ground {
-				Ok(part) => (part.make!)(screen, config, parts, part.conf)?
+				Ok(part) => (part.make!)(screen, config, now_of!(screen.device.host()), parts, part.conf)?
 				Err(MissingField) => {}
 			}
 			match s.?water {
@@ -1574,12 +1771,19 @@ begin_troops = |extra, now| extra.edit(|p| { ..p, crowds: p.crowds.map(|c| c.beg
 # The shadows of spots, after all draws.
 shaded : Kit.Spec(w, a, ev, c), Stage, Models, Extra, Library, Cells -> Stage
 shaded = |spec, stage, models, extra, library, cells|
-	match spec.picture.spots {
-		Spots(_) => {
+	match spots_of(spec) {
+		Spots(part) => {
 			{ grounds, crowds, panels: _ } = extra.get()
-			stage.shade(spec.picture.spots, [models.casters()].concat(grounds.map(|g| g.casters(cells))).concat(crowds.map(|t| t.casters(library))))
+			stage.shade(Spots(part), [models.casters()].concat(grounds.map(|g| g.casters(cells))).concat(crowds.map(|t| t.casters(library))))
 		}
 		NoSpots => stage
+	}
+
+spots_of : Kit.Spec(w, a, ev, c) -> [NoSpots, Spots({} -> Stage.SpotPart)]
+spots_of = |spec|
+	match spec.?scenery {
+		Ok({ parts, .. }) => (parts.spots)({ size: 0 })
+		Err(MissingField) => NoSpots
 	}
 
 trooped : Kit.Spec(w, a, ev, c), Extra, Stage, Library, Show.Art -> (Extra, Stage)
@@ -1633,6 +1837,13 @@ make_ground! = |screen, config, parts, conf| {
 	io.write!(|k| { ..k, extra: k.extra.edit(|p| { ..p, grounds: [ground] }) })
 	Ok({})
 }
+
+with_dev_room : List(U8) -> List(U8)
+with_dev_room = |data|
+	match DevMode.only(|{}| List.repeat(0, 2 * data.len() + 65536)) {
+		On(room) => data.concat(room)
+		Off => data
+	}
 
 make_painted! : RoccoGpu.Screen(Kit(w, a, ev, c)), Stage.Config, Stage.Parts, Terrain.Config, { data : List(U8), source : Str, level : U32, rough : F32 } => Try({}, Str)
 make_painted! = |screen, config, parts, conf, layer| {
@@ -1838,11 +2049,6 @@ expect lost_text(3).starts_with("a picture left out 3 draws or lamps: it can hav
 wide_text : Str
 wide_text = "a `Spot` with `casts` has no shadow, because its `outer` is more than 80 degrees (1.396): make it narrower, or use two spots"
 
-picture_text : List(Str) -> Str
-picture_text = |names| "the picture lacks ${Str.join_with(names, " and ")}: `Kit.start!` has a picture with it, and `Kit.loop` has one without. Give both the same spec"
-
-expect picture_text(["`spots`", "`hero`"]).starts_with("the picture lacks `spots` and `hero`: ")
-
 boxes_key : Str
 boxes_key = "rocco.Kit.boxes"
 
@@ -2021,7 +2227,7 @@ shown = |l, pack, ticket, groups, end| {
 		Loading(_) => Loading(done_part(library.progress(0)))
 		other => other
 	}
-	art = if (library.holds(pack, ticket)) ShowArt.make(Models.with_sheets(l.art.models(), groups.sheets, groups.made), l.art.sprites()) else l.art
+	art = if (library.holds(pack, ticket)) l.art.with_models(Models.with_sheets(l.art.models(), groups.sheets, groups.made)) else l.art
 	{ ..l, library, fault, status, art, branches }
 }
 
